@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#08090D" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MARS" />
+  <title>MARS — Core War</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <!-- DO NOT ADD CACHE BUSTER INCLUDES -->
+  <link rel="stylesheet" href="./fonts/phosphor/phosphor.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="status-dot"></span>
+        <span class="brand-name">MARS</span>
+        <span class="brand-tag">ICWS '94</span>
+      </div>
+
+      <div class="cycle-readout" aria-live="polite">
+        <span id="cycle-num" class="mono">00,000</span>
+        <span class="cycle-sep">/</span>
+        <span id="cycle-max" class="mono muted">80,000</span>
+      </div>
+
+      <button id="btn-quick-rematch" class="icon-btn" title="New Battle (R)" aria-label="New Battle">
+        <i class="ph-light ph-arrows-clockwise"></i>
+      </button>
+    </header>
+
+    <!-- Main Content Area (Split on iPad/Desktop, Tabbed on iPhone) -->
+    <main class="workspace">
+      <!-- LEFT / ARENA PANE -->
+      <section class="pane pane-arena active" data-pane="arena">
+        <!-- Active Warriors Strip -->
+        <div id="warrior-strip" class="warrior-strip"></div>
+
+        <!-- Core Visualizer Container -->
+        <div class="core-stage">
+          <canvas id="core-canvas"></canvas>
+
+          <!-- Winner / Round Result Toast Overlay -->
+          <div id="result-banner" class="result-banner hidden">
+            <span id="result-badge" class="result-badge"></span>
+            <span id="result-text" class="result-text"></span>
+            <button id="btn-banner-rematch" class="pill-btn accent">Rematch</button>
+          </div>
+        </div>
+
+        <!-- Compact Inline Inspector Bar (when a cell is tapped) -->
+        <div id="mini-inspector" class="mini-inspector">
+          <div class="mini-ins-left">
+            <span class="mono muted" id="mini-addr">CORE 8000</span>
+            <span class="mono" id="mini-disasm">Tap any cell to inspect</span>
+          </div>
+          <span id="mini-owner" class="mini-owner-pill hidden"></span>
+        </div>
+
+        <!-- Transport & Speed Controls -->
+        <div class="transport">
+          <div class="transport-buttons">
+            <button id="btn-play" class="btn-primary" aria-label="Play or Pause">
+              <i id="icon-play" class="ph-light ph-play"></i>
+              <i id="icon-pause" class="ph-light ph-pause hidden"></i>
+              <span id="label-play">Run</span>
+            </button>
+            <button id="btn-step1" class="btn-ghost mono" title="Step 1 cycle">+1</button>
+            <button id="btn-step100" class="btn-ghost mono" title="Step 100 cycles">+100</button>
+            <button id="btn-reset" class="btn-ghost" title="Reset Core">Reset</button>
+          </div>
+
+          <div class="speed-control">
+            <span class="speed-label mono" id="speed-label">60×</span>
+            <input id="speed-slider" type="range" min="1" max="100" value="55" aria-label="Simulation speed" />
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT / STUDIO PANE (Tabbed on Desktop/iPad, Individual Panes on iPhone) -->
+      <aside class="studio-shell">
+        <!-- Desktop/iPad Segmented Tabs -->
+        <div class="desktop-tabs" role="tablist">
+          <button class="seg-tab active" data-tab="code" role="tab">Code</button>
+          <button class="seg-tab" data-tab="warriors" role="tab">Warriors</button>
+          <button class="seg-tab" data-tab="inspect" role="tab">Inspect</button>
+          <button class="seg-tab" data-tab="match" role="tab">Match</button>
+          <button class="seg-tab" data-tab="learn" role="tab">Learn</button>
+        </div>
+
+        <!-- CODE EDITOR PANE -->
+        <section class="pane studio-pane active" data-pane="code">
+          <div class="editor-header">
+            <div id="editor-slot-pills" class="slot-pills"></div>
+            <div class="editor-actions">
+              <button id="btn-share-warrior" class="pill-btn" title="Share warrior link"><i class="ph-light ph-share-network"></i> Share</button>
+              <button id="btn-save-warrior" class="pill-btn"><i class="ph-light ph-floppy-disk"></i> Save</button>
+              <button id="btn-deploy" class="pill-btn accent"><i class="ph-light ph-rocket-launch"></i> Deploy</button>
+            </div>
+          </div>
+
+          <div class="editor-meta">
+            <input id="editor-name" class="name-input" type="text" placeholder="Warrior name…" autocomplete="off" spellcheck="false" />
+            <span id="editor-status" class="status-pill ok mono">✓ Ready</span>
+          </div>
+
+          <div class="code-box">
+            <pre id="code-highlight" class="code-layer code-highlight mono" aria-hidden="true"></pre>
+            <textarea
+              id="code-input"
+              class="code-layer code-textarea mono"
+              spellcheck="false"
+              autocapitalize="off"
+              autocorrect="off"
+              autocomplete="off"
+              placeholder=";redcode-94&#10;MOV.I $0, $1"
+            ></textarea>
+          </div>
+
+          <!-- Contextual Live Opcode Hint -->
+          <div id="opcode-hint" class="opcode-hint mono">Tip: Place cursor on any instruction for a live ICWS '94 hint.</div>
+
+          <!-- iOS Quick-Symbol Accessory Bar -->
+          <div id="symbol-bar" class="symbol-bar" aria-label="Redcode quick symbols">
+            <button type="button" data-ins="#">#</button>
+            <button type="button" data-ins="$">$</button>
+            <button type="button" data-ins="@">@</button>
+            <button type="button" data-ins="<">&lt;</button>
+            <button type="button" data-ins=">">&gt;</button>
+            <button type="button" data-ins="{">{</button>
+            <button type="button" data-ins="}">}</button>
+            <button type="button" data-ins="*">*</button>
+            <button type="button" data-ins=".I">.I</button>
+            <button type="button" data-ins=".F">.F</button>
+            <button type="button" data-ins=".AB">.AB</button>
+            <button type="button" data-ins="MOV ">MOV</button>
+            <button type="button" data-ins="ADD ">ADD</button>
+            <button type="button" data-ins="SPL ">SPL</button>
+            <button type="button" data-ins="DJN ">DJN</button>
+            <button type="button" data-ins="JMP ">JMP</button>
+            <button type="button" data-ins="DAT ">DAT</button>
+            <button type="button" data-ins=";">;</button>
+          </div>
+        </section>
+
+        <!-- WARRIORS LIBRARY PANE -->
+        <section class="pane studio-pane" data-pane="warriors">
+          <div class="library-toolbar">
+            <div class="filter-pills" id="library-filters">
+              <button class="filter-pill active" data-filter="all">All</button>
+              <button class="filter-pill" data-filter="custom">Custom</button>
+              <button class="filter-pill" data-filter="Paper">Paper</button>
+              <button class="filter-pill" data-filter="Bomber">Bomber</button>
+              <button class="filter-pill" data-filter="Stone">Stone</button>
+              <button class="filter-pill" data-filter="Scanner">Scanner</button>
+            </div>
+            <button id="btn-new-warrior" class="pill-btn accent">+ New</button>
+          </div>
+          <div id="warrior-list" class="warrior-list"></div>
+        </section>
+
+        <!-- CORE INSPECTOR PANE -->
+        <section class="pane studio-pane" data-pane="inspect">
+          <div class="inspector-header">
+            <div class="addr-jump">
+              <span class="muted mono">ADDR</span>
+              <input id="inspect-addr-input" class="addr-input mono" type="number" min="0" max="7999" value="0" />
+            </div>
+            <div id="pc-jump-pills" class="pc-jump-pills"></div>
+          </div>
+          <div id="core-dump" class="core-dump mono"></div>
+        </section>
+
+        <!-- MATCH / HILL & SETTINGS PANE -->
+        <section class="pane studio-pane" data-pane="match">
+          <div class="panel-card">
+            <div class="card-head">
+              <h3>Series Match</h3>
+              <span class="muted mono" id="match-timing">WASM Native</span>
+            </div>
+            <p class="card-desc">Run instant multi-round battles with randomized placement and rotating turn order.</p>
+            <div class="round-buttons">
+              <button class="pill-btn" data-rounds="10">10 Rounds</button>
+              <button class="pill-btn accent" data-rounds="50">50 Rounds</button>
+              <button class="pill-btn" data-rounds="100">100 Rounds</button>
+            </div>
+            <div id="match-results" class="match-results hidden"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-head">
+              <h3>Arena Parameters</h3>
+              <span class="muted mono">ICWS '94</span>
+            </div>
+
+            <div class="setting-row">
+              <span>Warriors</span>
+              <div class="seg-mini" id="setting-warriors">
+                <button data-val="2">2</button>
+                <button data-val="3">3</button>
+                <button data-val="4">4</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <span>Core Size</span>
+              <div class="seg-mini" id="setting-coresize">
+                <button data-val="800">800</button>
+                <button data-val="8000">8000</button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <span>Max Cycles</span>
+              <div class="seg-mini" id="setting-maxcycles">
+                <button data-val="8000">8k</button>
+                <button data-val="80000">80k</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-head">
+              <h3>Redcode Quick Ref</h3>
+            </div>
+            <div class="ref-grid mono">
+              <div><span class="tok-op">MOV</span> Copy</div>
+              <div><span class="tok-op">ADD</span> Add</div>
+              <div><span class="tok-op">SUB</span> Subtract</div>
+              <div><span class="tok-op">SPL</span> Split proc</div>
+              <div><span class="tok-op">JMP</span> Jump</div>
+              <div><span class="tok-op">DJN</span> Dec &amp; Jmp</div>
+              <div><span class="tok-op">SEQ</span> Skip if eq</div>
+              <div><span class="tok-op">DAT</span> Kill proc</div>
+              <div><span class="tok-mode">#</span> Immediate</div>
+              <div><span class="tok-mode">$</span> Direct</div>
+              <div><span class="tok-mode">@</span> B-indirect</div>
+              <div><span class="tok-mode">&lt; &gt;</span> Pre-/Post+</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- LEARN / CHALLENGES / REFERENCE PANE -->
+        <section class="pane studio-pane" data-pane="learn">
+          <div class="learn-subtabs" id="learn-subtabs">
+            <button class="filter-pill active" data-lsub="challenges">Challenges</button>
+            <button class="filter-pill" data-lsub="guide">Guide</button>
+            <button class="filter-pill" data-lsub="ref">ICWS '94 Ref</button>
+          </div>
+
+          <div id="learn-challenges" class="learn-section"></div>
+          <div id="learn-guide" class="learn-section hidden"></div>
+          <div id="learn-ref" class="learn-section hidden">
+            <input id="ref-search" class="name-input" type="search" placeholder="Search opcodes, modes, snippets…" autocomplete="off" />
+            <div id="ref-content" class="learn-section"></div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <!-- iPhone Bottom Tab Bar -->
+    <nav class="mobile-tabbar" role="tablist">
+      <button class="m-tab active" data-mtab="arena" role="tab">
+        <i class="ph-light ph-grid-four"></i>
+        <span>Arena</span>
+      </button>
+      <button class="m-tab" data-mtab="code" role="tab">
+        <i class="ph-light ph-code"></i>
+        <span>Code</span>
+      </button>
+      <button class="m-tab" data-mtab="warriors" role="tab">
+        <i class="ph-light ph-stack"></i>
+        <span>Warriors</span>
+      </button>
+      <button class="m-tab" data-mtab="match" role="tab">
+        <i class="ph-light ph-trophy"></i>
+        <span>Match</span>
+      </button>
+      <button class="m-tab" data-mtab="learn" role="tab">
+        <i class="ph-light ph-book-open"></i>
+        <span>Learn</span>
+      </button>
+    </nav>
+  </div>
+
+  <div id="update-banner">
+    <span>Update available — <a href="#" id="update-link">reload</a></span>
+    <span id="update-close">&#x2715;</span>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

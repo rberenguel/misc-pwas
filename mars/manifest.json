@@ -1,0 +1,23 @@
+{
+  "name": "MARS",
+  "short_name": "MARS",
+  "version": "0.1.0",
+  "description": "Minimalistic ICWS '94 Core War simulator powered by WebAssembly.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08090D",
+  "theme_color": "#08090D",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml"
+    }
+  ]
+}
