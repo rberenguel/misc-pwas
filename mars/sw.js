@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mars-corewar-v3';
+const CACHE_NAME = 'mars-corewar-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './styles/app.css',
   './src/app.js',
   './src/assembler.js',
+  './src/audio.js',
   './src/learn-data.js',
   './src/mars-engine.js',
   './src/storage.js',

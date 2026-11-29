@@ -32,9 +32,14 @@
         <span id="cycle-max" class="mono muted">80,000</span>
       </div>
 
-      <button id="btn-quick-rematch" class="icon-btn" title="New Battle (R)" aria-label="New Battle">
-        <i class="ph-light ph-arrows-clockwise"></i>
-      </button>
+      <div class="topbar-actions">
+        <button id="btn-audio" class="icon-btn" title="Toggle Soundscape" aria-label="Toggle Sound">
+          <i id="icon-audio" class="ph-light ph-speaker-slash"></i>
+        </button>
+        <button id="btn-quick-rematch" class="icon-btn" title="New Battle (R)" aria-label="New Battle">
+          <i class="ph-light ph-arrows-clockwise"></i>
+        </button>
+      </div>
     </header>
 
     <!-- Main Content Area (Split on iPad/Desktop, Tabbed on iPhone) -->
@@ -48,6 +53,8 @@
         <div class="core-stage">
           <canvas id="core-canvas"></canvas>
 
+          <button id="btn-zoom-reset" class="zoom-pill mono hidden" title="Reset zoom">1.0×</button>
+
           <!-- Winner / Round Result Toast Overlay -->
           <div id="result-banner" class="result-banner hidden">
             <span id="result-badge" class="result-badge"></span>
@@ -56,13 +63,28 @@
           </div>
         </div>
 
+        <!-- Time-Travel Timeline & Seed Lock Bar -->
+        <div class="timeline-bar">
+          <button id="btn-step-back" class="mini-btn mono" title="Step back 1 cycle">-1</button>
+          <input id="timeline-slider" type="range" min="0" max="0" value="0" aria-label="Time-travel cycle scrubber" />
+          <button id="btn-seed-lock" class="mini-btn mono" title="Lock/unlock placement seed">
+            <i id="icon-seed-lock" class="ph-light ph-lock-open"></i>
+            <span id="seed-label">0000</span>
+          </button>
+        </div>
+
         <!-- Compact Inline Inspector Bar (when a cell is tapped) -->
         <div id="mini-inspector" class="mini-inspector">
           <div class="mini-ins-left">
             <span class="mono muted" id="mini-addr">CORE 8000</span>
             <span class="mono" id="mini-disasm">Tap any cell to inspect</span>
           </div>
-          <span id="mini-owner" class="mini-owner-pill hidden"></span>
+          <div class="mini-ins-right">
+            <span id="mini-owner" class="mini-owner-pill hidden"></span>
+            <button id="btn-toggle-bp" class="bp-btn" title="Toggle breakpoint on selected cell" aria-label="Toggle breakpoint">
+              <i class="ph-light ph-record"></i>
+            </button>
+          </div>
         </div>
 
         <!-- Transport & Speed Controls -->
@@ -113,16 +135,19 @@
           </div>
 
           <div class="code-box">
-            <pre id="code-highlight" class="code-layer code-highlight mono" aria-hidden="true"></pre>
-            <textarea
-              id="code-input"
-              class="code-layer code-textarea mono"
-              spellcheck="false"
-              autocapitalize="off"
-              autocorrect="off"
-              autocomplete="off"
-              placeholder=";redcode-94&#10;MOV.I $0, $1"
-            ></textarea>
+            <div id="code-gutter" class="code-gutter mono" aria-hidden="true"></div>
+            <div class="code-editor-wrap">
+              <pre id="code-highlight" class="code-layer code-highlight mono" aria-hidden="true"></pre>
+              <textarea
+                id="code-input"
+                class="code-layer code-textarea mono"
+                spellcheck="false"
+                autocapitalize="off"
+                autocorrect="off"
+                autocomplete="off"
+                placeholder=";redcode-94&#10;MOV.I $0, $1"
+              ></textarea>
+            </div>
           </div>
 
           <!-- Contextual Live Opcode Hint -->
@@ -130,6 +155,8 @@
 
           <!-- iOS Quick-Symbol Accessory Bar -->
           <div id="symbol-bar" class="symbol-bar" aria-label="Redcode quick symbols">
+            <button type="button" id="btn-undo" title="Undo"><i class="ph-light ph-arrow-u-up-left"></i></button>
+            <button type="button" id="btn-redo" title="Redo"><i class="ph-light ph-arrow-u-up-right"></i></button>
             <button type="button" data-ins="#">#</button>
             <button type="button" data-ins="$">$</button>
             <button type="button" data-ins="@">@</button>
@@ -165,6 +192,11 @@
             <button id="btn-new-warrior" class="pill-btn accent">+ New</button>
           </div>
           <div id="warrior-list" class="warrior-list"></div>
+          <div class="backup-bar">
+            <button id="btn-export-json" class="wc-btn"><i class="ph-light ph-download-simple"></i> Export JSON</button>
+            <button id="btn-import-file" class="wc-btn"><i class="ph-light ph-upload-simple"></i> Import JSON / .red</button>
+            <input id="file-import-input" type="file" accept=".json,.red,.txt,application/json,text/plain" class="hidden" />
+          </div>
         </section>
 
         <!-- CORE INSPECTOR PANE -->
@@ -181,6 +213,18 @@
 
         <!-- MATCH / HILL & SETTINGS PANE -->
         <section class="pane studio-pane" data-pane="match">
+          <div class="panel-card">
+            <div class="card-head">
+              <h3><i class="ph-light ph-crown"></i> Local King of the Hill</h3>
+              <span class="muted mono" id="hill-timing">8 Classics</span>
+            </div>
+            <p class="card-desc">Challenge the full local Hill with your P1 warrior (20 rounds vs each opponent · Core War 3W+T scoring).</p>
+            <div class="round-buttons">
+              <button id="btn-run-hill" class="pill-btn accent"><i class="ph-light ph-crown"></i> Challenge Hill (P1)</button>
+            </div>
+            <div id="hill-results" class="hill-results hidden"></div>
+          </div>
+
           <div class="panel-card">
             <div class="card-head">
               <h3>Series Match</h3>

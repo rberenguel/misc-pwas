@@ -229,7 +229,7 @@ html, body {
 .core-stage {
   position: relative;
   flex: 1;
-  min-height: 180px;
+  min-height: 0;
   background: #0D1014;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -237,6 +237,8 @@ html, body {
 }
 
 #core-canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -1133,6 +1135,172 @@ input[type="range"]::-webkit-slider-thumb {
   .speed-control {
     max-width: none;
   }
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.icon-btn.active {
+  color: var(--accent);
+  border-color: rgba(34, 211, 238, 0.4);
+}
+
+.zoom-pill {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 99px;
+  border: 1px solid var(--border-strong);
+  background: rgba(12, 14, 20, 0.86);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+/* Time-Travel Timeline Bar */
+.timeline-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mini-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mini-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.mini-btn.locked {
+  color: var(--accent);
+  border-color: rgba(34, 211, 238, 0.4);
+}
+
+.mini-ins-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.bp-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.bp-btn.active {
+  color: #FBBF24;
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+}
+
+/* Editor Line-Number Gutter */
+.code-box {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  display: flex;
+}
+
+.code-gutter {
+  width: 34px;
+  flex-shrink: 0;
+  padding: 12px 6px 12px 0;
+  text-align: right;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(124, 132, 150, 0.55);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+  user-select: none;
+}
+
+.code-gutter .g-line {
+  display: block;
+  height: 21.6px;
+}
+
+.code-gutter .g-line.pc-active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.code-editor-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+/* Backup Bar & Hill Leaderboard */
+.backup-bar {
+  display: flex;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.hill-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.hill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.hill-row.is-p1 {
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+}
+
+.hill-rank {
+  width: 24px;
+  color: var(--muted);
 }
 
 /* Standard misc-pwas SW Update Banner */

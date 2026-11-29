@@ -126,7 +126,10 @@ export class MarsEngine {
         );
       }
       const startPc = (startAddr + w.org) % coresize;
-      this.exports.mars_add_warrior(startPc, w.instructions.length);
+      const wId = this.exports.mars_add_warrior(startPc, w.instructions.length);
+      if (wId >= 0 && typeof this.exports.mars_set_warrior_pin === 'function') {
+        this.exports.mars_set_warrior_pin(wId, w.pin !== undefined && w.pin !== null ? w.pin : -1);
+      }
       placements.push({ startAddr, startPc, length: w.instructions.length });
     }
 

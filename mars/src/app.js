@@ -6,8 +6,11 @@ import { MarsEngine, WARRIOR_PALETTE } from './mars-engine.js';
 import { CoreVisualizer } from './visualizer.js';
 import {
   getAllWarriors, loadCustomWarriors, saveCustomWarriors,
-  loadConfig, saveConfig, loadClearedChallenges, saveClearedChallenge
+  loadConfig, saveConfig, loadClearedChallenges, saveClearedChallenge,
+  loadHillHistory, saveHillHistory, exportAllData, importAllData
 } from './storage.js';
+import { BUILTIN_WARRIORS } from './warriors.js';
+import { toggleAudio, playBattlePulse, playBreakpointHit, playRoundEnd } from './audio.js';
 import {
   OPCODE_DOCS, OPCODE_HINT_MAP, MODE_DOCS, MODIFIER_DOCS,
   SNIPPETS, TUTORIAL_LESSONS, CHALLENGES
@@ -36,6 +39,14 @@ class MarsApp {
     this.selectedAddr = 0;
     this.draftCodes = {};      // Per-slot live source buffer
     this.assembledSlots = [];
+    this.currentPlacements = [];
+    this.currentSeed = (Date.now() & 0xFFFF) >>> 0;
+    this.seedLocked = false;
+    this.currentStartTurn = 0;
+    this.maxReachedCycle = 0;
+    this.breakpoints = new Set();
+    this.undoStacks = {};
+    this.lastTotalProcs = 0;
 
     this._cacheDom();
     this._bindEvents();
@@ -47,16 +58,25 @@ class MarsApp {
       statusDot: document.getElementById('status-dot'),
       cycleNum: document.getElementById('cycle-num'),
       cycleMax: document.getElementById('cycle-max'),
+      btnAudio: document.getElementById('btn-audio'),
+      iconAudio: document.getElementById('icon-audio'),
       btnQuickRematch: document.getElementById('btn-quick-rematch'),
       warriorStrip: document.getElementById('warrior-strip'),
       canvas: document.getElementById('core-canvas'),
+      btnZoomReset: document.getElementById('btn-zoom-reset'),
       resultBanner: document.getElementById('result-banner'),
       resultBadge: document.getElementById('result-badge'),
       resultText: document.getElementById('result-text'),
       btnBannerRematch: document.getElementById('btn-banner-rematch'),
+      btnStepBack: document.getElementById('btn-step-back'),
+      timelineSlider: document.getElementById('timeline-slider'),
+      btnSeedLock: document.getElementById('btn-seed-lock'),
+      iconSeedLock: document.getElementById('icon-seed-lock'),
+      seedLabel: document.getElementById('seed-label'),
       miniAddr: document.getElementById('mini-addr'),
       miniDisasm: document.getElementById('mini-disasm'),
       miniOwner: document.getElementById('mini-owner'),
+      btnToggleBp: document.getElementById('btn-toggle-bp'),
       btnPlay: document.getElementById('btn-play'),
       iconPlay: document.getElementById('icon-play'),
       iconPause: document.getElementById('icon-pause'),
@@ -76,17 +96,26 @@ class MarsApp {
       editorStatus: document.getElementById('editor-status'),
       codeInput: document.getElementById('code-input'),
       codeHighlight: document.getElementById('code-highlight'),
+      codeGutter: document.getElementById('code-gutter'),
       opcodeHint: document.getElementById('opcode-hint'),
       symbolBar: document.getElementById('symbol-bar'),
+      btnUndo: document.getElementById('btn-undo'),
+      btnRedo: document.getElementById('btn-redo'),
       btnShareWarrior: document.getElementById('btn-share-warrior'),
       btnSaveWarrior: document.getElementById('btn-save-warrior'),
       btnDeploy: document.getElementById('btn-deploy'),
       libraryFilters: document.getElementById('library-filters'),
       warriorList: document.getElementById('warrior-list'),
       btnNewWarrior: document.getElementById('btn-new-warrior'),
+      btnExportJson: document.getElementById('btn-export-json'),
+      btnImportFile: document.getElementById('btn-import-file'),
+      fileImportInput: document.getElementById('file-import-input'),
       inspectAddrInput: document.getElementById('inspect-addr-input'),
       pcJumpPills: document.getElementById('pc-jump-pills'),
       coreDump: document.getElementById('core-dump'),
+      btnRunHill: document.getElementById('btn-run-hill'),
+      hillTiming: document.getElementById('hill-timing'),
+      hillResults: document.getElementById('hill-results'),
       matchTiming: document.getElementById('match-timing'),
       matchResults: document.getElementById('match-results'),
       settingWarriors: document.getElementById('setting-warriors'),
@@ -106,9 +135,16 @@ class MarsApp {
     this._updateSpeedLabel();
 
     this.engine = await MarsEngine.load('./mars.wasm');
-    this.visualizer = new CoreVisualizer(this.el.canvas, this.engine, (addr) => {
-      this._selectCell(addr);
-    });
+    this.visualizer = new CoreVisualizer(
+      this.el.canvas,
+      this.engine,
+      (addr) => this._selectCell(addr),
+      (zoom) => {
+        this.el.btnZoomReset.classList.toggle('hidden', zoom <= 1.05);
+        this.el.btnZoomReset.textContent = `${zoom.toFixed(1)}×`;
+      }
+    );
+    this.visualizer.breakpoints = this.breakpoints;
 
     this._syncSlotDrafts();
     this._loadSharedFromHash();
@@ -120,7 +156,7 @@ class MarsApp {
     this._renderGuide();
     this._renderRef('');
 
-    this.resetBattle({ autoRun: true });
+    this.resetBattle({ autoRun: false });
     this._startLoop();
 
     // Register Service Worker with standard misc-pwas update banner
@@ -190,11 +226,37 @@ class MarsApp {
       }
     });
 
+    // Audio toggle & Zoom reset
+    this.el.btnAudio.addEventListener('click', () => {
+      const on = toggleAudio();
+      this.el.btnAudio.classList.toggle('active', on);
+      this.el.iconAudio.className = on ? 'ph-light ph-speaker-high' : 'ph-light ph-speaker-slash';
+    });
+    this.el.btnZoomReset.addEventListener('click', () => {
+      if (this.visualizer) this.visualizer.resetZoom();
+    });
+
+    // Time-Travel Timeline, Step Back, Seed Lock & Breakpoints
+    this.el.btnStepBack.addEventListener('click', () => {
+      if (!this.engine) return;
+      const cur = this.engine.getState().cycle;
+      if (cur > 0) this.seekToCycle(cur - 1);
+    });
+    this.el.timelineSlider.addEventListener('input', () => {
+      this.seekToCycle(Number(this.el.timelineSlider.value));
+    });
+    this.el.btnSeedLock.addEventListener('click', () => {
+      this.seedLocked = !this.seedLocked;
+      this.el.btnSeedLock.classList.toggle('locked', this.seedLocked);
+      this.el.iconSeedLock.className = this.seedLocked ? 'ph-light ph-lock' : 'ph-light ph-lock-open';
+    });
+    this.el.btnToggleBp.addEventListener('click', () => this._toggleBreakpoint(this.selectedAddr));
+
     // Transport
     this.el.btnPlay.addEventListener('click', () => this.toggleRun());
     this.el.btnStep1.addEventListener('click', () => this.stepCycles(1));
     this.el.btnStep100.addEventListener('click', () => this.stepCycles(100));
-    this.el.btnReset.addEventListener('click', () => this.resetBattle({ autoRun: false }));
+    this.el.btnReset.addEventListener('click', () => this.resetBattle({ autoRun: false, keepSeed: true }));
     this.el.btnQuickRematch.addEventListener('click', () => this.resetBattle({ autoRun: true }));
     this.el.btnBannerRematch.addEventListener('click', () => this.resetBattle({ autoRun: true }));
 
@@ -216,8 +278,10 @@ class MarsApp {
 
     // Code Editor input & scroll sync
     this.el.codeInput.addEventListener('input', () => {
+      this._pushUndo(this.activeSlot, this.el.codeInput.value);
       this.draftCodes[this.activeSlot].code = this.el.codeInput.value;
       this._updateHighlight();
+      this._updateGutter();
       this._validateEditor();
       this._updateOpcodeHint();
     });
@@ -227,7 +291,10 @@ class MarsApp {
     this.el.codeInput.addEventListener('scroll', () => {
       this.el.codeHighlight.scrollTop = this.el.codeInput.scrollTop;
       this.el.codeHighlight.scrollLeft = this.el.codeInput.scrollLeft;
+      this.el.codeGutter.scrollTop = this.el.codeInput.scrollTop;
     });
+    this.el.btnUndo.addEventListener('click', () => this._applyUndoRedo(-1));
+    this.el.btnRedo.addEventListener('click', () => this._applyUndoRedo(1));
     this.el.codeInput.addEventListener('keydown', (e) => {
       if (e.key === 'Tab') {
         e.preventDefault();
@@ -291,6 +358,18 @@ class MarsApp {
         this._selectCell(((val % this.config.coresize) + this.config.coresize) % this.config.coresize);
       }
     });
+
+    // Export JSON & Import JSON / .red
+    this.el.btnExportJson.addEventListener('click', () => this._exportJsonBackup());
+    this.el.btnImportFile.addEventListener('click', () => this.el.fileImportInput.click());
+    this.el.fileImportInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) this._importFile(file);
+      e.target.value = '';
+    });
+
+    // Local King of the Hill
+    this.el.btnRunHill.addEventListener('click', () => this._runHill());
 
     // Series Match Runner
     document.querySelectorAll('[data-rounds]').forEach((btn) => {
@@ -390,16 +469,76 @@ class MarsApp {
     this.el.codeHighlight.innerHTML = this._highlightRedcode(this.el.codeInput.value);
   }
 
-  _insertAtCursor(text) {
+  _insertAtCursor(text, { beforeEnd = false } = {}) {
     const ta = this.el.codeInput;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
+    let start = ta.selectionStart;
+    let end = ta.selectionEnd;
+
+    if (beforeEnd) {
+      const mEnd = ta.value.match(/^\s*END\b/im);
+      if (mEnd && start >= mEnd.index) {
+        start = end = mEnd.index;
+      }
+    }
+
     ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
     ta.selectionStart = ta.selectionEnd = start + text.length;
     ta.focus();
+    this._pushUndo(this.activeSlot, ta.value);
     this.draftCodes[this.activeSlot].code = ta.value;
     this._updateHighlight();
+    this._updateGutter();
     this._validateEditor();
+  }
+
+  _pushUndo(slot, code) {
+    if (!this.undoStacks[slot]) {
+      this.undoStacks[slot] = { stack: [code], idx: 0 };
+      return;
+    }
+    const u = this.undoStacks[slot];
+    if (u.stack[u.idx] === code) return;
+    u.stack = u.stack.slice(0, u.idx + 1);
+    u.stack.push(code);
+    if (u.stack.length > 60) u.stack.shift();
+    u.idx = u.stack.length - 1;
+  }
+
+  _applyUndoRedo(delta) {
+    const u = this.undoStacks[this.activeSlot];
+    if (!u) return;
+    const nextIdx = u.idx + delta;
+    if (nextIdx < 0 || nextIdx >= u.stack.length) return;
+    u.idx = nextIdx;
+    const code = u.stack[u.idx];
+    this.el.codeInput.value = code;
+    this.draftCodes[this.activeSlot].code = code;
+    this._updateHighlight();
+    this._updateGutter();
+    this._validateEditor();
+    this._updateOpcodeHint();
+  }
+
+  _updateGutter() {
+    const lines = this.el.codeInput.value.split('\n').length;
+    let activeLineNo = -1;
+    if (this.engine && this.assembledSlots[this.activeSlot] && this.currentPlacements[this.activeSlot]) {
+      const st = this.engine.getState();
+      const w = st.warriors[this.activeSlot];
+      const p = this.currentPlacements[this.activeSlot];
+      const asm = this.assembledSlots[this.activeSlot];
+      if (w && w.alive && w.pc !== 0xFFFFFFFF) {
+        const rel = (w.pc - p.startAddr + this.config.coresize) % this.config.coresize;
+        if (rel >= 0 && rel < asm.instructions.length) {
+          activeLineNo = asm.instructions[rel].lineNo;
+        }
+      }
+    }
+    let html = '';
+    for (let i = 1; i <= lines; i++) {
+      html += `<span class="g-line${i === activeLineNo ? ' pc-active' : ''}">${i}</span>`;
+    }
+    this.el.codeGutter.innerHTML = html;
   }
 
   _renderEditorSlots() {
@@ -421,7 +560,9 @@ class MarsApp {
     const d = this.draftCodes[slotIdx];
     this.el.editorName.value = d.name;
     this.el.codeInput.value = d.code;
+    this._pushUndo(slotIdx, d.code);
     this._updateHighlight();
+    this._updateGutter();
     this._validateEditor();
     this._updateOpcodeHint();
     this._renderEditorSlots();
@@ -745,7 +886,7 @@ class MarsApp {
     const insertSnippet = (text) => {
       this._switchStudioTab('code');
       if (window.innerWidth < 860) this._switchMobileTab('code');
-      requestAnimationFrame(() => this._insertAtCursor(text + '\n'));
+      requestAnimationFrame(() => this._insertAtCursor(text + '\n', { beforeEnd: true }));
     };
 
     this.el.refContent.querySelectorAll('[data-ins-snip]').forEach((btn) => {
@@ -895,10 +1036,18 @@ class MarsApp {
     return results;
   }
 
-  resetBattle({ autoRun = false } = {}) {
+  resetBattle({ autoRun = false, keepSeed = false } = {}) {
     const assembled = this._assembleActiveSlots();
     if (!assembled) return;
     this.assembledSlots = assembled;
+
+    if (!keepSeed && !this.seedLocked) {
+      this.currentSeed = ((Date.now() ^ Math.floor(Math.random() * 0xFFFFFFFF)) >>> 0) & 0xFFFF;
+      this.currentStartTurn = Math.floor(Math.random() * assembled.length);
+    }
+    this.el.seedLabel.textContent = this.currentSeed.toString(16).toUpperCase().padStart(4, '0');
+    this.maxReachedCycle = 0;
+    this.lastTotalProcs = assembled.length;
 
     this.engine.resetPSpace();
     this.engine.init({
@@ -906,18 +1055,206 @@ class MarsApp {
       maxCycles: this.config.maxCycles,
       maxProcesses: this.config.maxProcesses,
       pspaceSize: Math.max(1, Math.floor(this.config.coresize / 16)),
-      startTurn: Math.floor(Math.random() * assembled.length)
+      startTurn: this.currentStartTurn
     });
-    const placements = this.engine.loadWarriors(assembled, { minDistance: 100 });
+    const placements = this.engine.loadWarriors(assembled, { minDistance: 100, seed: this.currentSeed });
+    this.currentPlacements = placements;
     this.selectedAddr = placements[0] ? placements[0].startPc : 0;
     this.visualizer.selectedAddr = this.selectedAddr;
 
     this.el.resultBanner.classList.add('hidden');
     this.cycleAccumulator = 0;
     this.setRunning(autoRun);
+    this._syncTimeline(0);
     this._updateTelemetry();
+    this._updateGutter();
     this._selectCell(this.selectedAddr);
     this.visualizer.render();
+  }
+
+  _syncTimeline(cycle) {
+    if (cycle > this.maxReachedCycle) this.maxReachedCycle = cycle;
+    this.el.timelineSlider.max = String(Math.max(1, this.maxReachedCycle));
+    this.el.timelineSlider.value = String(cycle);
+  }
+
+  seekToCycle(targetCycle) {
+    if (!this.engine || !this.assembledSlots.length) return;
+    this.setRunning(false);
+    const clamped = Math.max(0, Math.min(targetCycle, this.config.maxCycles));
+    this.engine.resetPSpace();
+    this.engine.init({
+      coresize: this.config.coresize,
+      maxCycles: this.config.maxCycles,
+      maxProcesses: this.config.maxProcesses,
+      pspaceSize: Math.max(1, Math.floor(this.config.coresize / 16)),
+      startTurn: this.currentStartTurn
+    });
+    this.currentPlacements = this.engine.loadWarriors(this.assembledSlots, {
+      minDistance: 100,
+      seed: this.currentSeed
+    });
+    if (clamped > 0) this.engine.step(clamped);
+    this.el.resultBanner.classList.add('hidden');
+    this._syncTimeline(this.engine.getState().cycle);
+    this._updateTelemetry();
+    this._updateMiniInspector();
+    this._updateGutter();
+    if (this.activeStudioTab === 'inspect') this._renderInspectorDump();
+    this.visualizer.render();
+  }
+
+  _toggleBreakpoint(addr) {
+    if (this.breakpoints.has(addr)) this.breakpoints.delete(addr);
+    else this.breakpoints.add(addr);
+    this._updateMiniInspector();
+    this.visualizer.render();
+  }
+
+  _checkBreakpoints() {
+    if (this.breakpoints.size === 0) return -1;
+    const st = this.engine.getState();
+    for (const w of st.warriors) {
+      if (w.alive && this.breakpoints.has(w.pc)) return w.pc;
+    }
+    return -1;
+  }
+
+  _exportJsonBackup() {
+    const data = exportAllData();
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mars-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async _importFile(file) {
+    try {
+      const text = await file.text();
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(text);
+        const { importedWarriors } = importAllData(parsed);
+        this.config = loadConfig();
+        this.warriors = getAllWarriors();
+        this._renderLibrary();
+        this._renderSettings();
+        this._renderChallenges();
+        const prev = this.el.btnImportFile.innerHTML;
+        this.el.btnImportFile.textContent = `Imported (${importedWarriors}) ✓`;
+        setTimeout(() => { this.el.btnImportFile.innerHTML = prev; }, 1600);
+      } else {
+        // Import .red / .txt Redcode warrior directly into P1
+        const nameMatch = text.match(/;\s*name\s+(.+)/i);
+        const name = (nameMatch ? nameMatch[1].trim() : file.name.replace(/\.[^.]+$/, '')).slice(0, 40);
+        const custom = loadCustomWarriors();
+        const id = 'custom-' + Date.now();
+        custom.unshift({
+          id,
+          name,
+          author: 'Imported',
+          archetype: 'Custom',
+          description: `Imported from ${file.name}`,
+          code: text
+        });
+        saveCustomWarriors(custom);
+        this.warriors = getAllWarriors();
+        this.draftCodes[0] = { id, name, code: text };
+        this._loadSlotIntoEditor(0);
+        this._renderLibrary();
+        this._switchStudioTab('code');
+        if (window.innerWidth < 860) this._switchMobileTab('code');
+      }
+    } catch (err) {
+      window.alert(`Import failed: ${err.message}`);
+    }
+  }
+
+  _runHill() {
+    const p1Res = assemble(this.draftCodes[0].code, {
+      coresize: this.config.coresize,
+      maxCycles: this.config.maxCycles,
+      maxProcesses: this.config.maxProcesses,
+      warriors: 2
+    });
+    if (!p1Res.ok) {
+      this._loadSlotIntoEditor(0);
+      this._switchStudioTab('code');
+      if (window.innerWidth < 860) this._switchMobileTab('code');
+      return;
+    }
+
+    this.setRunning(false);
+    const roundsPerOpp = 20;
+    const t0 = performance.now();
+
+    const pool = [
+      { id: '__p1__', name: this.draftCodes[0].name || 'P1', isP1: true, asm: p1Res },
+      ...BUILTIN_WARRIORS.map((w) => ({
+        id: w.id,
+        name: w.name,
+        isP1: false,
+        asm: assemble(w.code, {
+          coresize: this.config.coresize,
+          maxCycles: this.config.maxCycles,
+          maxProcesses: this.config.maxProcesses,
+          warriors: 2
+        })
+      })).filter((x) => x.asm.ok)
+    ];
+
+    const stats = pool.map((p) => ({ ...p, wins: 0, ties: 0, losses: 0, games: 0 }));
+
+    // Full round-robin across the Hill (Core War 3*W + T scoring)
+    for (let i = 0; i < stats.length; i++) {
+      for (let j = i + 1; j < stats.length; j++) {
+        this.engine.resetPSpace();
+        for (let r = 0; r < roundsPerOpp; r++) {
+          this.engine.init({
+            coresize: this.config.coresize,
+            maxCycles: this.config.maxCycles,
+            maxProcesses: this.config.maxProcesses,
+            pspaceSize: Math.max(1, Math.floor(this.config.coresize / 16)),
+            startTurn: r % 2
+          });
+          this.engine.loadWarriors([stats[i].asm, stats[j].asm], { minDistance: 100 });
+          this.engine.step(this.config.maxCycles);
+          const st = this.engine.getState();
+          stats[i].games++;
+          stats[j].games++;
+          if (st.winner === 0) { stats[i].wins++; stats[j].losses++; }
+          else if (st.winner === 1) { stats[j].wins++; stats[i].losses++; }
+          else { stats[i].ties++; stats[j].ties++; }
+        }
+      }
+    }
+
+    for (const s of stats) {
+      s.score = s.games > 0 ? ((3 * s.wins + s.ties) / s.games) * 100 : 0;
+    }
+    stats.sort((a, b) => b.score - a.score);
+
+    const dt = (performance.now() - t0).toFixed(1);
+    const totalMatches = (stats.length * (stats.length - 1) / 2) * roundsPerOpp;
+    this.el.hillTiming.textContent = `${totalMatches}r in ${dt}ms`;
+
+    const p1Rank = stats.findIndex((s) => s.isP1) + 1;
+    const p1Stat = stats.find((s) => s.isP1);
+    const hist = loadHillHistory();
+    hist.unshift({ name: p1Stat.name, rank: p1Rank, score: Number(p1Stat.score.toFixed(1)), at: Date.now() });
+    saveHillHistory(hist);
+
+    this.el.hillResults.innerHTML = stats.map((s, idx) => `
+      <div class="hill-row ${s.isP1 ? 'is-p1' : ''}">
+        <span style="display:flex;align-items:center;gap:6px">
+          <span class="hill-rank mono">#${idx + 1}</span>
+          <strong>${s.name}</strong>
+        </span>
+        <span class="mono">${s.score.toFixed(1)} <span class="muted">(${s.wins}W/${s.ties}D)</span></span>
+      </div>`).join('');
+    this.el.hillResults.classList.remove('hidden');
   }
 
   setRunning(val) {
@@ -942,8 +1279,10 @@ class MarsApp {
     const done = this.engine.step(n);
     this.engine.decayHeat(6);
     this.visualizer.render();
+    this._syncTimeline(this.engine.getState().cycle);
     this._updateTelemetry();
     this._updateMiniInspector();
+    this._updateGutter();
     if (this.activeStudioTab === 'inspect') this._renderInspectorDump();
     if (done) this._showResult();
   }
@@ -951,6 +1290,7 @@ class MarsApp {
   _showResult() {
     this.setRunning(false);
     const st = this.engine.getState();
+    playRoundEnd(st.winner >= 0);
     if (st.winner >= 0) {
       const pal = WARRIOR_PALETTE[st.winner];
       const name = this.assembledSlots[st.winner]?.displayName || `P${st.winner + 1}`;
@@ -1022,6 +1362,7 @@ class MarsApp {
     } else {
       this.el.miniOwner.classList.add('hidden');
     }
+    this.el.btnToggleBp.classList.toggle('active', this.breakpoints.has(cell.addr));
   }
 
   _renderInspectorDump() {
@@ -1149,11 +1490,39 @@ class MarsApp {
         if (toRun > 0) {
           this.cycleAccumulator -= toRun;
           const capped = Math.min(toRun, 2500);
-          const done = this.engine.step(capped);
+          let done = false;
+          let hitBp = -1;
+
+          if (this.breakpoints.size > 0) {
+            for (let k = 0; k < capped; k++) {
+              done = this.engine.step(1);
+              hitBp = this._checkBreakpoints();
+              if (done || hitBp >= 0) break;
+            }
+          } else {
+            done = this.engine.step(capped);
+          }
+
           this.engine.decayHeat(12);
+          const st = this.engine.getState();
+          this._syncTimeline(st.cycle);
           this._updateTelemetry();
           this._updateMiniInspector();
-          if (done) this._showResult();
+
+          const totalProcs = st.warriors.reduce((s, w) => s + w.procs, 0);
+          const deltaProcs = totalProcs - this.lastTotalProcs;
+          this.lastTotalProcs = totalProcs;
+          const leadPc = st.warriors[0]?.pc ?? 0;
+          playBattlePulse({ pc: leadPc, coresize: this.config.coresize, deltaProcs, writes: capped });
+
+          if (hitBp >= 0) {
+            this.setRunning(false);
+            playBreakpointHit();
+            this._selectCell(hitBp);
+            this._updateGutter();
+          } else if (done) {
+            this._showResult();
+          }
         } else {
           this.engine.decayHeat(4);
         }

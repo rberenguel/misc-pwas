@@ -105,6 +105,9 @@ static uint8_t  g_vis_pc[MAX_CORESIZE];
 /* Warrior state & P-space */
 static Warrior  g_warriors[MAX_WARRIORS];
 static uint16_t g_pspace[MAX_WARRIORS][MAX_PSPACE];
+static uint16_t g_pspace_res[MAX_WARRIORS];
+static int32_t  g_warrior_pin[MAX_WARRIORS];
+static uint32_t g_pspace_slot[MAX_WARRIORS];
 
 /* Simulation parameters & state */
 static uint32_t g_coresize     = 8000;
@@ -199,13 +202,29 @@ EXPORT void mars_reset_pspace(void) {
         for (uint32_t i = 0; i < MAX_PSPACE; i++) {
             g_pspace[w][i] = 0;
         }
-        g_pspace[w][0] = (uint16_t)(g_coresize - 1u);
+        g_pspace_res[w]  = (uint16_t)(g_coresize - 1u);
+        g_warrior_pin[w] = -1;
+        g_pspace_slot[w] = w;
     }
 }
 
 EXPORT void mars_set_pspace_result(uint32_t w, uint16_t val) {
     if (w < MAX_WARRIORS) {
-        g_pspace[w][0] = val % (uint16_t)g_coresize;
+        g_pspace_res[w] = (uint16_t)(val % g_coresize);
+    }
+}
+
+EXPORT void mars_set_warrior_pin(uint32_t w, int32_t pin) {
+    if (w >= MAX_WARRIORS) return;
+    g_warrior_pin[w] = pin;
+    g_pspace_slot[w] = w;
+    if (pin >= 0) {
+        for (uint32_t j = 0; j < w; j++) {
+            if (g_warrior_pin[j] == pin) {
+                g_pspace_slot[w] = g_pspace_slot[j];
+                break;
+            }
+        }
     }
 }
 
@@ -636,7 +655,9 @@ static void exec_warrior(uint32_t w_idx) {
             uint32_t pidx = (mod == MOD_A || mod == MOD_AB)
                 ? (ira.a_val % g_pspacesize)
                 : (ira.b_val % g_pspacesize);
-            uint16_t pval = g_pspace[w_idx][pidx];
+            uint16_t pval = (pidx == 0)
+                ? g_pspace_res[w_idx]
+                : g_pspace[g_pspace_slot[w_idx]][pidx];
             if (mod == MOD_A || mod == MOD_BA) dst->a_val = pval;
             else                               dst->b_val = pval;
             mark_vis(wpb, owner, EVT_WRITE, 200);
@@ -651,7 +672,7 @@ static void exec_warrior(uint32_t w_idx) {
                 ? (irb.a_val % g_pspacesize)
                 : (irb.b_val % g_pspacesize);
             if (pidx != 0) {
-                g_pspace[w_idx][pidx] = sval;
+                g_pspace[g_pspace_slot[w_idx]][pidx] = sval;
             }
             queue_push(w, next_pc);
             break;
