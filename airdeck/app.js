@@ -13,6 +13,12 @@ import {
   svgToPngBlob,
 } from './renderer.js';
 
+const STORAGE_SCALE_KEY = 'airdeck_selphy_scale_pct';
+const savedScalePct = Number(localStorage.getItem(STORAGE_SCALE_KEY));
+const initialScalePct = Number.isFinite(savedScalePct) && savedScalePct >= 92 && savedScalePct <= 102
+  ? savedScalePct
+  : 97.1; // 50 / 51.5 mm measured on Canon Selphy borderless
+
 const state = {
   format: 'selphy', // 'selphy' | 'a4-duplex' | 'a4-bifold'
   density: 'full',  // 'full' (2 faces) | 'compact' (1 face)
@@ -22,7 +28,7 @@ const state = {
   cutGuides: true,
   calibration: true,
   gap: 0,
-  scaleComp: 1.0,
+  scaleComp: initialScalePct / 100,
   view: 'sheets', // 'sheets' | 'cards'
 };
 
@@ -293,20 +299,38 @@ function bindEvents() {
     render();
   });
 
-  // Scale compensation slider & presets
-  $('scale-comp').addEventListener('input', (e) => {
-    state.scaleComp = Number(e.target.value) / 100;
-    $('scale-comp-val').textContent = `${Number(e.target.value).toFixed(1)}%`;
+  function applyScalePct(pct, syncMeasured = true) {
+    const clamped = Math.min(102, Math.max(92, pct));
+    state.scaleComp = clamped / 100;
+    $('scale-comp').value = clamped.toFixed(1);
+    $('scale-comp-val').textContent = `${clamped.toFixed(1)}%`;
+    if (syncMeasured) {
+      $('measured-mm').value = (50 / state.scaleComp).toFixed(1);
+    }
+    try { localStorage.setItem(STORAGE_SCALE_KEY, clamped.toFixed(1)); } catch {}
     render();
+  }
+
+  // Sync initial scale UI from saved/default value
+  $('scale-comp').value = initialScalePct.toFixed(1);
+  $('scale-comp-val').textContent = `${initialScalePct.toFixed(1)}%`;
+  $('measured-mm').value = (50 / state.scaleComp).toFixed(1);
+
+  // Scale compensation slider, presets & measured-mm calculator
+  $('scale-comp').addEventListener('input', (e) => {
+    applyScalePct(Number(e.target.value), true);
+  });
+
+  $('measured-mm').addEventListener('input', (e) => {
+    const mm = Number(e.target.value);
+    if (Number.isFinite(mm) && mm >= 45 && mm <= 55) {
+      applyScalePct((50 / mm) * 100, false);
+    }
   });
 
   document.querySelectorAll('.pill[data-scale]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const val = Number(btn.dataset.scale);
-      state.scaleComp = val / 100;
-      $('scale-comp').value = String(val);
-      $('scale-comp-val').textContent = `${val.toFixed(1)}%`;
-      render();
+      applyScalePct(Number(btn.dataset.scale), true);
     });
   });
 

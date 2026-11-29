@@ -257,37 +257,38 @@ export function renderCardGroup(game, face, opts = {}) {
     showBorder = false,
   } = opts;
 
-  const PAD_X = 2.2;
-  const COL_GAP = 2.4;
-  const COL_W = (CARD_W - PAD_X * 2 - COL_GAP) / 2; // 40.1 mm
-  const HEADER_H = compact ? 4.2 : 4.6;
-  const BODY_TOP = HEADER_H + 1.5;
-  const BODY_BOT = CARD_H - 1.4;
+  const PAD_X = 2.8; // safe for 3–4 mm corner rounder
+  const HEADER_INSET = 3.2; // extra clearance at top corners
+  const COL_GAP = 2.2;
+  const COL_W = (CARD_W - PAD_X * 2 - COL_GAP) / 2; // 39.6 mm
+  const HEADER_H = compact ? 4.3 : 4.7;
+  const BODY_TOP = HEADER_H + 1.4;
+  const BODY_BOT = CARD_H - 1.8;
 
-  const bodySize = (compact ? 1.94 : 2.22) * fontScale;
-  const lineH = bodySize * 1.24;
-  const headSize = (compact ? 1.62 : 1.78) * fontScale;
-  const paraGap = (compact ? 0.55 : 0.72) * fontScale;
-  const bulletIndent = 1.6;
+  const bodySize = (compact ? 1.92 : 2.18) * fontScale;
+  const lineH = bodySize * 1.23;
+  const headSize = (compact ? 1.60 : 1.75) * fontScale;
+  const paraGap = (compact ? 0.50 : 0.66) * fontScale;
+  const bulletIndent = 1.55;
 
   let overflow = false;
   const out = [];
 
-  // Card background
-  out.push(`<rect x="0" y="0" width="${CARD_W}" height="${CARD_H}" fill="#ffffff"${showBorder ? ' stroke="#cbd5e1" stroke-width="0.2" rx="1.2"' : ''}/>`);
+  // Card background (3.2 mm rx preview when showBorder is on, matching standard corner rounder)
+  out.push(`<rect x="0" y="0" width="${CARD_W}" height="${CARD_H}" fill="#ffffff"${showBorder ? ' stroke="#cbd5e1" stroke-width="0.2" rx="3.2"' : ''}/>`);
 
-  // Accent bar along left edge of header
-  out.push(`<rect x="${PAD_X}" y="1.1" width="1.0" height="${HEADER_H - 1.4}" rx="0.3" fill="${game.accent}"/>`);
+  // Accent bar along left edge of header (inset past corner-rounder curve)
+  out.push(`<rect x="${HEADER_INSET}" y="1.25" width="1.0" height="${HEADER_H - 1.5}" rx="0.3" fill="${game.accent}"/>`);
 
   // Header title & tag
-  out.push(`<text x="${PAD_X + 1.9}" y="${HEADER_H - 0.5}" font-family="${FONT_TITLE}" font-size="${compact ? 2.8 : 3.05}" font-weight="800" fill="#0f172a" letter-spacing="-0.03">${esc(game.title)}</text>`);
+  out.push(`<text x="${HEADER_INSET + 1.8}" y="${HEADER_H - 0.5}" font-family="${FONT_TITLE}" font-size="${compact ? 2.75 : 3.0}" font-weight="800" fill="#0f172a" letter-spacing="-0.03">${esc(game.title)}</text>`);
 
   if (game.subtitle && !compact) {
-    const titleW = measureMm(game.title, 3.05, true, FONT_TITLE);
-    out.push(`<text x="${PAD_X + 1.9 + titleW + 2.2}" y="${HEADER_H - 0.65}" font-family="${FONT_STACK}" font-size="1.65" font-weight="500" fill="#64748b">${esc(game.subtitle)}</text>`);
+    const titleW = measureMm(game.title, 3.0, true, FONT_TITLE);
+    out.push(`<text x="${HEADER_INSET + 1.8 + titleW + 2.0}" y="${HEADER_H - 0.65}" font-family="${FONT_STACK}" font-size="1.62" font-weight="500" fill="#64748b">${esc(game.subtitle)}</text>`);
   }
 
-  out.push(`<text x="${CARD_W - PAD_X}" y="${HEADER_H - 0.65}" font-family="${FONT_STACK}" font-size="1.65" font-weight="700" fill="${game.accent}" text-anchor="end" letter-spacing="0.06">${esc(face.tag)}</text>`);
+  out.push(`<text x="${CARD_W - HEADER_INSET}" y="${HEADER_H - 0.65}" font-family="${FONT_STACK}" font-size="1.62" font-weight="700" fill="${game.accent}" text-anchor="end" letter-spacing="0.06">${esc(face.tag)}</text>`);
 
   // Header divider rule
   out.push(`<line x1="${PAD_X}" y1="${HEADER_H + 0.3}" x2="${CARD_W - PAD_X}" y2="${HEADER_H + 0.3}" stroke="#e2e8f0" stroke-width="0.22"/>`);
