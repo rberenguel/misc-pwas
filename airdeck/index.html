@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Air Deck — Pocket Ruleset Printer</title>
+  <link rel="stylesheet" href="style.css" />
+  <style id="dynamic-page-style"></style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <header class="brand">
+        <div class="brand-mark">♠</div>
+        <div>
+          <h1>Air Deck Rules</h1>
+          <p class="subtitle">32 × 87 mm Pocket Card Printer</p>
+        </div>
+      </header>
+
+      <section class="panel">
+        <label class="section-label">Print Format</label>
+        <div class="segmented" id="format-group">
+          <button type="button" data-format="selphy" class="active">Selphy 4×6</button>
+          <button type="button" data-format="a4-duplex">A4 Duplex</button>
+          <button type="button" data-format="a4-bifold">A4 Bi-Fold</button>
+        </div>
+        <p class="hint" id="format-hint"></p>
+      </section>
+
+      <section class="panel">
+        <label class="section-label">Cards per Game</label>
+        <div class="segmented" id="density-group">
+          <button type="button" data-density="full" class="active">2 Faces (Full)</button>
+          <button type="button" data-density="compact">1 Face (Compact)</button>
+        </div>
+        <p class="hint" id="density-hint"></p>
+      </section>
+
+      <section class="panel">
+        <div class="row-between">
+          <label class="section-label">Games</label>
+          <span class="meta-count" id="card-count"></span>
+        </div>
+        <div class="preset-row" id="select-presets">
+          <button type="button" class="pill" data-select="top4">Top 4</button>
+          <button type="button" class="pill" data-select="1p">1P (12)</button>
+          <button type="button" class="pill" data-select="2p">2P (8)</button>
+          <button type="button" class="pill" data-select="all">All</button>
+          <button type="button" class="pill" data-select="none">None</button>
+        </div>
+        <div class="game-list" id="game-list"></div>
+      </section>
+
+      <section class="panel">
+        <label class="section-label">Layout &amp; Print</label>
+
+        <div class="control-row">
+          <label for="font-scale">Font Scale <strong id="font-scale-val">100%</strong></label>
+          <input type="range" id="font-scale" min="85" max="115" step="1" value="100" />
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="four-color" checked />
+          <span>4-Color Suits (♠ <span class="suit-h">♥</span> <span class="suit-c">♣</span> <span class="suit-d">♦</span>)</span>
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="cut-guides" checked />
+          <span>Dashed Cut Guides</span>
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="calibration" checked />
+          <span>50 mm Calibration Ruler</span>
+        </label>
+
+        <div id="selphy-options" class="sub-panel">
+          <div class="control-row">
+            <label>Card Spacing</label>
+            <div class="segmented small" id="gap-group">
+              <button type="button" data-gap="0" class="active">0 mm (Shared)</button>
+              <button type="button" data-gap="2">2 mm Gutter</button>
+            </div>
+          </div>
+
+          <div class="control-row">
+            <label for="scale-comp">
+              Selphy Scale <strong id="scale-comp-val">100.0%</strong>
+            </label>
+            <input type="range" id="scale-comp" min="92" max="102" step="0.5" value="100" />
+            <div class="preset-row">
+              <button type="button" class="pill" data-scale="100">100% Bordered</button>
+              <button type="button" class="pill" data-scale="96.5">96.5% Borderless</button>
+            </div>
+            <p class="hint">
+              Selphy borderless oversprays by ~2–4%. Measure the 50 mm bar on a test print and set <code>50 / measured</code>.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel actions">
+        <button type="button" id="btn-export-png" class="btn primary">
+          Download 300 DPI PNG
+        </button>
+        <button type="button" id="btn-print" class="btn secondary">
+          Print / Save PDF
+        </button>
+        <button type="button" id="btn-export-svg" class="btn ghost">
+          Download SVG(s)
+        </button>
+      </section>
+    </aside>
+
+    <main class="workspace">
+      <div class="toolbar">
+        <div class="view-tabs" id="view-tabs">
+          <button type="button" data-view="sheets" class="active">Print Sheets</button>
+          <button type="button" data-view="cards">Card Inspector (2× Zoom)</button>
+        </div>
+        <div id="overflow-banner" class="overflow-banner hidden">
+          ⚠ Text overflows on one or more cards — reduce Font Scale or switch to 2 Faces.
+        </div>
+      </div>
+
+      <div id="sheets-container" class="sheets-container"></div>
+      <div id="cards-container" class="cards-container hidden"></div>
+    </main>
+  </div>
+
+  <!-- Dedicated print root populated with raw sheet SVGs -->
+  <div id="print-root" class="print-root"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

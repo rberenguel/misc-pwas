@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mars-corewar-v5';
+const CACHE_NAME = 'mars-corewar-v8';
 const ASSETS = [
   './',
   './index.html',

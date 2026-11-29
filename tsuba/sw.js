@@ -1,0 +1,57 @@
+const CACHE_NAME = 'tsuba-0.1.15';
+const ASSETS = [
+  './',
+  './index.html',
+  './manifest.json',
+  './icon.png',
+  './icon.svg',
+  './style.css',
+  './app.js',
+  './scene.js',
+  './input.js',
+  './combat.js',
+  './audio.js',
+  './sfx/clang-1.mp3',
+  './sfx/clang-2.mp3',
+  './sfx/clash-1.mp3',
+  './sfx/clash-2.mp3',
+  './sfx/clash-3.mp3',
+  './sfx/grunt-1.mp3',
+  './sfx/grunt-2.mp3',
+  './sfx/grunt-3.mp3',
+  './sfx/grunt-4.mp3',
+  './sfx/die.mp3',
+  './sfx/wind.mp3'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(ASSETS))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+// Network-first with offline cache fallback so updates take effect immediately on reload
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  event.respondWith(
+    fetch(event.request)
+      .then((resp) => {
+        if (resp && resp.status === 200) {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return resp;
+      })
+      .catch(() => caches.match(event.request))
+  );
+});

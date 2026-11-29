@@ -1,0 +1,24 @@
+{
+  "name": "TSUBA",
+  "short_name": "TSUBA",
+  "version": "0.1.15",
+  "description": "Portrait samurai sword-dueling game with swipe cuts, momentum parrying, and footwork.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0d14",
+  "theme_color": "#0b0d14",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import { BUILTIN_WARRIORS } from './warriors.js';
 import { toggleAudio, playBattlePulse, playBreakpointHit, playRoundEnd } from './audio.js';
 import {
   OPCODE_DOCS, OPCODE_HINT_MAP, MODE_DOCS, MODIFIER_DOCS,
-  SNIPPETS, TUTORIAL_LESSONS, CHALLENGES
+  SNIPPETS, TUTORIAL_LESSONS, EXTERNAL_REFERENCES, CHALLENGES
 } from './learn-data.js';
 
 const PSEUDO_SET = new Set(['ORG', 'END', 'EQU', 'FOR', 'ROF', 'PIN']);
@@ -630,8 +630,12 @@ class MarsApp {
     try {
       await navigator.clipboard.writeText(url);
       const prev = this.el.btnShareWarrior.innerHTML;
-      this.el.btnShareWarrior.textContent = 'Copied ✓';
-      setTimeout(() => { this.el.btnShareWarrior.innerHTML = prev; }, 1200);
+      this.el.btnShareWarrior.innerHTML = '<i class="ph-light ph-check"></i>';
+      this.el.btnShareWarrior.classList.add('flash-ok');
+      setTimeout(() => {
+        this.el.btnShareWarrior.innerHTML = prev;
+        this.el.btnShareWarrior.classList.remove('flash-ok');
+      }, 1200);
     } catch {
       window.prompt('Copy shareable warrior link:', url);
     }
@@ -766,6 +770,9 @@ class MarsApp {
   _renderGuide() {
     let html = '';
     for (const lesson of TUTORIAL_LESSONS) {
+      const bodyHtml = lesson.points
+        ? `<ul class="guide-points">${lesson.points.map((p) => `<li>${p}</li>`).join('')}</ul>`
+        : `<p class="wc-desc">${lesson.body}</p>`;
       const codeBlock = lesson.code
         ? `<pre class="lesson-code mono">${this._highlightRedcode(lesson.code)}</pre>
            <div class="wc-actions">
@@ -779,10 +786,26 @@ class MarsApp {
             <span class="wc-title">${lesson.title}</span>
             <span class="wc-tag">Step ${lesson.step}</span>
           </div>
-          <p class="wc-desc">${lesson.body}</p>
+          ${bodyHtml}
           ${codeBlock}
         </div>`;
     }
+
+    html += `
+      <div class="warrior-card">
+        <div class="wc-head">
+          <span class="wc-title">Classic Reading &amp; Archives</span>
+          <span class="wc-tag">Links</span>
+        </div>
+        <div class="ext-links">
+          ${EXTERNAL_REFERENCES.map((r) => `
+            <a class="ext-link" href="${r.url}" target="_blank" rel="noopener noreferrer">
+              <span class="ext-link-title">${r.title}</span>
+              <span class="ext-link-desc">${r.desc}</span>
+            </a>`).join('')}
+        </div>
+      </div>`;
+
     this.el.learnGuide.innerHTML = html;
 
     const loadLesson = (id, runLive) => {
@@ -949,8 +972,12 @@ class MarsApp {
     this._renderLibrary();
 
     const prev = this.el.btnSaveWarrior.innerHTML;
-    this.el.btnSaveWarrior.textContent = 'Saved ✓';
-    setTimeout(() => { this.el.btnSaveWarrior.innerHTML = prev; }, 1000);
+    this.el.btnSaveWarrior.innerHTML = '<i class="ph-light ph-check"></i>';
+    this.el.btnSaveWarrior.classList.add('flash-ok');
+    setTimeout(() => {
+      this.el.btnSaveWarrior.innerHTML = prev;
+      this.el.btnSaveWarrior.classList.remove('flash-ok');
+    }, 1000);
   }
 
   _renderLibrary() {
@@ -1319,7 +1346,7 @@ class MarsApp {
             <span class="w-swatch" style="background:${pal.hex}"></span>
             <span class="w-name"></span>
           </div>
-          <span class="w-procs"></span>
+          <span class="w-procs" title="Active processes in this warrior's FIFO queue (max 8000 per warrior)"></span>
         `;
         pill.addEventListener('click', () => {
           this._loadSlotIntoEditor(i);

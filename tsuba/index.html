@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TSUBA" />
+  <meta name="theme-color" content="#0b0d14" />
+  <title>TSUBA</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="scene-canvas"></canvas>
+    <canvas id="fx-canvas"></canvas>
+    <div id="bleed-vignette"></div>
+    <div id="hit-vignette"></div>
+
+    <!-- Minimal Top HUD: Slain Count + Audio/Menu -->
+    <header id="hud-top" class="hud hidden">
+      <div class="kill-counter">
+        <span class="kill-kanji">斬</span>
+        <span id="kill-count">0</span>
+      </div>
+      <div class="hud-actions">
+        <button id="btn-mute" class="icon-btn" aria-label="Toggle Sound" title="Sound">🔊</button>
+        <button id="btn-menu" class="icon-btn" aria-label="Menu" title="Menu">☰</button>
+      </div>
+    </header>
+
+    <!-- Minimal Kanji Callout -->
+    <div id="callout-layer" aria-live="polite">
+      <div id="callout-jp"></div>
+    </div>
+
+    <!-- Book of Five Rings Quote Whisper -->
+    <div id="quote-layer" aria-live="polite">
+      <p id="quote-text"></p>
+    </div>
+
+    <!-- Minimal Stamina / Bleed Hairline -->
+    <section id="hud-player" class="hud hidden">
+      <div class="stamina-track">
+        <div class="stamina-fill" id="stamina-fill"></div>
+        <div class="stamina-bleed" id="stamina-bleed"></div>
+      </div>
+    </section>
+
+    <!-- Lower Touch Zone: Subtle Footwork Pad -->
+    <div id="footwork-zone" class="hidden">
+      <div id="stick-base" class="stick-base hidden">
+        <div id="stick-knob" class="stick-knob"></div>
+      </div>
+    </div>
+
+    <!-- Minimal Title Overlay -->
+    <div id="menu-overlay" class="overlay">
+      <div class="menu-card">
+        <div class="crest">鍔</div>
+        <h1>TSUBA</h1>
+
+        <button id="btn-start" class="primary-btn">DRAW</button>
+
+        <div class="controls-guide">
+          <div class="guide-item">
+            <strong>Blade (Upper)</strong>
+            <span>Swipe to cut · Cross-swipe to parry · Hold to guard · Tap to thrust</span>
+          </div>
+          <div class="guide-item">
+            <strong>Footwork (Lower)</strong>
+            <span>Drag to move · Flick to charge or evade (Keys: Arrows / WASD + Space)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- iOS Require Install Gate (shown only in non-standalone iOS Safari) -->
+    <div id="install-overlay" class="overlay hidden">
+      <div class="menu-card">
+        <img src="./icon.png" alt="TSUBA" class="install-icon" />
+        <h1>TSUBA</h1>
+        <p class="install-copy">Install to your Home Screen for full-screen portrait play without browser scroll.</p>
+        <div class="install-steps">
+          <div><strong>1.</strong> Tap the Share button <span>⎋</span> in Safari</div>
+          <div><strong>2.</strong> Choose <strong>Add to Home Screen</strong></div>
+          <div><strong>3.</strong> Launch <strong>TSUBA</strong> from your Home Screen</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SW Update Banner -->
+    <div id="update-banner" class="update-banner hidden">
+      <span>Update ready</span>
+      <button id="btn-update-reload" type="button">Reload</button>
+    </div>
+
+    <!-- Fallen Overlay -->
+    <div id="result-overlay" class="overlay hidden">
+      <div class="menu-card result-card">
+        <div class="crest">敗</div>
+        <h2>FALLEN</h2>
+        <div class="stats-row">
+          <div class="stat">
+            <strong id="stat-kills">0</strong>
+            <span>Felled</span>
+          </div>
+          <div class="stat">
+            <strong id="stat-parries">0</strong>
+            <span>Parries</span>
+          </div>
+          <div class="stat">
+            <strong id="stat-time">0.0s</strong>
+            <span>Time</span>
+          </div>
+        </div>
+        <div class="records-grid" id="records-grid">
+          <div class="rec-col">
+            <div class="rec-head">TOP FELLED</div>
+            <ol id="rec-kills"></ol>
+          </div>
+          <div class="rec-col">
+            <div class="rec-head">TOP PARRIES</div>
+            <ol id="rec-parries"></ol>
+          </div>
+          <div class="rec-col">
+            <div class="rec-head">TOP TIME</div>
+            <ol id="rec-time"></ol>
+          </div>
+        </div>
+        <button id="btn-rematch" class="primary-btn">AGAIN</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

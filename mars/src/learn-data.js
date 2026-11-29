@@ -79,10 +79,32 @@ export const SNIPPETS = [
 
 export const TUTORIAL_LESSONS = [
   {
-    id: 'imp',
+    id: 'architecture',
     step: '01',
+    title: 'How MARS Works: Core, Queues & Cycles',
+    points: [
+      'The Core is a circular ring of 8,000 instructions (addresses 0–7999 wrap around), initialized to DAT.F $0, $0. Colored tiles show which warrior last wrote to each cell.',
+      'Process Queues are private to each warrior (up to MAXPROCESSES = 8,000 per warrior — they do NOT share a single 8,000 pool!). Multiple processes can sit on the exact same cell at once.',
+      'Each cycle, MARS pops 1 process (PC) from Warrior 1\'s FIFO queue, executes 1 instruction, pushes the next PC to the back, and repeats for Warrior 2. More processes = slower per-thread speed, but much harder to kill.'
+    ],
+    code: null
+  },
+  {
+    id: 'anatomy',
+    step: '02',
+    title: 'Relative Addressing, Modes & Modifiers',
+    points: [
+      'Redcode has NO absolute addresses — every number is relative to the current instruction ($0 = self, $1 = next cell, $-1 = previous cell).',
+      'Modes control how A and B are fetched: # (immediate literal), $ (direct cell), @ (follow B-field pointer), < (decrement B-field first, then follow), > (follow B-field, then increment it).',
+      'Modifiers pick which fields move: .I copies the entire instruction, .F copies both A & B values, .AB copies A-value into B-value. Omitting a modifier uses ICWS \'94 defaults.'
+    ],
+    code: null
+  },
+  {
+    id: 'imp',
+    step: '03',
     title: 'Your First Warrior: The Imp',
-    body: 'Core memory is a ring of 8,000 instructions initialized to DAT. Executing DAT kills your process. A single MOV.I $0, $1 copies itself one cell ahead forever — wrapping endlessly around the core.',
+    body: 'Executing DAT kills a process immediately. A single MOV.I $0, $1 copies itself one cell ahead forever — wrapping endlessly around the core. Simple, immortal against sparse bombs, but usually draws unless paired with a launcher.',
     code: `;redcode-94
 ;name Mini Imp
         MOV.I   $0,     $1
@@ -90,9 +112,9 @@ export const TUTORIAL_LESSONS = [
   },
   {
     id: 'bomber',
-    step: '02',
-    title: 'Dropping Bombs with @ Indirect',
-    body: 'To kill enemies, throw DAT bombs across core. ADD.AB #4, bomb advances the B-field of "bomb" by 4, and MOV.I bomb, @bomb copies the DAT to the address pointed to by bomb\'s B-field.',
+    step: '04',
+    title: 'Dropping Bombs: Dwarf & Step Sizes',
+    body: 'To kill enemies, throw DAT bombs across core. ADD.AB #4, bomb advances bomb\'s B-field by 4, and MOV.I bomb, @bomb drops a copy at that target. Pro tip: pick a step near 3039 or 3044 (coprime to 8000) to carpet the whole core quickly instead of every 4th cell.',
     code: `;redcode-94
 ;name Mini Bomber
         ORG     loop
@@ -104,9 +126,9 @@ loop    ADD.AB  #4,     bomb
   },
   {
     id: 'replicator',
-    step: '03',
-    title: 'Swarming with SPL',
-    body: 'SPL spawns a second thread of execution. Replicators ("Papers") copy themselves elsewhere in core and SPL into the copy — making them nearly immune to simple bombers.',
+    step: '05',
+    title: 'Splitting & Swarms (SPL & Papers)',
+    body: 'SPL spawns a second thread in your FIFO queue: the next instruction (pc+1) is queued FIRST, then the SPL target. Replicators ("Papers" like Mice & Silk) copy themselves across core and SPL into each copy — hitting up to 8,000p so bombers can\'t wipe them out.',
     code: `;redcode-94
 ;name Mini Paper
         ORG     copy
@@ -122,9 +144,9 @@ dest    DAT.F   #0,     #700
   },
   {
     id: 'clear',
-    step: '04',
+    step: '06',
     title: 'Core Clears & Anti-Imp Gates',
-    body: 'An Imp is hard to hit with sparse bombs, but a core clear writes DAT to every consecutive cell using post-increment (>ptr). Adding <2667 in the DAT gate also trips 3-point Imp spirals!',
+    body: 'A core clear wipes every consecutive cell with DAT using post-increment (>gate). Why <2667 in the gate? Because 2667 × 3 = 8001 ≡ 1 (mod 8000): a 3-point Imp spiral steps by 2667, and decrementing its path trips it right onto a DAT!',
     code: `;redcode-94
 ;name Core Sweeper
         ORG     clear
@@ -136,10 +158,37 @@ clear   SPL.B   #0,     #0
   },
   {
     id: 'triangle',
-    step: '05',
-    title: 'The Core War Triangle',
-    body: 'Top warriors follow rock-paper-scissors: Stones (fast bombers) crush Scanners, Scanners (like Blur) hunt and wipe Papers, and Papers (like Silk & Mice) out-replicate Stones. Try mixing archetypes in Match mode!',
+    step: '07',
+    title: 'The Core War Triangle & P-Space',
+    points: [
+      'Classic rock-paper-scissors: Stones (fast bombers) crush Scanners, Scanners (like Blur) hunt and wipe Papers, and Papers (like Silk & Mice) out-replicate Stones.',
+      'P-Space (LDP / STP) gives each warrior persistent memory across rounds in a series match. Cell 0 automatically holds your previous round result (0 = loss, 1 = win, N = draw) so "P-switcher" warriors can adapt strategies mid-match!',
+      'Warriors declaring the same PIN share P-space cells 1..499 while keeping cell 0 private.'
+    ],
     code: null
+  }
+];
+
+export const EXTERNAL_REFERENCES = [
+  {
+    title: 'A.K. Dewdney — Scientific American (May 1984)',
+    desc: 'The original "Computer Recreations" column that introduced Core War to the world (external archive — still under copyright).',
+    url: 'https://www.koth.org/info/sciam/'
+  },
+  {
+    title: 'The Beginners\' Guide to Redcode',
+    desc: 'Ilmari Karonen\'s classic, thorough walkthrough of ICWS \'94 Redcode, addressing modes, and warrior archetypes.',
+    url: 'https://vyznev.net/corewar/guide.html'
+  },
+  {
+    title: 'ICWS \'94 Draft Standard',
+    desc: 'The official technical specification for ICWS \'94 MARS execution, modifiers, and P-space.',
+    url: 'https://corewar.co.uk/icws94.txt'
+  },
+  {
+    title: 'King of the Hill (koth.org)',
+    desc: 'Long-running Core War hills, warrior archives, and community resources.',
+    url: 'https://www.koth.org/'
   }
 ];
 

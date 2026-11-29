@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="65%">
+      <stop offset="0%" stop-color="#281d26"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </radialGradient>
+    <linearGradient id="blade" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7f9fc"/>
+      <stop offset="50%" stop-color="#b8c4d4"/>
+      <stop offset="100%" stop-color="#606d80"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f3c96b"/>
+      <stop offset="100%" stop-color="#9e6d24"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="236" r="144" fill="#c94b34" opacity="0.22"/>
+  <circle cx="256" cy="236" r="126" fill="none" stroke="url(#gold)" stroke-width="6" opacity="0.55"/>
+  <!-- Crossed katana silhouettes -->
+  <g stroke-linecap="round">
+    <path d="M116 392 Q245 268 404 108" fill="none" stroke="url(#blade)" stroke-width="18"/>
+    <path d="M396 392 Q267 268 108 108" fill="none" stroke="url(#blade)" stroke-width="18" opacity="0.88"/>
+    <!-- Tsuba guards -->
+    <line x1="158" y1="306" x2="206" y2="354" stroke="url(#gold)" stroke-width="14"/>
+    <line x1="354" y1="306" x2="306" y2="354" stroke="url(#gold)" stroke-width="14"/>
+  </g>
+  <!-- Clash spark -->
+  <g stroke="#fff3c4" stroke-width="6" stroke-linecap="round">
+    <line x1="256" y1="212" x2="256" y2="276"/>
+    <line x1="224" y1="244" x2="288" y2="244"/>
+    <line x1="234" y1="222" x2="278" y2="266"/>
+    <line x1="278" y1="222" x2="234" y2="266"/>
+  </g>
+</svg>
