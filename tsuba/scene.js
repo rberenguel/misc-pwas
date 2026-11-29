@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 
-function createCurvedBladeGeometry(length = 1.02, width = 0.036, thickness = 0.008, curve = 0.055) {
-  const segs = 14;
-  const geom = new THREE.BoxGeometry(width, length, thickness, 1, segs, 1);
+function createCurvedBladeGeometry(length = 1.02, width = 0.040, thickness = 0.012, curve = 0.055) {
+  const segs = 16;
+  // 2 width segments create a real katana shinogi (beveled ridge) so both flat bevels catch contrasting silver reflections!
+  const geom = new THREE.BoxGeometry(width, length, thickness, 2, segs, 1);
   const pos = geom.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i) + length * 0.5; // 0 at base, length at tip
@@ -10,23 +11,69 @@ function createCurvedBladeGeometry(length = 1.02, width = 0.036, thickness = 0.0
     let x = pos.getX(i);
     let z = pos.getZ(i);
 
-    // Taper width and thickness toward the kissaki (tip)
-    const tipTaper = t > 0.82 ? Math.max(0.06, 1 - (t - 0.82) / 0.18) : 1 - t * 0.18;
+    const tipTaper = t > 0.82 ? Math.max(0.06, 1 - (t - 0.82) / 0.18) : 1 - t * 0.16;
+    const isCenterRidge = Math.abs(x) < width * 0.15;
+    const isCuttingEdge = x < -width * 0.15;
+
     x *= tipTaper;
-    z *= (1 - t * 0.45);
+    if (isCenterRidge) {
+      // Raised shinogi ridge along the middle of the blade
+      z *= 1.45 * (1 - t * 0.42);
+    } else if (isCuttingEdge) {
+      // Razor-thin leading cutting edge
+      z *= 0.12 * (1 - t * 0.45);
+    } else {
+      // Spine (mune)
+      z *= 0.92 * (1 - t * 0.45);
+    }
 
-    // Subtle sori (katana curvature) backward along +X
     const bend = curve * t * t;
-    // Sharpen leading edge (-X)
-    if (x < 0) z *= 0.25;
-
     pos.setXYZ(i, x + bend, y, z);
   }
   geom.computeVertexNormals();
   return geom;
 }
 
-export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xe8eff8, wrapColor = 0x1a1e28 } = {}) {
+let _sharedHamonTex = null;
+function getHamonRoughnessTexture() {
+  if (_sharedHamonTex) return _sharedHamonTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  // Base polished steel roughness (dark = very shiny mirror)
+  ctx.fillStyle = '#222222';
+  ctx.fillRect(0, 0, 128, 512);
+  // Subtle vertical forging polish grain
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * 128;
+    ctx.fillStyle = `rgba(255,255,255,${0.03 + Math.random() * 0.05})`;
+    ctx.fillRect(x, 0, 1.5, 512);
+  }
+  // Wavy traditional hamon temper line along the cutting edge (slightly frosted satin sheen)
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let y = 0; y <= 512; y += 8) {
+    const wave = 34 + Math.sin(y * 0.065) * 9 + Math.sin(y * 0.17) * 4;
+    ctx.lineTo(wave, y);
+  }
+  ctx.lineTo(0, 512);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 48, 0);
+  grad.addColorStop(0, 'rgba(210,210,210,0.42)');
+  grad.addColorStop(0.65, 'rgba(245,245,245,0.58)');
+  grad.addColorStop(1, 'rgba(34,34,34,0)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  _sharedHamonTex = tex;
+  return tex;
+}
+
+export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xf4f7fc, wrapColor = 0x1a1e28, isPlayer = false } = {}) {
   const group = new THREE.Group();
 
   // Tsuka (handle)
@@ -61,13 +108,18 @@ export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xe8eff8, wra
   habaki.position.y = 0.024;
   group.add(habaki);
 
-  // Curved steel blade
-  const bladeMat = new THREE.MeshStandardMaterial({
+  // Mirror-polished cold forged steel blade with subtle wavy hamon temper line
+  const bladeMat = new THREE.MeshPhysicalMaterial({
     color: bladeColor,
-    roughness: 0.24,
-    metalness: 0.62,
-    emissive: 0x3b4d68,
-    emissiveIntensity: 0.45
+    metalness: isPlayer ? 0.90 : 0.88,
+    roughness: isPlayer ? 0.08 : 0.14,
+    roughnessMap: getHamonRoughnessTexture(),
+    clearcoat: isPlayer ? 1.0 : 0.7,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0,
+    envMapIntensity: isPlayer ? 2.85 : 1.85,
+    emissive: 0x1c2838,
+    emissiveIntensity: isPlayer ? 0.22 : 0.14
   });
   const blade = new THREE.Mesh(createCurvedBladeGeometry(1.04, 0.038, 0.009, 0.058), bladeMat);
   blade.position.y = 0.03;
@@ -384,7 +436,48 @@ export class DuelScene {
     this.renderer.setSize(w, h);
   }
 
+  _buildSteelEnvMap() {
+    // High-contrast cool silver/chrome studio reflection dome (no golden/yellow cast on steel!)
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+
+    const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+    const envCanvas = document.createElement('canvas');
+    envCanvas.width = 512;
+    envCanvas.height = 256;
+    const ctx = envCanvas.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0.0, '#182438');
+    g.addColorStop(0.24, '#7d98c4');
+    g.addColorStop(0.38, '#eef5ff'); // bright cool-silver upper gleam band
+    g.addColorStop(0.46, '#2a3852');
+    g.addColorStop(0.56, '#dce8fa'); // crisp horizon chrome reflection strip
+    g.addColorStop(0.68, '#1b2230');
+    g.addColorStop(1.0, '#0c1018');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Crisp white-silver specular reflection streaks all around the dome
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.fillRect(40, 58, 95, 28);
+    ctx.fillRect(210, 44, 120, 34);
+    ctx.fillRect(380, 62, 95, 26);
+    ctx.fillStyle = 'rgba(220, 238, 255, 0.85)';
+    ctx.fillRect(110, 124, 140, 22);
+    ctx.fillRect(310, 118, 130, 24);
+
+    const envTex = new THREE.CanvasTexture(envCanvas);
+    envTex.colorSpace = THREE.SRGBColorSpace;
+    const domeMat = new THREE.MeshBasicMaterial({ map: envTex, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+    this.scene.environment = pmrem.fromScene(envScene, 0.015).texture;
+    pmrem.dispose();
+  }
+
   _buildEnvironment() {
+    this._buildSteelEnvMap();
+
     // Lighting
     const hemi = new THREE.HemisphereLight(0x90a4d4, 0x3d2e28, 1.35);
     this.scene.add(hemi);
@@ -409,9 +502,9 @@ export class DuelScene {
     rim.position.set(-6, 7, 11);
     this.scene.add(rim);
 
-    // Subtle camera-mounted fill light so player's katana steel & rival face stay readable
-    const camFill = new THREE.PointLight(0xdce8ff, 1.4, 7.5, 1.4);
-    camFill.position.set(0.35, 0.35, 0.25);
+    // Crisp cool-white camera-mounted steel specular key light so the beveled ridge gleams ice-silver
+    const camFill = new THREE.PointLight(0xeef6ff, 2.4, 6.5, 1.2);
+    camFill.position.set(0.45, 0.55, 0.15);
     this.camera.add(camFill);
 
     // Low dusk moon (gradually deepens into blood-moon night as kills accumulate)
@@ -580,8 +673,9 @@ export class DuelScene {
 
     this.playerKatana = buildKatana({
       accentColor: 0xe3b154,
-      bladeColor: 0xf5f8ff,
-      wrapColor: 0x161922
+      bladeColor: 0xf8fbff,
+      wrapColor: 0x161922,
+      isPlayer: true
     });
     this.playerWeaponAnchor.add(this.playerKatana.group);
     // Default chudan framing
