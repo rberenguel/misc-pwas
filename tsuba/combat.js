@@ -322,8 +322,8 @@ export class CombatEngine {
     if (this.distance > atk.reach + 0.85) return false;
 
     const inParryWindow =
-      (e.state === 'windup' && e.stateT >= 0.60) ||
-      (e.state === 'strike' && e.stateT <= 0.78);
+      (e.state === 'windup' && e.stateT >= 0.45) ||
+      (e.state === 'strike' && e.stateT <= 0.80);
     if (!inParryWindow) return false;
 
     // Must actually cross near the combat clash zone (not swiping off in a corner)
@@ -384,8 +384,8 @@ export class CombatEngine {
       (e.state === 'windup' && e.stateT >= 0.72) ||
       (e.state === 'strike' && e.stateT <= 0.56);
 
-    // 1. TRUE STAGGER PARRY: clean perpendicular angle OR curved redirect + winning momentum + sharp timing
-    if ((cross >= 0.74 || isCurvedRedirect) && clashRatio >= 0.94 && sharpTiming) {
+    // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
+    if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
       this._triggerPerfectParry();
       return true;
     }
@@ -415,6 +415,7 @@ export class CombatEngine {
     p.actionT = 0;
     p.actionDur = 0.15;
 
+    this.stats.parries += 1;
     this.hitStop = 0.036;
     this.cameraShake = 0.34;
     this.cb.onParry?.('glance');
