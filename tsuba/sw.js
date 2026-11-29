@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tsuba-0.1.18';
+const CACHE_NAME = 'tsuba-0.1.21';
 const ASSETS = [
   './',
   './index.html',
@@ -40,18 +40,18 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first with offline cache fallback so updates take effect immediately on reload
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    fetch(event.request)
-      .then((resp) => {
+    caches.match(event.request).then((cached) => {
+      const fetchPromise = fetch(event.request).then((resp) => {
         if (resp && resp.status === 200) {
           const clone = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
         }
         return resp;
-      })
-      .catch(() => caches.match(event.request))
+      }).catch(() => cached);
+      return cached || fetchPromise;
+    })
   );
 });

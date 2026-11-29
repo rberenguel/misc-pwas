@@ -111,15 +111,15 @@ export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xf4f7fc, wra
   // Mirror-polished cold forged steel blade with subtle wavy hamon temper line
   const bladeMat = new THREE.MeshPhysicalMaterial({
     color: bladeColor,
-    metalness: isPlayer ? 0.90 : 0.88,
-    roughness: isPlayer ? 0.08 : 0.14,
+    metalness: isPlayer ? 0.90 : 0.82,
+    roughness: isPlayer ? 0.08 : 0.24,
     roughnessMap: getHamonRoughnessTexture(),
-    clearcoat: isPlayer ? 1.0 : 0.7,
+    clearcoat: isPlayer ? 1.0 : 0.35,
     clearcoatRoughness: 0.05,
     reflectivity: 1.0,
-    envMapIntensity: isPlayer ? 2.85 : 1.85,
+    envMapIntensity: isPlayer ? 2.85 : 1.05,
     emissive: 0x1c2838,
-    emissiveIntensity: isPlayer ? 0.22 : 0.14
+    emissiveIntensity: isPlayer ? 0.22 : 0.08
   });
   const blade = new THREE.Mesh(createCurvedBladeGeometry(1.04, 0.038, 0.009, 0.058), bladeMat);
   blade.position.y = 0.03;
@@ -1025,8 +1025,25 @@ export class DuelScene {
       hiltY = -halfH * 0.72 + bounce * 0.14;
       hiltZ = -0.42 + bounce * 0.10;
       bladeDir = new THREE.Vector3(tip.x * 0.45, 0.48 + bounce * 0.25, -0.78).normalize();
+    } else if (p.guardActive) {
+      // Visible defensive guard: upright vertical steel on left/right/center, horizontal overhead at top
+      const gx = p.guardOffsetX || 0;
+      const gy = p.guardOffsetY || 0;
+      if (Math.abs(p.guardBladeAngle) > 1.0) {
+        // Horizontal overhead guard (against Shomen)
+        hiltX = -0.34;
+        hiltY = 0.20;
+        hiltZ = -0.62;
+        bladeDir = new THREE.Vector3(0.95, 0.08, -0.28).normalize();
+      } else {
+        // Upright defensive steel positioned on the side you're guarding (blocks Yoko side swipes!)
+        hiltX = gx * halfW * 0.55;
+        hiltY = -halfH * 0.72 + gy * 0.14;
+        hiltZ = -0.58;
+        bladeDir = new THREE.Vector3(-Math.sin(p.guardBladeAngle) * 0.55, 0.92, -0.32).normalize();
+      }
     } else {
-      // Chudan / Brush guard: hilt rests low at waist, blade tip tracks p.tip smoothly
+      // Chudan / Brush rest: hilt rests low at waist, blade tip tracks p.tip smoothly
       hiltX = -tip.x * 0.06;
       hiltY = -halfH * 0.92 - 0.10 - strain * 0.05;
       hiltZ = -0.32;
@@ -1114,9 +1131,7 @@ export class DuelScene {
         ry = dirX * 0.45 * ease;
         rz = (atk.angle - Math.PI * 0.5) * ease;
       }
-      glintOpacity = t > 0.32 ? Math.min(1, (t - 0.32) * 1.75) : 0;
-      const gScale = 0.45 + glintOpacity * 0.65;
-      rig.katana.glint.scale.set(gScale, gScale, 1);
+      glintOpacity = 0;
     } else if (e.state === 'strike' && atk) {
       const t = Math.min(1, e.stateT);
       const ease = 1 - Math.pow(1 - t, 3);
@@ -1148,8 +1163,7 @@ export class DuelScene {
       rx = 0.22;
       ry = 0.0;
       rz = (e.deflectAngle - Math.PI * 0.5) + kick * 0.18;
-      glintOpacity = (1 - t) * 0.85;
-      rig.katana.glint.scale.set(0.75, 0.75, 1);
+      glintOpacity = 0;
     } else if (e.state === 'recover') {
       sx = -0.28;
       sy = 1.05;

@@ -1,8 +1,8 @@
 const ATTACK_TEMPLATES = [
   { name: 'Kesa-giri', angle: Math.PI * 0.26, windup: 0.55, strike: 0.21, reach: 2.55, weight: 1.06, isThrust: false },
   { name: 'Gyaku-Kesa', angle: Math.PI * 0.74, windup: 0.55, strike: 0.21, reach: 2.55, weight: 1.06, isThrust: false },
-  { name: 'Yoko Right', angle: 0.04, windup: 0.51, strike: 0.19, reach: 2.48, weight: 0.92, isThrust: false },
-  { name: 'Yoko Left', angle: Math.PI - 0.04, windup: 0.51, strike: 0.19, reach: 2.48, weight: 0.92, isThrust: false },
+  { name: 'Yoko Right', angle: 0.04, windup: 0.58, strike: 0.21, reach: 2.48, weight: 0.92, isThrust: false },
+  { name: 'Yoko Left', angle: Math.PI - 0.04, windup: 0.58, strike: 0.21, reach: 2.48, weight: 0.92, isThrust: false },
   { name: 'Shomen', angle: Math.PI * 0.5, windup: 0.61, strike: 0.22, reach: 2.68, weight: 1.28, isThrust: false },
   { name: 'Kiri-age', angle: -Math.PI * 0.28, windup: 0.53, strike: 0.20, reach: 2.42, weight: 0.90, isThrust: false },
   { name: 'Tsuki', angle: Math.PI * 0.5, windup: 0.49, strike: 0.18, reach: 2.82, weight: 0.98, isThrust: true }
@@ -381,8 +381,8 @@ export class CombatEngine {
     const clashRatio = playerMomentum / enemyMomentum;
 
     const sharpTiming =
-      (e.state === 'windup' && e.stateT >= 0.72) ||
-      (e.state === 'strike' && e.stateT <= 0.56);
+      (e.state === 'windup' && e.stateT >= 0.66) ||
+      (e.state === 'strike' && e.stateT <= 0.62);
 
     // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
     if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
@@ -512,7 +512,11 @@ export class CombatEngine {
     }
 
     const p = this.player;
-    p.guardActive = input.guardActive && p.action === 'idle';
+    p.guardActive = input.guardActive && (p.action === 'idle' || p.actionT >= 0.72);
+    if (p.guardActive && p.action !== 'idle') {
+      p.action = 'idle';
+      p.actionT = 0;
+    }
     p.guardBladeAngle = input.guardAngle;
     p.guardOffsetX = input.guardOffsetX;
     p.guardOffsetY = input.guardOffsetY;
@@ -608,6 +612,13 @@ export class CombatEngine {
 
     if (p.action === 'slash') {
       const cf = p.chamberFrac || 0.22;
+      // Allow defensive steel interception early once the blade starts moving into the clash plane
+      if (!p.slashResolved && p.pendingStroke && p.actionT >= 0.08 && p.actionT <= 0.78) {
+        if (this._tryActiveSwipeParry(p.pendingStroke)) {
+          p.slashResolved = true;
+          return;
+        }
+      }
       if (p.actionT < cf) {
         // Phase 1: Tip physically moves from current position to the start of the slash
         const u = Math.min(1, p.actionT / cf);
@@ -621,13 +632,6 @@ export class CombatEngine {
         p.tip.x = p.slashStart.x + (p.slashEnd.x - p.slashStart.x) * ease;
         p.tip.y = p.slashStart.y + (p.slashEnd.y - p.slashStart.y) * ease;
 
-        // Live parry window while the blade is actively cutting across the clash plane
-        if (!p.slashResolved && p.pendingStroke && u >= 0.08 && u <= 0.72) {
-          if (this._tryActiveSwipeParry(p.pendingStroke)) {
-            p.slashResolved = true;
-            return;
-          }
-        }
         // Offensive cut lands as the tip crosses mid-stroke
         if (!p.slashResolved && u >= 0.42) {
           p.slashResolved = true;
@@ -892,7 +896,7 @@ export class CombatEngine {
       e.vx *= Math.pow(0.18, dt);
       e.vz *= Math.pow(0.18, dt);
 
-      if (!e.attackResolved && e.stateT >= 0.45) {
+      if (!e.attackResolved && e.stateT >= 0.62) {
         e.attackResolved = true;
         this._resolveEnemyAttackHit();
       }

@@ -187,12 +187,12 @@ export class DuelInput {
 
     clearTimeout(this.bladeHoldTimer);
     this.bladeHoldTimer = setTimeout(() => {
-      if (this.bladeId === e.pointerId && !this.bladeSlashed && this.strokeArcLen < 16) {
+      if (this.bladeId === e.pointerId && !this.bladeSlashed && this.strokeArcLen < 14) {
         this.guardActive = true;
         this.guardStartTime = performance.now();
         this._updateGuardFromPos(this.bladeLast.x, this.bladeLast.y);
       }
-    }, 180);
+    }, 75);
   }
 
   _updateGuardFromPos(x, y) {
@@ -202,12 +202,13 @@ export class DuelInput {
     const ny = Math.max(-1, Math.min(1, (cy - y) / (window.innerHeight * 0.32)));
     this.guardOffsetX = nx;
     this.guardOffsetY = ny;
-    // Map screen position to natural defensive blade tilt
-    // Holding left tilts blade diagonally to cover left cuts; top holds horizontal high guard
-    if (ny > 0.48) {
-      this.guardAngle = Math.PI * 0.5; // horizontal overhead guard
+    // Intuitive guard orientation:
+    // - Hold TOP -> horizontal overhead blade (blocks Shomen & downward cuts)
+    // - Hold LEFT/RIGHT/CENTER -> upright vertical blade (blocks horizontal Yoko & diagonal cuts)
+    if (ny > 0.45) {
+      this.guardAngle = Math.PI * 0.5;
     } else {
-      this.guardAngle = -nx * 0.95;
+      this.guardAngle = -nx * 0.24;
     }
   }
 
@@ -248,8 +249,8 @@ export class DuelInput {
 
     if (this.guardActive) {
       this._updateGuardFromPos(x, y);
-      // Whipping out of guard converts into an immediate counter-slash
-      if (instSpeed > 1.0 && stepDist > 16) {
+      // Whipping out of guard converts cleanly into an immediate counter-slash
+      if (instSpeed > 0.65 && stepDist > 12) {
         this.guardActive = false;
         this.bladeSlashed = true;
         this.strokePoints = [
