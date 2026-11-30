@@ -13,6 +13,7 @@ export class DuelInput {
     this.strokePoints = [];
     this.strokeArcLen = 0;
     this.guardActive = false;
+    this.rightGuardActive = false;
     this.guardAngle = 0; // radians: blade orientation on screen
     this.guardOffsetX = 0;
     this.guardOffsetY = 0;
@@ -51,10 +52,24 @@ export class DuelInput {
   }
 
   _bindEvents() {
+    // Suppress browser context menu on desktop so right-click blocks cleanly
+    this.shell.addEventListener('contextmenu', (e) => {
+      if (this.enabled) e.preventDefault();
+    });
+
     this.shell.addEventListener('pointerdown', (e) => {
       if (!this.enabled) return;
       if (e.target.closest('button')) return;
       e.preventDefault();
+
+      // Desktop right-click: instant guard/block (tracks mouse position for high vs. side guard)
+      if (e.pointerType === 'mouse' && e.button === 2) {
+        this.rightGuardActive = true;
+        this.guardActive = true;
+        this.guardStartTime = performance.now();
+        this._updateGuardFromPos(e.clientX, e.clientY);
+        return;
+      }
 
       // Safety release if a previous pointer went stale without firing pointerup on mobile
       const now = performance.now();
@@ -75,6 +90,9 @@ export class DuelInput {
     // Bind move/up/cancel on window so dragging outside the viewport or onto iOS bezels never drops the gesture
     window.addEventListener('pointermove', (e) => {
       if (!this.enabled) return;
+      if (this.rightGuardActive && e.pointerType === 'mouse') {
+        this._updateGuardFromPos(e.clientX, e.clientY);
+      }
       if (e.pointerId === this.footId) {
         e.preventDefault();
         this._moveFoot(e);
@@ -85,6 +103,10 @@ export class DuelInput {
     }, { passive: false });
 
     const endHandler = (e) => {
+      if (this.rightGuardActive && e.pointerType === 'mouse' && (e.button === 2 || (e.buttons & 2) === 0)) {
+        this.rightGuardActive = false;
+        if (this.bladeId === null) this.guardActive = false;
+      }
       if (e.pointerId === this.footId) {
         this._endFoot(e);
       } else if (e.pointerId === this.bladeId) {
@@ -94,11 +116,13 @@ export class DuelInput {
     window.addEventListener('pointerup', endHandler);
     window.addEventListener('pointercancel', endHandler);
     window.addEventListener('blur', () => {
+      this.rightGuardActive = false;
       this._releaseBlade();
       this._releaseFoot();
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        this.rightGuardActive = false;
         this._releaseBlade();
         this._releaseFoot();
       }
@@ -292,7 +316,7 @@ export class DuelInput {
     this.bladeSlashed = false;
     this.strokePoints = [];
     this.strokeArcLen = 0;
-    this.guardActive = false;
+    if (!this.rightGuardActive) this.guardActive = false;
   }
 
   _startFoot(e) {
