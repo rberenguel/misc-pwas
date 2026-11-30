@@ -207,18 +207,22 @@ const combat = new CombatEngine({
     }
   },
   onNextWarrior() {
+    scene.clearEnemyScars();
     sound.playGlint();
   },
-  onEnemyHit(isLethal, x, z, dirX, dirZ) {
+  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5) {
     sound.playCut(isLethal);
     const pt = scene.getClashPoint(combat);
-    scene.sparks.burst(pt, isLethal ? 36 : 16, 'blood');
-    scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.35 : 0.68);
+    scene.sparks.burst(pt, isLethal ? 28 : 7, 'blood');
+    scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : 0.42);
     if (isLethal) {
+      const yaw = Math.atan2(combat.player.x - x, combat.player.z - z);
+      scene.spawnSlicedMantle(x, z, yaw, slashAngle);
       addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 110, '#ff9d7a');
       vibrate([26, 18, 30]);
       showFiveRingsQuote();
     } else {
+      scene.addGlanceScar(slashAngle);
       vibrate(16);
     }
   },

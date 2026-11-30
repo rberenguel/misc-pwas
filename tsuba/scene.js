@@ -284,7 +284,7 @@ class SparkSystem {
       } else if (type === 'block') {
         r = 1.0; g = 0.65; b = 0.25;
       } else if (type === 'blood') {
-        r = 0.86; g = 0.14; b = 0.12;
+        r = 0.46; g = 0.015; b = 0.025;
       }
 
       this.particles.push({
@@ -339,9 +339,167 @@ class SparkSystem {
   }
 }
 
+// "No form makes a form": Pure living sumi-e smoke swirl hinting at torso, crown & billowing sleeves
+let _smokeTex = null;
+
+function getSmokePuffTexture() {
+  if (_smokeTex) return _smokeTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 0.88)');
+  g.addColorStop(0.35, 'rgba(220, 226, 240, 0.46)');
+  g.addColorStop(0.7, 'rgba(160, 170, 195, 0.14)');
+  g.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  _smokeTex = new THREE.CanvasTexture(c);
+  return _smokeTex;
+}
+
+function buildSmokeBody(count = 110, dimmed = false) {
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const particles = [];
+
+  const armCount = Math.floor(count * 0.34); // ~17% left sleeve/arm, ~17% right sleeve/arm
+  const coreCount = count - armCount;
+
+  for (let i = 0; i < count; i++) {
+    if (i < coreCount) {
+      // Core torso & drifting crown wisp
+      const hNorm = Math.random(); // 0 = hem, 0.78 = shoulders, 1.0 = crown/head mist
+      let baseRadius;
+      if (hNorm < 0.42) {
+        baseRadius = 0.30 - hNorm * 0.28; // flared lower hakama mist
+      } else if (hNorm < 0.80) {
+        baseRadius = 0.18 + Math.sin(((hNorm - 0.42) / 0.38) * Math.PI) * 0.16; // chest/shoulders
+      } else {
+        baseRadius = 0.14 * (1 - (hNorm - 0.80) / 0.24); // soft head crown
+      }
+      particles.push({
+        kind: 'core',
+        hNorm,
+        angle: Math.random() * Math.PI * 2,
+        angSpeed: (0.85 + Math.random() * 1.1) * (Math.random() < 0.5 ? 1 : -1),
+        riseSpeed: 0.11 + Math.random() * 0.13,
+        baseRadius: Math.max(0.04, baseRadius) * (0.68 + Math.random() * 0.52),
+        phase: Math.random() * Math.PI * 2,
+        ox: 0, oy: 0, oz: 0,
+        vx: 0, vy: 0, vz: 0,
+        crimson: 0
+      });
+    } else {
+      // Left & right billowing sleeve / arm smoke tendrils extending out from the shoulders
+      const side = (i % 2 === 0) ? 1 : -1;
+      particles.push({
+        kind: 'arm',
+        side,
+        armT: Math.random(), // 0 = shoulder joint, 1 = drifting sleeve/hand tip
+        flowSpeed: 0.22 + Math.random() * 0.20,
+        angle: Math.random() * Math.PI * 2,
+        angSpeed: (1.2 + Math.random() * 1.2) * side,
+        baseRadius: 0.06 + Math.random() * 0.08,
+        phase: Math.random() * Math.PI * 2,
+        ox: 0, oy: 0, oz: 0,
+        vx: 0, vy: 0, vz: 0,
+        crimson: 0
+      });
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const mat = new THREE.PointsMaterial({
+    size: dimmed ? 0.38 : 0.48,
+    map: getSmokePuffTexture(),
+    vertexColors: true,
+    transparent: true,
+    opacity: dimmed ? 0.34 : 0.66,
+    depthWrite: false
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+
+  return { points, geo, mat, particles, dimmed };
+}
+
+function updateSmokeBody(smoke, dt, time) {
+  const pos = smoke.geo.attributes.position.array;
+  const col = smoke.geo.attributes.color.array;
+  const dim = smoke.dimmed ? 0.68 : 1.0;
+
+  for (let i = 0; i < smoke.particles.length; i++) {
+    const p = smoke.particles[i];
+    p.angle += p.angSpeed * dt;
+
+    // Damped recovery after a glancing slash parts the smoke
+    p.ox += p.vx * dt;
+    p.oy += p.vy * dt;
+    p.oz += p.vz * dt;
+    const damp = Math.pow(0.06, dt);
+    p.vx *= damp;
+    p.vy *= damp;
+    p.vz *= damp;
+    p.ox *= Math.pow(0.18, dt);
+    p.oy *= Math.pow(0.18, dt);
+    p.oz *= Math.pow(0.18, dt);
+    p.crimson = Math.max(0, p.crimson - dt * 0.65);
+
+    let px, py, pz, edgeFade;
+    if (p.kind === 'core') {
+      p.hNorm += p.riseSpeed * dt;
+      if (p.hNorm > 1.0) p.hNorm -= 1.0;
+      const y = 0.08 + p.hNorm * 1.66;
+      const morph = 1.0 + Math.sin(time * 1.8 + p.phase + p.hNorm * 4.0) * 0.22;
+      const r = p.baseRadius * morph;
+      const swayX = Math.sin(time * 1.2 + p.hNorm * 2.5) * 0.055;
+      const swayZ = Math.cos(time * 1.1 + p.hNorm * 2.2) * 0.045;
+      px = Math.cos(p.angle) * r + swayX + p.ox;
+      py = y + p.oy;
+      pz = Math.sin(p.angle) * r * 0.72 + swayZ - 0.06 + p.oz;
+      edgeFade = Math.sin(p.hNorm * Math.PI);
+    } else {
+      // Drifting smoke arm/sleeve arching out & slightly forward from each shoulder
+      p.armT += p.flowSpeed * dt;
+      if (p.armT > 1.0) p.armT -= 1.0;
+      const t = p.armT;
+      const wave = Math.sin(time * 2.1 + p.phase + t * 3.2) * 0.065;
+      const cx = p.side * (0.22 + t * 0.34);
+      const cy = 1.38 - t * 0.44 + wave;
+      const cz = -0.02 + t * 0.20 + Math.cos(time * 1.7 + p.phase) * 0.04;
+      const r = p.baseRadius * (1.0 - t * 0.35);
+      px = cx + Math.cos(p.angle) * r + p.ox;
+      py = cy + Math.sin(p.angle) * r + p.oy;
+      pz = cz + Math.sin(p.angle + 1.2) * r + p.oz;
+      edgeFade = Math.sin(t * Math.PI) * 0.9;
+    }
+
+    const idx = i * 3;
+    pos[idx] = px;
+    pos[idx + 1] = py;
+    pos[idx + 2] = pz;
+
+    const baseR = (0.15 + 0.11 * edgeFade) * dim;
+    const baseG = (0.17 + 0.12 * edgeFade) * dim;
+    const baseB = (0.26 + 0.15 * edgeFade) * dim;
+    col[idx] = baseR + p.crimson * 0.44;
+    col[idx + 1] = baseG * (1 - p.crimson * 0.82);
+    col[idx + 2] = baseB * (1 - p.crimson * 0.82);
+  }
+
+  smoke.geo.attributes.position.needsUpdate = true;
+  smoke.geo.attributes.color.needsUpdate = true;
+}
+
 export function buildSamuraiRig(style = {}) {
   const {
-    armorColor = 0x20293d,
+    armorColor = 0x1b2232,
     accentColor = 0xd4a44a
   } = style;
 
@@ -349,7 +507,7 @@ export function buildSamuraiRig(style = {}) {
   const body = new THREE.Group();
   root.add(body);
 
-  // Subtle ground shadow so 3D distance (maai) and footwork stay crystal clear
+  // Soft ground shadow so 3D distance (maai) stays readable
   const shadowDisc = new THREE.Mesh(
     new THREE.CircleGeometry(0.42, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.34, depthWrite: false })
@@ -358,9 +516,13 @@ export function buildSamuraiRig(style = {}) {
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Floating Katana Pivot — centered at chest height
+  // Living, shape-shifting sumi-e smoke swirl with drifting sleeve/arm wisps (no hat, no solid mesh)
+  const smoke = buildSmokeBody(112, false);
+  body.add(smoke.points);
+
+  // Floating Katana stands cleanly IN FRONT of the smoke swirl
   const swordPivot = new THREE.Group();
-  swordPivot.position.set(0, 1.30, 0.08);
+  swordPivot.position.set(0, 1.24, 0.38);
   body.add(swordPivot);
 
   const katana = buildKatana({
@@ -368,18 +530,14 @@ export function buildSamuraiRig(style = {}) {
     bladeColor: 0xf4f8ff,
     wrapColor: armorColor
   });
-  katana.group.scale.setScalar(1.18);
+  katana.group.scale.setScalar(1.16);
   katana.group.position.set(0, -0.12, 0);
   swordPivot.add(katana.group);
-
-  // Soft rim light on the rival blade so steel highlights read clearly
-  const bladeGlow = new THREE.PointLight(accentColor, 0.85, 3.0, 1.8);
-  bladeGlow.position.set(0, 0.35, 0.2);
-  swordPivot.add(bladeGlow);
 
   return {
     root,
     body,
+    smoke,
     swordPivot,
     katana
   };
@@ -395,6 +553,9 @@ export class DuelScene {
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true;
+
+    this.slicedRemains = [];
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0d101b);
@@ -564,19 +725,18 @@ export class DuelScene {
     ground.receiveShadow = true;
     this.scene.add(ground);
 
-    // Persistent 1:1 bloodbath decal layer over the gravel courtyard (-10..+10m)
+    // Persistent 1:1 dark arterial blood decal layer over the gravel courtyard (-10..+10m)
     this.bloodCanvas = document.createElement('canvas');
     this.bloodCanvas.width = 1024;
     this.bloodCanvas.height = 1024;
     this.bloodCtx = this.bloodCanvas.getContext('2d');
     this.bloodTex = new THREE.CanvasTexture(this.bloodCanvas);
+    this.bloodTex.colorSpace = THREE.SRGBColorSpace;
     const bloodPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(20, 20),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshBasicMaterial({
         map: this.bloodTex,
         transparent: true,
-        roughness: 0.42,
-        metalness: 0.08,
         depthWrite: false
       })
     );
@@ -700,6 +860,12 @@ export class DuelScene {
     this.fallenCount = 0;
     this.scene.add(this.fallenGroup);
 
+    // Clear any lingering dispersed smoke on reset
+    for (const s of this.slicedRemains) {
+      this.scene.remove(s.root);
+    }
+    this.slicedRemains = [];
+
     this.playerRibbon.clear();
     this.enemyRibbon.clear();
     this.clearBlood();
@@ -720,35 +886,37 @@ export class DuelScene {
     const cy = ((worldZ + 10) / 20) * size;
     const baseAngle = Math.atan2(dirZ, dirX);
 
-    // 1. Soaking dark-crimson pool beneath impact
-    const poolR = (20 + Math.random() * 18) * intensity;
-    const grad = ctx.createRadialGradient(cx, cy, poolR * 0.1, cx, cy, poolR);
-    grad.addColorStop(0, `rgba(74, 5, 9, ${Math.min(0.88, 0.58 * intensity)})`);
-    grad.addColorStop(0.55, `rgba(116, 11, 16, ${Math.min(0.75, 0.44 * intensity)})`);
-    grad.addColorStop(1, 'rgba(92, 8, 12, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, poolR, 0, Math.PI * 2);
-    ctx.fill();
+    // 1. Deep, dark wet arterial pool (only on substantial/lethal cuts; grazing cuts leave just small drops)
+    if (intensity >= 0.7) {
+      const poolR = (16 + Math.random() * 14) * intensity;
+      const grad = ctx.createRadialGradient(cx, cy, poolR * 0.08, cx, cy, poolR);
+      grad.addColorStop(0, `rgba(42, 2, 4, ${Math.min(0.95, 0.82 * intensity)})`);
+      grad.addColorStop(0.55, `rgba(72, 4, 7, ${Math.min(0.88, 0.68 * intensity)})`);
+      grad.addColorStop(1, 'rgba(48, 2, 5, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, poolR, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // 2. Directional arterial spray streaks & droplets across the gravel
-    const drops = Math.floor(14 + 18 * intensity);
+    // 2. Crisp dark-crimson directional spray streaks & fine droplets (never washed-out pink)
+    const drops = Math.floor(6 + 18 * intensity);
     for (let i = 0; i < drops; i++) {
-      const spread = (Math.random() - 0.5) * 1.45;
+      const spread = (Math.random() - 0.5) * 1.25;
       const a = baseAngle + spread;
-      const dist = (8 + Math.random() * 92) * intensity;
+      const dist = (6 + Math.random() * 78) * intensity;
       const dx = cx + Math.cos(a) * dist;
       const dy = cy + Math.sin(a) * dist;
-      const rx = (2.2 + Math.random() * 6.5) * Math.sqrt(intensity);
-      const ry = rx * (0.42 + Math.random() * 0.45);
-      const dark = Math.random() < 0.45;
+      const rx = (1.6 + Math.random() * 4.4) * Math.sqrt(intensity);
+      const ry = rx * (0.32 + Math.random() * 0.42);
+      const dark = Math.random() < 0.55;
 
       ctx.save();
       ctx.translate(dx, dy);
       ctx.rotate(a);
       ctx.fillStyle = dark
-        ? `rgba(68, 4, 8, ${0.42 + Math.random() * 0.4})`
-        : `rgba(128, 14, 19, ${0.38 + Math.random() * 0.4})`;
+        ? `rgba(44, 2, 5, ${0.72 + Math.random() * 0.24})`
+        : `rgba(86, 5, 9, ${0.65 + Math.random() * 0.25})`;
       ctx.beginPath();
       ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -756,6 +924,188 @@ export class DuelScene {
     }
 
     this.bloodTex.needsUpdate = true;
+  }
+
+  clearEnemyScars() {
+    if (!this.enemyRig || !this.enemyRig.smoke) return;
+    for (const p of this.enemyRig.smoke.particles) {
+      p.ox = p.oy = p.oz = 0;
+      p.vx = p.vy = p.vz = 0;
+      p.crimson = 0;
+    }
+  }
+
+  addGlanceScar(slashAngle) {
+    if (!this.enemyRig || !this.enemyRig.smoke) return;
+    // Localized grazing wound: only part & subtly redden the narrow band of smoke where the blade grazed
+    const dx = Math.cos(slashAngle);
+    const dy = -Math.sin(slashAngle);
+    const nx = -dy;
+    const ny = dx;
+    const pos = this.enemyRig.smoke.geo.attributes.position.array;
+
+    for (let i = 0; i < this.enemyRig.smoke.particles.length; i++) {
+      const p = this.enemyRig.smoke.particles[i];
+      const px = pos[i * 3];
+      const py = pos[i * 3 + 1] - 1.06;
+      // Perpendicular distance from the grazing slash line across the torso
+      const perpDist = Math.abs(px * nx + py * ny);
+      if (perpDist < 0.20) {
+        const proximity = 1 - perpDist / 0.20;
+        const side = (px * nx + py * ny) >= 0 ? 1 : -1;
+        p.vx += (side * nx * 1.4 - dx * 0.8) * proximity;
+        p.vy += (side * ny * 1.4 + dy * 0.6) * proximity;
+        p.vz += (Math.random() - 0.5) * 0.9 * proximity;
+        p.crimson = Math.max(p.crimson, 0.55 * proximity);
+      }
+    }
+  }
+
+  spawnSlicedMantle(worldX, worldZ, yaw, slashAngle) {
+    // Pixel-exact surgical slice through the swirling smoke using opposing WebGL clipping planes!
+    // Even soft smoke puffs are sliced razor-straight along your exact cut line as if solid.
+    const camRight = new THREE.Vector3();
+    const camUp = new THREE.Vector3();
+    const camFwd = new THREE.Vector3();
+    this.camera.matrixWorld.extractBasis(camRight, camUp, camFwd);
+    camFwd.negate();
+
+    const dx = Math.cos(slashAngle);
+    const dy = -Math.sin(slashAngle);
+    const cutDir = new THREE.Vector3()
+      .addScaledVector(camRight, dx)
+      .addScaledVector(camUp, dy)
+      .normalize();
+    const cutNormal = new THREE.Vector3().crossVectors(cutDir, camFwd).normalize();
+    if (cutNormal.y < 0) cutNormal.negate();
+
+    const cutOrigin = new THREE.Vector3(worldX, 1.06, worldZ);
+    const upperPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal, cutOrigin);
+    const lowerPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal.clone().negate(), cutOrigin);
+
+    const srcArr = this.enemyRig?.smoke?.geo?.attributes?.position?.array;
+    const count = srcArr ? Math.floor(srcArr.length / 3) : 112;
+    const basePos = new Float32Array(count * 3);
+    const baseCol = new Float32Array(count * 3);
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+
+    for (let i = 0; i < count; i++) {
+      let lx, ly, lz;
+      if (srcArr) {
+        lx = srcArr[i * 3];
+        ly = srcArr[i * 3 + 1];
+        lz = srcArr[i * 3 + 2];
+      } else {
+        const a = Math.random() * Math.PI * 2;
+        lx = Math.cos(a) * 0.25;
+        ly = 0.1 + Math.random() * 1.5;
+        lz = Math.sin(a) * 0.22;
+      }
+      const wx = worldX + lx * cosY + lz * sinY;
+      const wy = ly;
+      const wz = worldZ - lx * sinY + lz * cosY;
+
+      basePos[i * 3] = wx;
+      basePos[i * 3 + 1] = wy;
+      basePos[i * 3 + 2] = wz;
+
+      // Subtle crimson tint right along the surgical cut seam
+      const signedD = (wx - cutOrigin.x) * cutNormal.x + (wy - cutOrigin.y) * cutNormal.y + (wz - cutOrigin.z) * cutNormal.z;
+      const seamHot = Math.abs(signedD) < 0.14 ? 0.55 : 0;
+      baseCol[i * 3] = 0.22 + seamHot * 0.65;
+      baseCol[i * 3 + 1] = 0.24 * (1 - seamHot * 0.5);
+      baseCol[i * 3 + 2] = 0.34 * (1 - seamHot * 0.5);
+    }
+
+    const sharedGeo = new THREE.BufferGeometry();
+    sharedGeo.setAttribute('position', new THREE.BufferAttribute(basePos, 3));
+    sharedGeo.setAttribute('color', new THREE.BufferAttribute(baseCol, 3));
+
+    const upperMat = new THREE.PointsMaterial({
+      size: 0.50,
+      map: getSmokePuffTexture(),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      clippingPlanes: [upperPlane]
+    });
+    const lowerMat = new THREE.PointsMaterial({
+      size: 0.50,
+      map: getSmokePuffTexture(),
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      clippingPlanes: [lowerPlane]
+    });
+
+    const upperPts = new THREE.Points(sharedGeo, upperMat);
+    const lowerPts = new THREE.Points(sharedGeo, lowerMat);
+    upperPts.frustumCulled = false;
+    lowerPts.frustumCulled = false;
+
+    const root = new THREE.Group();
+    root.add(upperPts, lowerPts);
+    this.scene.add(root);
+
+    // Rigid cohesive slide along the exact cut plane (like slicing solid marble/ink!)
+    const upperVel = cutDir.clone().multiplyScalar(0.85).addScaledVector(cutNormal, 0.72);
+    const lowerVel = cutNormal.clone().multiplyScalar(-0.34).addScaledVector(cutDir, -0.18);
+
+    this.slicedRemains.push({
+      root,
+      upperPts,
+      lowerPts,
+      upperMat,
+      lowerMat,
+      upperPlane,
+      lowerPlane,
+      upperVel,
+      lowerVel,
+      age: 0,
+      maxAge: 1.45
+    });
+  }
+
+  _updateSlicedRemains(dt) {
+    for (let i = this.slicedRemains.length - 1; i >= 0; i--) {
+      const s = this.slicedRemains[i];
+      s.age += dt;
+      if (s.age >= s.maxAge) {
+        this.scene.remove(s.root);
+        this.slicedRemains.splice(i, 1);
+        continue;
+      }
+
+      // Brief 110ms Kurosawa zanshin pause, then the two razor-cut smoke halves slide cleanly apart
+      if (s.age > 0.11) {
+        const damp = Math.pow(0.45, dt);
+        const ux = s.upperVel.x * dt;
+        const uy = s.upperVel.y * dt;
+        const uz = s.upperVel.z * dt;
+        s.upperPts.position.x += ux;
+        s.upperPts.position.y += uy;
+        s.upperPts.position.z += uz;
+        s.upperPlane.translate(new THREE.Vector3(ux, uy, uz));
+        s.upperVel.multiplyScalar(damp);
+
+        const lx = s.lowerVel.x * dt;
+        const ly = s.lowerVel.y * dt;
+        const lz = s.lowerVel.z * dt;
+        s.lowerPts.position.x += lx;
+        s.lowerPts.position.y += ly;
+        s.lowerPts.position.z += lz;
+        s.lowerPlane.translate(new THREE.Vector3(lx, ly, lz));
+        s.lowerVel.multiplyScalar(damp);
+      }
+
+      // Hold opacity cleanly during the slide, then dissolve softly at the end
+      const fade = s.age < 0.65 ? 1.0 : Math.max(0, 1 - (s.age - 0.65) / (s.maxAge - 0.65));
+      s.upperMat.opacity = fade * 0.78;
+      s.lowerMat.opacity = fade * 0.78;
+    }
   }
 
   _syncLineVisuals(state) {
@@ -768,18 +1118,21 @@ export class DuelScene {
       this.waitingMeshes = [];
       for (let i = 0; i < want; i++) {
         const g = new THREE.Group();
+        const smoke = buildSmokeBody(44, true);
+        g.add(smoke.points);
+
         const k = buildKatana({
           accentColor: this.currentStyle.accentColor || 0xd4a44a,
           bladeColor: 0xcbd6e6,
           wrapColor: this.currentStyle.armorColor || 0x20293d
         });
         k.group.scale.setScalar(1.02);
-        k.group.position.set(0, 1.18, 0.08);
+        k.group.position.set(0.12, 1.18, 0.34);
         k.group.rotation.set(0.55, -0.06, -0.08);
         g.add(k.group);
 
         this.waitingLineGroup.add(g);
-        this.waitingMeshes.push({ group: g, blade: k.group, phase: i * 1.3 });
+        this.waitingMeshes.push({ group: g, blade: k.group, smoke, phase: i * 1.3 });
       }
     }
 
@@ -788,6 +1141,7 @@ export class DuelScene {
       const m = this.waitingMeshes[i];
       m.group.position.set(w.x, Math.sin(this.time * 2.1 + m.phase) * 0.035, w.z);
       m.group.rotation.y = Math.atan2(state.player.x - w.x, state.player.z - w.z);
+      if (m.smoke) updateSmokeBody(m.smoke, 0.016, this.time + m.phase);
     }
 
     // Sync fallen blades embedded tip-first in the courtyard gravel (accumulating field!)
@@ -926,9 +1280,10 @@ export class DuelScene {
     // Update First-Person Player Katana
     this._updatePlayerKatana(dt, state);
 
-    // Update Rival Samurai Rig & Waiting Line
+    // Update Rival Samurai Rig, Waiting Line & Sliced Remains
     this._updateEnemyRig(dt, state);
     this._syncLineVisuals(state);
+    this._updateSlicedRemains(dt);
 
     // Update 3D Sparks
     this.sparks.update(dt);
@@ -1076,13 +1431,16 @@ export class DuelScene {
     const yaw = Math.atan2(p.x - e.x, p.z - e.z);
     rig.root.rotation.y = yaw;
 
-    // Gentle living hover
+    // Living shape-shifting smoke vortex (no hat, pure form from mist)
     const hover = Math.sin(this.time * 2.4) * 0.04;
+    if (rig.smoke) {
+      updateSmokeBody(rig.smoke, dt, this.time);
+    }
 
-    // Target floating katana transform in rival local space
+    // Target floating katana transform in rival local space (cleanly in front of mask/ink at z ~ 0.38!)
     let sx = 0.06;
     let sy = 1.24 + hover;
-    let sz = 0.14;
+    let sz = 0.38;
     let rx = 0.52;
     let ry = -0.18;
     let rz = -0.24;
@@ -1209,7 +1567,7 @@ export class DuelScene {
     const sp = rig.swordPivot;
     sp.position.x += (sx - sp.position.x) * rate;
     sp.position.y += (sy - sp.position.y) * rate;
-    sp.position.z += (sz - sp.position.z) * rate;
+    sp.position.z += ((sz + 0.24) - sp.position.z) * rate;
     sp.rotation.x += (rx - sp.rotation.x) * rate;
     sp.rotation.y += (ry - sp.rotation.y) * rate;
     sp.rotation.z += (rz - sp.rotation.z) * rate;

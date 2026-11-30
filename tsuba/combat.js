@@ -800,18 +800,18 @@ export class CombatEngine {
       e.currentAttack = null;
       this.hitStop = 0.032;
       this.cameraShake = 0.26;
-      this.cb.onEnemyHit?.(false, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen);
+      this.cb.onEnemyHit?.(false, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen, p.slashAngle);
       this.cb.onCallout?.('浅手', 'subtle');
       return;
     }
 
-    // Lethal cut — samurai falls, arterial blood pools on the gravel, blade stays planted
+    // Lethal cut — samurai bisects along your exact slashAngle, blood pools, blade stays planted
     e.state = 'defeated';
     this.kills += 1;
     p.bladeBlood = Math.min(1, p.bladeBlood + 0.55);
     this.hitStop = isRiposte ? 0.075 : 0.055;
     this.cameraShake = isRiposte ? 0.72 : 0.48;
-    this.cb.onEnemyHit?.(true, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen);
+    this.cb.onEnemyHit?.(true, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen, p.slashAngle);
 
     const yaw = Math.atan2(p.x - e.x, p.z - e.z);
     this.fallenBlades.push({ x: e.x, z: e.z, yaw });
