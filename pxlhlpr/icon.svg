@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#1c1b18"/>
+  <!-- Mat frame -->
+  <rect x="64" y="96" width="384" height="320" rx="18" fill="#ede2cc"/>
+  <!-- Inner pixel art grid (4x3) -->
+  <g transform="translate(112, 136)">
+    <rect x="0" y="0" width="72" height="80" fill="#2d4743"/>
+    <rect x="72" y="0" width="72" height="80" fill="#3b5e58"/>
+    <rect x="144" y="0" width="72" height="80" fill="#e0b973"/>
+    <rect x="216" y="0" width="72" height="80" fill="#2d4743"/>
+
+    <rect x="0" y="80" width="72" height="80" fill="#3b5e58"/>
+    <rect x="72" y="80" width="72" height="80" fill="#78c6a3"/>
+    <rect x="144" y="80" width="72" height="80" fill="#e0b973"/>
+    <rect x="216" y="80" width="72" height="80" fill="#3b5e58"/>
+
+    <rect x="0" y="160" width="72" height="80" fill="#262420"/>
+    <rect x="72" y="160" width="72" height="80" fill="#2d4743"/>
+    <rect x="144" y="160" width="72" height="80" fill="#78c6a3"/>
+    <rect x="216" y="160" width="72" height="80" fill="#262420"/>
+
+    <!-- Study crop highlight -->
+    <rect x="72" y="80" width="144" height="160" fill="none" stroke="#ffcf6e" stroke-width="10"/>
+    <rect x="62" y="70" width="20" height="20" rx="4" fill="#ffcf6e"/>
+    <rect x="206" y="70" width="20" height="20" rx="4" fill="#ffcf6e"/>
+    <rect x="62" y="230" width="20" height="20" rx="4" fill="#ffcf6e"/>
+    <rect x="206" y="230" width="20" height="20" rx="4" fill="#ffcf6e"/>
+  </g>
+</svg>

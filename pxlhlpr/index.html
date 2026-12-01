@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1b18">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="pxlhlpr">
+  <title>pxlhlpr</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="icon" type="image/png" href="./icon.png">
+  <link rel="apple-touch-icon" href="./icon.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>pxlhlpr</h1>
+      <nav class="tabs" role="tablist">
+        <button class="tab active" id="tabStudy" type="button">Study</button>
+        <button class="tab" id="tabMat" type="button">Print Mat</button>
+      </nav>
+    </header>
+
+    <!-- STUDY TOOL -->
+    <div class="view active" id="viewStudy">
+      <!-- 1. Full Drawing Dimensions & Original Photo Framing -->
+      <section class="card">
+        <div class="file-bar">
+          <label class="file-label">
+            Choose Reference Photo
+            <input id="imgInput" type="file" accept="image/*">
+          </label>
+          <span class="k" id="srcInfo">Orig: loading…</span>
+        </div>
+
+        <label style="margin-bottom:10px">
+          Size Preset
+          <select id="drawPreset">
+            <option value="100x75" selected>100 × 75 (4:3 · 7.5k px)</option>
+            <option value="108x72">108 × 72 (3:2 · 7.8k px)</option>
+            <option value="112x80">112 × 80 (7:5 · 9.0k px)</option>
+            <option value="112x72">112 × 72 (~3:2 · 8.1k px)</option>
+            <option value="96x80">96 × 80 (6:5 · 7.7k px)</option>
+            <option value="96x72">96 × 72 (4:3 · 6.9k px)</option>
+            <option value="128x72">128 × 72 (16:9 · 9.2k px)</option>
+            <option value="128x64">128 × 64 (2:1 · 8.2k px)</option>
+            <option value="64x64">64 × 64 (1:1 · 4.1k px)</option>
+            <option value="custom">Custom</option>
+          </select>
+        </label>
+
+        <div class="dim-row">
+          <label>
+            Full Drawing W (1× px)
+            <input id="drawW" type="number" inputmode="numeric" min="2" max="512" value="100">
+          </label>
+          <button id="swapDrawDims" type="button" title="Swap width and height" aria-label="Swap width and height">⇄</button>
+          <label>
+            Full Drawing H (1× px)
+            <input id="drawH" type="number" inputmode="numeric" min="2" max="512" value="75">
+          </label>
+        </div>
+
+        <div class="preview-wrap" style="margin-top:12px">
+          <div class="canvas-stage">
+            <canvas id="refCanvas"></canvas>
+            <div class="stage-dim-clip"><div class="stage-dim" id="frameDim"></div></div>
+            <div class="selector" id="frameBox">
+              <div class="handle tl" data-h="tl"></div>
+              <div class="handle tr" data-h="tr"></div>
+              <div class="handle bl" data-h="bl"></div>
+              <div class="handle br" data-h="br"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pills" style="justify-content:space-between;align-items:center">
+          <span class="k" id="frameInfo">Frame: —</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="btn-pill active" id="refGridBtn">Photo Grid</button>
+            <button type="button" class="btn-pill" id="maxFrameBtn">Max Fit</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Blurred & Resized Full Drawing + Practice Study Selector -->
+      <section class="card">
+        <div class="section-title">
+          <span>Resized Drawing (<span id="drawDimLabel">100 × 75</span>)</span>
+          <button type="button" class="btn-pill active" id="outGridBtn">1× Grid</button>
+        </div>
+
+        <label style="margin-bottom:10px">
+          <span>Pre-Blur: <strong id="blurVal" style="color:var(--accent)">2</strong> px</span>
+          <input id="blurRange" type="range" min="0" max="16" step="1" value="2">
+        </label>
+
+        <div class="preview-wrap">
+          <div class="canvas-stage">
+            <canvas id="drawCanvas"></canvas>
+            <div class="stage-dim-clip"><div class="stage-dim study-dim" id="studyDim"></div></div>
+            <div class="selector study-sel" id="studyBox">
+              <div class="handle tl" data-h="tl"></div>
+              <div class="handle tr" data-h="tr"></div>
+              <div class="handle bl" data-h="bl"></div>
+              <div class="handle br" data-h="br"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid" style="margin-top:10px">
+          <button id="dlFullOrig" type="button" class="btn-action">Save Orig Frame</button>
+          <button id="matFull" type="button" class="btn-action">Full → Print Mat</button>
+        </div>
+      </section>
+
+      <!-- 3. Isolated Practice Study Block -->
+      <section class="card">
+        <div class="section-title">
+          <span style="color:var(--study)">Practice Study Block</span>
+          <span class="k" id="studyPosLabel">at (32, 22)</span>
+        </div>
+
+        <div class="dim-row">
+          <label>
+            Study W (1× px)
+            <input id="studyW" type="number" inputmode="numeric" min="1" max="512" value="16">
+          </label>
+          <button id="swapStudyDims" type="button" title="Swap study width and height" aria-label="Swap study width and height">⇄</button>
+          <label>
+            Study H (1× px)
+            <input id="studyH" type="number" inputmode="numeric" min="1" max="512" value="16">
+          </label>
+        </div>
+
+        <div class="loupe-row">
+          <canvas id="loupeCanvas" style="border:1px solid var(--border)"></canvas>
+          <div class="loupe-meta">
+            <div><span class="k">Study Size:</span> <strong id="studyDimLabel" style="color:var(--study)">16 × 16 px</strong></div>
+            <div><span class="k">Orig Area:</span> <span id="studyOrigLabel">—</span></div>
+            <div style="margin-top:6px">
+              <button id="dlStudyOrig" type="button" class="btn-action study-btn">Save Orig Cut</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- MAT CALCULATOR -->
+    <div class="view" id="viewMat">
+      <section class="card">
+        <div class="grid">
+          <label>
+            Drawing Width (1× px)
+            <input id="w" type="number" inputmode="numeric" min="1" value="100">
+          </label>
+          <label>
+            Drawing Height (1× px)
+            <input id="h" type="number" inputmode="numeric" min="1" value="75">
+          </label>
+          <label>
+            Min Margin (1× px)
+            <input id="margin" type="number" inputmode="numeric" min="0" value="8">
+          </label>
+          <label>
+            Orientation
+            <select id="orient">
+              <option value="auto" selected>Auto</option>
+              <option value="land">Landscape (148:100)</option>
+              <option value="port">Portrait (100:148)</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <span class="k">1× Canvas Size</span>
+          <span class="step">
+            <button id="dec" type="button" aria-label="Smaller mat">−</button>
+            <span class="v" id="canvas1x">148 × 100</span>
+            <button id="inc" type="button" aria-label="Larger mat">+</button>
+          </span>
+        </div>
+        <div class="row">
+          <span class="k">Top-Left Corner (1× x, y)</span>
+          <span class="v" id="corner">(16, 18)</span>
+        </div>
+        <div class="row">
+          <span class="k">Margins (L/R · T/B)</span>
+          <span class="v plain" id="margins">16 / 16 · 18 / 18 px</span>
+        </div>
+        <div class="row">
+          <span class="k">Print Scale</span>
+          <span class="step">
+            <button id="scaleDec" type="button" aria-label="Smaller scale">−</button>
+            <span class="v plain" id="printScaleVal">20×</span>
+            <button id="scaleInc" type="button" aria-label="Larger scale">+</button>
+          </span>
+        </div>
+        <div class="row">
+          <span class="k">Print Export Size</span>
+          <span class="v plain" id="exportSize">2960 × 2000 px</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="preview-wrap">
+          <div class="mat" id="matBox">
+            <div class="art" id="artBox"></div>
+          </div>
+        </div>
+        <div class="note" id="note"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

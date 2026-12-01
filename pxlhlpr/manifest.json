@@ -1,0 +1,24 @@
+{
+  "name": "pxlhlpr",
+  "short_name": "pxlhlpr",
+  "version": "0.1.1",
+  "description": "Pixel art mat calculator for Canon SELPHY prints and reference photo study cropper.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1c1b18",
+  "theme_color": "#1c1b18",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
