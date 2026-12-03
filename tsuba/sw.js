@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tsuba-0.1.29';
+const CACHE_NAME = 'tsuba-0.4.11';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './scene.js',
   './input.js',
   './combat.js',
+  './upgrades.js',
   './audio.js',
   './sfx/clang-1.mp3',
   './sfx/clang-2.mp3',

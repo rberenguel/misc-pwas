@@ -2,6 +2,7 @@ import { DuelScene } from './scene.js';
 import { DuelInput } from './input.js';
 import { CombatEngine } from './combat.js';
 import { SoundEngine } from './audio.js';
+import { getUpgradeById } from './upgrades.js';
 
 const shellEl = document.getElementById('game-shell');
 const sceneCanvas = document.getElementById('scene-canvas');
@@ -15,7 +16,17 @@ const hudPlayer = document.getElementById('hud-player');
 const footworkZone = document.getElementById('footwork-zone');
 
 const killCountEl = document.getElementById('kill-count');
+const waveCountEl = document.getElementById('wave-count');
+const bossVitalsEl = document.getElementById('boss-vitals');
+const buildGlyphsEl = document.getElementById('build-glyphs');
+const offerOverlay = document.getElementById('offer-overlay');
+const offerHeadEl = document.getElementById('offer-head');
+const offerCardsEl = document.getElementById('offer-cards');
+const btnOfferPass = document.getElementById('btn-offer-pass');
+const passBtnMain = document.getElementById('pass-btn-main');
+const passBtnSub = document.getElementById('pass-btn-sub');
 const staminaFillEl = document.getElementById('stamina-fill');
+const staminaFatigueEl = document.getElementById('stamina-fatigue');
 const staminaBleedEl = document.getElementById('stamina-bleed');
 const installOverlay = document.getElementById('install-overlay');
 const updateBanner = document.getElementById('update-banner');
@@ -66,9 +77,14 @@ function showFiveRingsQuote() {
 
 const menuOverlay = document.getElementById('menu-overlay');
 const resultOverlay = document.getElementById('result-overlay');
+const victoryOverlay = document.getElementById('victory-overlay');
+const resultWaveSub = document.getElementById('result-wave-sub');
 const statKills = document.getElementById('stat-kills');
 const statParries = document.getElementById('stat-parries');
 const statTime = document.getElementById('stat-time');
+const vicKills = document.getElementById('vic-kills');
+const vicParries = document.getElementById('vic-parries');
+const vicTime = document.getElementById('vic-time');
 const recKillsEl = document.getElementById('rec-kills');
 const recParriesEl = document.getElementById('rec-parries');
 const recTimeEl = document.getElementById('rec-time');
@@ -206,25 +222,67 @@ const combat = new CombatEngine({
       vibrate(14);
     }
   },
-  onNextWarrior() {
+  onNextWarrior(archetype, enemy) {
+    scene.setEnemyArchetype(archetype, Boolean(enemy && enemy.isBoss));
     scene.clearEnemyScars();
     sound.playGlint();
   },
-  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5) {
-    sound.playCut(isLethal);
+  onWaveStart(wave, waveDef) {
+    if (waveCountEl) waveCountEl.textContent = String(wave);
+    if (wave > 1) {
+      sound.playTaiko();
+    }
+    if (waveDef && waveDef.isBoss) {
+      showCallout(waveDef.kanji || '達人', 'red');
+      vibrate([24, 24, 34]);
+    } else if (waveDef && waveDef.kanji && wave > 1) {
+      showCallout(waveDef.kanji, 'gold');
+    }
+  },
+  onKunaiThrow() {
+    sound.playGlint();
+    sound.playWhoosh(0.85, true);
+  },
+  onKunaiDeflect(x, y, z) {
+    sound.playParry('glance');
+    scene.sparks.burst({ x, y, z }, 26, 'parry');
+    addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.44, 72, '#fff5cc');
+    flashVignette('parry');
+    vibrate(18);
+  },
+  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false) {
+    sound.playCut(isLethal || isBossVitalBreak);
     const pt = scene.getClashPoint(combat);
-    scene.sparks.burst(pt, isLethal ? 28 : 7, 'blood');
-    scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : 0.42);
+    scene.sparks.burst(pt, isLethal ? 28 : isBossVitalBreak ? 20 : 7, 'blood');
+    scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : isBossVitalBreak ? 0.95 : 0.42);
     if (isLethal) {
       const yaw = Math.atan2(combat.player.x - x, combat.player.z - z);
       scene.spawnSlicedMantle(x, z, yaw, slashAngle);
       addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 110, '#ff9d7a');
       vibrate([26, 18, 30]);
       showFiveRingsQuote();
+    } else if (isBossVitalBreak) {
+      scene.addGlanceScar(slashAngle, true);
+      addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 92, '#ffd68a');
+      vibrate([24, 14, 24]);
     } else {
-      scene.addGlanceScar(slashAngle);
+      scene.addGlanceScar(slashAngle, false);
       vibrate(16);
     }
+  },
+  onOfferChoices(cards, clearedWave) {
+    showOfferOverlay(cards, clearedWave);
+  },
+  onBuildChange(build, upgrade) {
+    if (upgrade && upgrade.slot === 'blade' && upgrade.bladeId) {
+      scene.setPlayerBlade(upgrade.bladeId);
+    }
+    renderBuildGlyphs(build);
+  },
+  onVictory() {
+    sound.playTaiko();
+    showVictory();
+    input.setEnabled(false);
   },
   onPlayerHit(x, z, dirX, dirZ) {
     if (combat.player.maxStamina <= 0) {
@@ -258,16 +316,96 @@ const input = new DuelInput(shellEl, {
   }
 });
 
+const BLADE_SEAL_META = {
+  nodachi: { seal: '野', kind: 'overloaded' },
+  wakizashi: { seal: '脇', kind: 'blade' },
+  niten: { seal: '二', kind: 'blade' },
+  muramasa: { seal: '呪', kind: 'overloaded' }
+};
+
+function renderBuildGlyphs(build) {
+  if (!buildGlyphsEl) return;
+  buildGlyphsEl.innerHTML = '';
+  const items = [];
+  if (build && build.blade && build.blade !== 'katana' && BLADE_SEAL_META[build.blade]) {
+    items.push(BLADE_SEAL_META[build.blade]);
+  }
+  if (build && Array.isArray(build.passives)) {
+    for (const id of build.passives) {
+      const up = getUpgradeById(id);
+      if (up) items.push({ seal: up.kanji.charAt(0), kind: up.kind });
+    }
+  }
+  buildGlyphsEl.classList.toggle('hidden', items.length === 0);
+  for (const it of items) {
+    const el = document.createElement('span');
+    el.className = `build-seal ${it.kind || ''}`.trim();
+    el.textContent = it.seal;
+    buildGlyphsEl.appendChild(el);
+  }
+}
+
+function showOfferOverlay(cards, clearedWave) {
+  if (!offerOverlay || !offerCardsEl) return;
+  input.setEnabled(false);
+  if (offerHeadEl) offerHeadEl.textContent = `波 ${clearedWave} · 選`;
+  offerCardsEl.innerHTML = '';
+
+  for (const card of cards) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `ofuda-card ${card.kind || ''}`.trim();
+
+    const prosHtml = (card.pros || []).map((t) => `<div class="ofuda-pro">${t}</div>`).join('');
+    const consHtml = (card.cons || []).map((t) => `<div class="ofuda-con">− ${t}</div>`).join('');
+
+    btn.innerHTML = `
+      <div class="ofuda-seal">${card.seal || '印'}</div>
+      <div class="ofuda-kanji">${card.kanji}</div>
+      <div class="ofuda-name">${card.name}</div>
+      <div class="ofuda-rule"></div>
+      <div class="ofuda-lines">${prosHtml}${consHtml}</div>
+    `;
+
+    btn.addEventListener('click', () => {
+      offerOverlay.classList.add('hidden');
+      sound.playGlint();
+      vibrate(18);
+      combat.applyUpgrade(card.id);
+      input.setEnabled(true);
+    });
+    offerCardsEl.appendChild(btn);
+  }
+
+  if (passBtnMain && passBtnSub) {
+    const tired = (combat.player.fatigue || 0) >= 2;
+    passBtnMain.textContent = tired ? 'REST · 息' : 'PASS · 退';
+    passBtnSub.textContent = tired ? 'Clear tiredness' : 'Keep current stance';
+  }
+  offerOverlay.classList.remove('hidden');
+}
+
+btnOfferPass?.addEventListener('click', () => {
+  if (offerOverlay) offerOverlay.classList.add('hidden');
+  combat.skipUpgrade();
+  input.setEnabled(true);
+});
+
 function startDuel() {
   sound.unlock();
   combat.reset();
-  scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a });
+  scene.setPlayerBlade('katana');
+  scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  renderBuildGlyphs(combat.player.build);
 
   killCountEl.textContent = '0';
+  if (waveCountEl) waveCountEl.textContent = '1';
   updateHud();
 
   menuOverlay.classList.add('hidden');
   resultOverlay.classList.add('hidden');
+  if (victoryOverlay) victoryOverlay.classList.add('hidden');
+  if (offerOverlay) offerOverlay.classList.add('hidden');
   hudTop.classList.remove('hidden');
   hudPlayer.classList.remove('hidden');
   footworkZone.classList.remove('hidden');
@@ -282,9 +420,27 @@ function showMenu() {
   input.setEnabled(false);
   menuOverlay.classList.remove('hidden');
   resultOverlay.classList.add('hidden');
+  if (victoryOverlay) victoryOverlay.classList.add('hidden');
+  if (offerOverlay) offerOverlay.classList.add('hidden');
+  if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
   hudTop.classList.add('hidden');
   hudPlayer.classList.add('hidden');
   footworkZone.classList.add('hidden');
+}
+
+function showVictory() {
+  if (!victoryOverlay) return;
+  if (vicKills) vicKills.textContent = String(combat.kills);
+  if (vicParries) vicParries.textContent = String(combat.stats.parries);
+  if (vicTime) vicTime.textContent = `${combat.elapsed.toFixed(1)}s`;
+  victoryOverlay.classList.remove('hidden');
+}
+
+function continueEndless() {
+  if (victoryOverlay) victoryOverlay.classList.add('hidden');
+  combat.continueEndless();
+  input.setEnabled(true);
+  sound.playTaiko();
 }
 
 function showResult() {
@@ -294,6 +450,7 @@ function showResult() {
     parries: combat.stats.parries,
     time: Number(combat.elapsed.toFixed(1))
   };
+  if (resultWaveSub) resultWaveSub.textContent = `Wave ${combat.wave}`;
   statKills.textContent = String(run.kills);
   statParries.textContent = String(run.parries);
   statTime.textContent = `${run.time.toFixed(1)}s`;
@@ -303,6 +460,8 @@ function showResult() {
 
 document.getElementById('btn-start').addEventListener('click', startDuel);
 document.getElementById('btn-rematch').addEventListener('click', startDuel);
+document.getElementById('btn-endless')?.addEventListener('click', continueEndless);
+document.getElementById('btn-victory-again')?.addEventListener('click', startDuel);
 document.getElementById('btn-menu').addEventListener('click', showMenu);
 
 btnMute.addEventListener('click', () => {
@@ -312,16 +471,47 @@ btnMute.addEventListener('click', () => {
 
 let heartbeatTimer = 0;
 
+let lastBossPipSig = '';
+
 function updateHud(dt = 0.016) {
   if (!combat.active) {
     if (bleedVignetteEl) bleedVignetteEl.style.opacity = '0';
+    if (bossVitalsEl) bossVitalsEl.classList.add('hidden');
     return;
   }
   const p = combat.player;
+  const e = combat.enemy;
   killCountEl.textContent = String(combat.kills);
+  if (waveCountEl) waveCountEl.textContent = String(combat.wave);
+
+  // Minimalist diamond pips only during Boss encounters (zero bars or labels)
+  if (bossVitalsEl) {
+    const showBoss = Boolean(e && e.isBoss && e.state !== 'defeated' && e.maxVitals > 1);
+    bossVitalsEl.classList.toggle('hidden', !showBoss);
+    if (showBoss) {
+      const sig = `${e.maxVitals}:${e.vitals}`;
+      if (sig !== lastBossPipSig) {
+        lastBossPipSig = sig;
+        bossVitalsEl.innerHTML = '';
+        for (let i = 0; i < e.maxVitals; i++) {
+          const pip = document.createElement('span');
+          pip.className = i < e.vitals ? 'boss-pip full' : 'boss-pip';
+          bossVitalsEl.appendChild(pip);
+        }
+      }
+    } else {
+      lastBossPipSig = '';
+    }
+  }
+  const bleedPct = Math.max(0, Math.min(100, 100 - p.maxStamina));
+  const fatiguePct = Math.max(0, Math.min(100 - bleedPct, p.fatigue || 0));
   staminaFillEl.style.width = `${Math.max(0, Math.min(100, p.stamina))}%`;
   staminaFillEl.classList.toggle('low', p.stamina < 32);
-  staminaBleedEl.style.width = `${Math.max(0, Math.min(100, 100 - p.maxStamina))}%`;
+  if (staminaFatigueEl) {
+    staminaFatigueEl.style.right = `${bleedPct}%`;
+    staminaFatigueEl.style.width = `${fatiguePct}%`;
+  }
+  staminaBleedEl.style.width = `${bleedPct}%`;
 
   // Persistent peripheral crimson darkening + heartbeat/breathing when winded or bloodied
   const bloodLoss = Math.max(0, 1 - p.maxStamina / 100);
@@ -392,6 +582,38 @@ function drawFxOverlay(dt, now) {
     }
   }
 
+  // 1b. Subtle incoming kunai spark cue (fair warning for off-axis back-line throws in Waves 6+)
+  if (combat.active && combat.projectiles && combat.projectiles.length > 0) {
+    const p = combat.player;
+    const lookYaw = scene.lookYaw || 0;
+    const fwdX = Math.sin(lookYaw);
+    const fwdZ = Math.cos(lookYaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    for (const pr of combat.projectiles) {
+      if (pr.deflected) continue;
+      const dx = pr.x - p.x;
+      const dz = pr.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 7.5 || d < 0.4) continue;
+      const sideDot = (dx * rightX + dz * rightZ) / Math.max(0.01, d);
+      const ix = Math.max(26, Math.min(w - 26, w * 0.5 + sideDot * w * 0.46));
+      const iy = h * 0.43;
+      const urgency = Math.max(0, Math.min(1, 1 - d / 7.5));
+      const r = 4 + urgency * 6;
+      fxCtx.save();
+      const grad = fxCtx.createRadialGradient(ix, iy, 0, ix, iy, r * 2.2);
+      grad.addColorStop(0, `rgba(255, 244, 200, ${0.4 + urgency * 0.55})`);
+      grad.addColorStop(0.5, `rgba(255, 195, 110, ${0.2 + urgency * 0.3})`);
+      grad.addColorStop(1, 'rgba(255, 160, 80, 0)');
+      fxCtx.fillStyle = grad;
+      fxCtx.beginPath();
+      fxCtx.arc(ix, iy, r * 2.2, 0, Math.PI * 2);
+      fxCtx.fill();
+      fxCtx.restore();
+    }
+  }
+
   // 2. Player live swipe ink trail
   input.pruneTrail(now);
   const trail = input.trail;
@@ -418,7 +640,7 @@ function drawFxOverlay(dt, now) {
     fxCtx.restore();
   }
 
-  // 3. Clash star flashes
+  // 3. Soft radial steel-clash light bloom (lets the real 3D sparks carry the impact without 2D asterisks)
   for (let i = clashFlashes.length - 1; i >= 0; i--) {
     const f = clashFlashes[i];
     f.life -= dt;
@@ -427,24 +649,32 @@ function drawFxOverlay(dt, now) {
       continue;
     }
     const t = f.life / f.maxLife;
-    const r = f.size * (1.35 - t * 0.5);
+    const r = f.size * (1.2 - t * 0.35);
     fxCtx.save();
-    fxCtx.globalAlpha = t;
-    fxCtx.strokeStyle = f.color;
-    fxCtx.lineWidth = 3 * t;
+    fxCtx.globalAlpha = t * 0.42;
+    const grad = fxCtx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.35, f.color);
+    grad.addColorStop(1, 'rgba(255, 220, 160, 0)');
+    fxCtx.fillStyle = grad;
     fxCtx.beginPath();
-    fxCtx.moveTo(f.x - r, f.y);
-    fxCtx.lineTo(f.x + r, f.y);
-    fxCtx.moveTo(f.x, f.y - r);
-    fxCtx.lineTo(f.x, f.y + r);
-    fxCtx.moveTo(f.x - r * 0.65, f.y - r * 0.65);
-    fxCtx.lineTo(f.x + r * 0.65, f.y + r * 0.65);
-    fxCtx.moveTo(f.x + r * 0.65, f.y - r * 0.65);
-    fxCtx.lineTo(f.x - r * 0.65, f.y + r * 0.65);
-    fxCtx.stroke();
+    fxCtx.arc(f.x, f.y, r, 0, Math.PI * 2);
+    fxCtx.fill();
     fxCtx.restore();
   }
 }
+
+// Load version directly from manifest.json for the initial menu
+(function loadManifestVersion() {
+  const el = document.getElementById('app-version');
+  if (!el) return;
+  fetch('./manifest.json')
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && data.version) el.textContent = `v${data.version}`;
+    })
+    .catch(() => {});
+})();
 
 // iOS Require Install gate (forces standalone Home Screen launch on iPhone/iPad Safari)
 (function checkIosInstallGate() {

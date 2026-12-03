@@ -216,7 +216,7 @@ export class DuelInput {
         this.guardStartTime = performance.now();
         this._updateGuardFromPos(this.bladeLast.x, this.bladeLast.y);
       }
-    }, 75);
+    }, 105);
   }
 
   _updateGuardFromPos(x, y) {

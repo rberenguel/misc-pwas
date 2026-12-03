@@ -28,17 +28,27 @@
     <div id="bleed-vignette"></div>
     <div id="hit-vignette"></div>
 
-    <!-- Minimal Top HUD: Slain Count + Audio/Menu -->
+    <!-- Minimal Top HUD: Wave + Slain Count + Audio/Menu -->
     <header id="hud-top" class="hud hidden">
-      <div class="kill-counter">
-        <span class="kill-kanji">斬</span>
-        <span id="kill-count">0</span>
+      <div class="hud-counters">
+        <div class="kill-counter">
+          <span class="kill-kanji">斬</span>
+          <span id="kill-count">0</span>
+        </div>
+        <div class="wave-counter">
+          <span class="wave-kanji">波</span>
+          <span id="wave-count">1</span>
+        </div>
       </div>
+      <div id="boss-vitals" class="boss-vitals hidden" aria-hidden="true"></div>
       <div class="hud-actions">
         <button id="btn-mute" class="icon-btn" aria-label="Toggle Sound" title="Sound">🔊</button>
         <button id="btn-menu" class="icon-btn" aria-label="Menu" title="Menu">☰</button>
       </div>
     </header>
+
+    <!-- Compact Active Build Kanji Seals -->
+    <div id="build-glyphs" class="build-glyphs hidden" aria-hidden="true"></div>
 
     <!-- Minimal Kanji Callout -->
     <div id="callout-layer" aria-live="polite">
@@ -50,10 +60,11 @@
       <p id="quote-text"></p>
     </div>
 
-    <!-- Minimal Stamina / Bleed Hairline -->
+    <!-- Minimal Breath / Fatigue / Bleed Hairline -->
     <section id="hud-player" class="hud hidden">
       <div class="stamina-track">
         <div class="stamina-fill" id="stamina-fill"></div>
+        <div class="stamina-fatigue" id="stamina-fatigue"></div>
         <div class="stamina-bleed" id="stamina-bleed"></div>
       </div>
     </section>
@@ -70,6 +81,7 @@
       <div class="menu-card">
         <div class="crest">鍔</div>
         <h1>TSUBA</h1>
+        <div id="app-version" class="version-badge"></div>
 
         <button id="btn-start" class="primary-btn">DRAW</button>
 
@@ -82,6 +94,15 @@
             <strong>Footwork (Lower)</strong>
             <span>Drag to move · Flick to charge or evade (Keys: Arrows / WASD + Space)</span>
           </div>
+        </div>
+
+        <div class="changelog">
+          <div class="changelog-head">What’s New</div>
+          <ul>
+            <li>Tap-to-thrust (Tsuki) now out-reaches slashes (~2.92m) with fairer tap aim</li>
+            <li>Tiredness (ash bar) is separate from Blood Loss (red bar); Rest clears it</li>
+            <li>Tuned stamina, ripostes &amp; Yari anti-charge thrusts</li>
+          </ul>
         </div>
       </div>
     </div>
@@ -106,11 +127,49 @@
       <button id="btn-update-reload" type="button">Reload</button>
     </div>
 
+    <!-- Between-Wave Washi / Ofuda Paper Offering Overlay -->
+    <div id="offer-overlay" class="overlay offer-overlay hidden">
+      <div class="offer-stage">
+        <div id="offer-head" class="offer-head">波 1</div>
+        <div id="offer-cards" class="ofuda-row"></div>
+        <button id="btn-offer-pass" class="pass-btn" type="button">
+          <span id="pass-btn-main">REST · 息</span>
+          <span id="pass-btn-sub" class="pass-sub">Clear tiredness</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Victory Overlay (Wave 10 Cleared -> Endless Option) -->
+    <div id="victory-overlay" class="overlay hidden">
+      <div class="menu-card result-card">
+        <div class="crest">勝</div>
+        <h2>VICTORY</h2>
+        <div class="wave-sub">Wave 10 · Kensei Felled</div>
+        <div class="stats-row">
+          <div class="stat">
+            <strong id="vic-kills">0</strong>
+            <span>Felled</span>
+          </div>
+          <div class="stat">
+            <strong id="vic-parries">0</strong>
+            <span>Parries</span>
+          </div>
+          <div class="stat">
+            <strong id="vic-time">0.0s</strong>
+            <span>Time</span>
+          </div>
+        </div>
+        <button id="btn-endless" class="primary-btn">ENDLESS</button>
+        <button id="btn-victory-again" class="secondary-btn">AGAIN</button>
+      </div>
+    </div>
+
     <!-- Fallen Overlay -->
     <div id="result-overlay" class="overlay hidden">
       <div class="menu-card result-card">
         <div class="crest">敗</div>
         <h2>FALLEN</h2>
+        <div id="result-wave-sub" class="wave-sub">Wave 1</div>
         <div class="stats-row">
           <div class="stat">
             <strong id="stat-kills">0</strong>

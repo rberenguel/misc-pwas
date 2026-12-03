@@ -171,6 +171,275 @@ export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xf4f7fc, wra
   return { group, blade, bladeMat, glint, tipAnchor, baseAnchor };
 }
 
+function createGlintSprite() {
+  const glintCanvas = document.createElement('canvas');
+  glintCanvas.width = 128;
+  glintCanvas.height = 128;
+  const gctx = glintCanvas.getContext('2d');
+  const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.22, 'rgba(255,220,130,0.92)');
+  grad.addColorStop(0.55, 'rgba(255,105,65,0.35)');
+  grad.addColorStop(1, 'rgba(255,80,50,0)');
+  gctx.fillStyle = grad;
+  gctx.fillRect(0, 0, 128, 128);
+  gctx.strokeStyle = 'rgba(255,248,220,0.9)';
+  gctx.lineWidth = 4;
+  gctx.beginPath();
+  gctx.moveTo(8, 64);
+  gctx.lineTo(120, 64);
+  gctx.moveTo(64, 8);
+  gctx.lineTo(64, 120);
+  gctx.stroke();
+
+  const glintTex = new THREE.CanvasTexture(glintCanvas);
+  const glintMat = new THREE.SpriteMaterial({
+    map: glintTex,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const glint = new THREE.Sprite(glintMat);
+  glint.scale.set(0.55, 0.55, 1);
+  return glint;
+}
+
+export function buildYari({ accentColor = 0xc8d2de, bladeColor = 0xf4f8ff, wrapColor = 0x2b241d } = {}) {
+  const group = new THREE.Group();
+
+  // Long dark lacquered wooden shaft (grip centered at y = 0, butt at -0.82, neck at +1.22)
+  const shaftMat = new THREE.MeshStandardMaterial({
+    color: wrapColor,
+    roughness: 0.78,
+    metalness: 0.14
+  });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 2.04, 8), shaftMat);
+  shaft.position.y = 0.20;
+  group.add(shaft);
+
+  const metalAccent = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    roughness: 0.32,
+    metalness: 0.86
+  });
+
+  // Iron end-cap (ishizuki)
+  const buttCap = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.014, 0.09, 8), metalAccent);
+  buttCap.position.y = -0.83;
+  group.add(buttCap);
+
+  // Metal ferrule collar + dark crimson binding bands right below the spearhead
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.019, 0.11, 10), metalAccent);
+  collar.position.y = 1.22;
+  group.add(collar);
+
+  const bandMat = new THREE.MeshStandardMaterial({ color: 0x7d1c1e, roughness: 0.72, metalness: 0.1 });
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.023, 0.023, 0.07, 10), bandMat);
+  band.position.y = 1.12;
+  group.add(band);
+
+  // Gleaming tapered diamond-section silver spearhead
+  const bladeMat = new THREE.MeshPhysicalMaterial({
+    color: bladeColor,
+    metalness: 0.86,
+    roughness: 0.18,
+    roughnessMap: getHamonRoughnessTexture(),
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.06,
+    reflectivity: 1.0,
+    envMapIntensity: 1.45,
+    emissive: 0x203044,
+    emissiveIntensity: 0.12
+  });
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.038, 0.48, 4), bladeMat);
+  head.scale.set(0.88, 1.0, 0.30);
+  head.position.y = 1.50;
+  group.add(head);
+
+  const glint = createGlintSprite();
+  glint.position.set(0, 1.54, 0);
+  group.add(glint);
+
+  const tipAnchor = new THREE.Object3D();
+  tipAnchor.position.set(0, 1.74, 0);
+  group.add(tipAnchor);
+
+  const baseAnchor = new THREE.Object3D();
+  baseAnchor.position.set(0, 1.22, 0);
+  group.add(baseAnchor);
+
+  return { group, blade: head, bladeMat, glint, tipAnchor, baseAnchor };
+}
+
+export function buildOdachi({ accentColor = 0xd88c3a, bladeColor = 0xf4f8ff, wrapColor = 0x2a1814 } = {}) {
+  const group = new THREE.Group();
+
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: wrapColor,
+    roughness: 0.84,
+    metalness: 0.12
+  });
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.024, 0.42, 10), handleMat);
+  handle.position.y = -0.21;
+  handle.scale.set(1.18, 1, 0.72);
+  group.add(handle);
+
+  const metalAccent = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    roughness: 0.34,
+    metalness: 0.85
+  });
+  const pommel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.028, 10), metalAccent);
+  pommel.position.y = -0.425;
+  group.add(pommel);
+
+  const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.072, 0.015, 18), metalAccent);
+  tsuba.position.y = 0.005;
+  tsuba.scale.set(1.08, 1, 0.92);
+  group.add(tsuba);
+
+  const habaki = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.042, 0.02), metalAccent);
+  habaki.position.y = 0.03;
+  group.add(habaki);
+
+  const bladeMat = new THREE.MeshPhysicalMaterial({
+    color: bladeColor,
+    metalness: 0.84,
+    roughness: 0.22,
+    roughnessMap: getHamonRoughnessTexture(),
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.06,
+    reflectivity: 1.0,
+    envMapIntensity: 1.2,
+    emissive: 0x241d1c,
+    emissiveIntensity: 0.10
+  });
+  // Towering 1.55x oversized curved blade
+  const blade = new THREE.Mesh(createCurvedBladeGeometry(1.56, 0.055, 0.013, 0.105), bladeMat);
+  blade.position.y = 0.038;
+  group.add(blade);
+
+  const glint = createGlintSprite();
+  glint.position.set(0.08, 1.30, 0);
+  group.add(glint);
+
+  const tipAnchor = new THREE.Object3D();
+  tipAnchor.position.set(0.10, 1.60, 0);
+  group.add(tipAnchor);
+
+  const baseAnchor = new THREE.Object3D();
+  baseAnchor.position.set(0, 0.20, 0);
+  group.add(baseAnchor);
+
+  return { group, blade, bladeMat, glint, tipAnchor, baseAnchor };
+}
+
+export function buildWakizashi({ accentColor = 0xc9524a, bladeColor = 0xf4f8ff, wrapColor = 0x241422 } = {}) {
+  const group = new THREE.Group();
+
+  const handleMat = new THREE.MeshStandardMaterial({
+    color: wrapColor,
+    roughness: 0.84,
+    metalness: 0.12
+  });
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.017, 0.20, 10), handleMat);
+  handle.position.y = -0.10;
+  handle.scale.set(1.12, 1, 0.72);
+  group.add(handle);
+
+  const metalAccent = new THREE.MeshStandardMaterial({
+    color: accentColor,
+    roughness: 0.34,
+    metalness: 0.85
+  });
+  const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.010, 16), metalAccent);
+  tsuba.position.y = 0.004;
+  group.add(tsuba);
+
+  const bladeMat = new THREE.MeshPhysicalMaterial({
+    color: bladeColor,
+    metalness: 0.84,
+    roughness: 0.22,
+    roughnessMap: getHamonRoughnessTexture(),
+    clearcoat: 0.4,
+    clearcoatRoughness: 0.06,
+    reflectivity: 1.0,
+    envMapIntensity: 1.15,
+    emissive: 0x221c2a,
+    emissiveIntensity: 0.09
+  });
+  const blade = new THREE.Mesh(createCurvedBladeGeometry(0.68, 0.032, 0.008, 0.036), bladeMat);
+  blade.position.y = 0.025;
+  group.add(blade);
+
+  const glint = createGlintSprite();
+  glint.position.set(0.03, 0.56, 0);
+  group.add(glint);
+
+  const tipAnchor = new THREE.Object3D();
+  tipAnchor.position.set(0.035, 0.70, 0);
+  group.add(tipAnchor);
+
+  const baseAnchor = new THREE.Object3D();
+  baseAnchor.position.set(0, 0.10, 0);
+  group.add(baseAnchor);
+
+  return { group, blade, bladeMat, glint, tipAnchor, baseAnchor };
+}
+
+const ARCHETYPE_VISUALS = {
+  ronin:  { smokeTint: [0.15, 0.17, 0.26], accentColor: 0xd4a44a, wrapColor: 0x20293d },
+  yari:   { smokeTint: [0.22, 0.26, 0.32], accentColor: 0xc8d2de, wrapColor: 0x2b241d },
+  odachi: { smokeTint: [0.26, 0.17, 0.13], accentColor: 0xd88c3a, wrapColor: 0x2a1814 },
+  niten:  { smokeTint: [0.26, 0.13, 0.23], accentColor: 0xc9524a, wrapColor: 0x241422 },
+  iaido:  { smokeTint: [0.27, 0.24, 0.18], accentColor: 0xe6c878, wrapColor: 0x1c1c1e }
+};
+
+function getArchetypeVisual(archetype) {
+  return ARCHETYPE_VISUALS[archetype] || ARCHETYPE_VISUALS.ronin;
+}
+
+function buildKunai() {
+  const group = new THREE.Group();
+
+  const bladeMat = new THREE.MeshPhysicalMaterial({
+    color: 0xf4f8ff,
+    metalness: 0.9,
+    roughness: 0.14,
+    emissive: 0x3a2c1c,
+    emissiveIntensity: 0.28
+  });
+  // Pointed diamond kunai blade aligned along +Z (flight direction)
+  const blade = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.24, 4), bladeMat);
+  blade.rotation.x = Math.PI * 0.5;
+  blade.scale.set(1.0, 1.0, 0.32);
+  blade.position.z = 0.08;
+  group.add(blade);
+
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x241a18, roughness: 0.8 });
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.012, 0.12, 6), gripMat);
+  grip.rotation.x = Math.PI * 0.5;
+  grip.position.z = -0.09;
+  group.add(grip);
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.024, 0.005, 6, 12),
+    new THREE.MeshStandardMaterial({ color: 0xd4a44a, metalness: 0.85, roughness: 0.3 })
+  );
+  ring.position.z = -0.17;
+  group.add(ring);
+
+  // Subtle bright glint so an incoming kunai reads unmistakably against the twilight courtyard
+  const glint = createGlintSprite();
+  glint.scale.set(0.38, 0.38, 1);
+  glint.material.opacity = 0.72;
+  glint.position.z = 0.12;
+  group.add(glint);
+
+  return { group, glint };
+}
+
 class SlashRibbon {
   constructor(scene, color = 0xfff0cc, maxSegments = 14) {
     this.maxSegments = maxSegments;
@@ -359,7 +628,7 @@ function getSmokePuffTexture() {
   return _smokeTex;
 }
 
-function buildSmokeBody(count = 110, dimmed = false) {
+function buildSmokeBody(count = 110, dimmed = false, tint = [0.15, 0.17, 0.26]) {
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const particles = [];
@@ -426,13 +695,14 @@ function buildSmokeBody(count = 110, dimmed = false) {
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
 
-  return { points, geo, mat, particles, dimmed };
+  return { points, geo, mat, particles, dimmed, tint };
 }
 
 function updateSmokeBody(smoke, dt, time) {
   const pos = smoke.geo.attributes.position.array;
   const col = smoke.geo.attributes.color.array;
   const dim = smoke.dimmed ? 0.68 : 1.0;
+  const [tr, tg, tb] = smoke.tint || [0.15, 0.17, 0.26];
 
   for (let i = 0; i < smoke.particles.length; i++) {
     const p = smoke.particles[i];
@@ -485,9 +755,9 @@ function updateSmokeBody(smoke, dt, time) {
     pos[idx + 1] = py;
     pos[idx + 2] = pz;
 
-    const baseR = (0.15 + 0.11 * edgeFade) * dim;
-    const baseG = (0.17 + 0.12 * edgeFade) * dim;
-    const baseB = (0.26 + 0.15 * edgeFade) * dim;
+    const baseR = (tr + 0.11 * edgeFade) * dim;
+    const baseG = (tg + 0.12 * edgeFade) * dim;
+    const baseB = (tb + 0.14 * edgeFade) * dim;
     col[idx] = baseR + p.crimson * 0.44;
     col[idx + 1] = baseG * (1 - p.crimson * 0.82);
     col[idx + 2] = baseB * (1 - p.crimson * 0.82);
@@ -497,11 +767,10 @@ function updateSmokeBody(smoke, dt, time) {
   smoke.geo.attributes.color.needsUpdate = true;
 }
 
-export function buildSamuraiRig(style = {}) {
-  const {
-    armorColor = 0x1b2232,
-    accentColor = 0xd4a44a
-  } = style;
+export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false) {
+  const vis = getArchetypeVisual(archetype);
+  const accentColor = isBoss ? 0xf2c05a : (vis.accentColor || style.accentColor || 0xd4a44a);
+  const wrapColor = vis.wrapColor || style.armorColor || 0x1b2232;
 
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -509,37 +778,70 @@ export function buildSamuraiRig(style = {}) {
 
   // Soft ground shadow so 3D distance (maai) stays readable
   const shadowDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(0.42, 24),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.34, depthWrite: false })
+    new THREE.CircleGeometry(isBoss ? 0.54 : archetype === 'odachi' ? 0.48 : 0.42, 24),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: isBoss ? 0.44 : 0.34, depthWrite: false })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Living, shape-shifting sumi-e smoke swirl with drifting sleeve/arm wisps (no hat, no solid mesh)
-  const smoke = buildSmokeBody(112, false);
+  // Living, shape-shifting sumi-e smoke swirl (taller & richer aura for Master Bosses)
+  const bossTint = isBoss
+    ? [Math.min(0.45, vis.smokeTint[0] + 0.10), Math.min(0.32, vis.smokeTint[1] + 0.03), Math.max(0.08, vis.smokeTint[2] - 0.04)]
+    : vis.smokeTint;
+  const smoke = buildSmokeBody(isBoss ? 148 : 112, false, bossTint);
+  if (isBoss) {
+    smoke.points.scale.set(1.12, 1.10, 1.12);
+    smoke.mat.size = 0.54;
+    smoke.mat.opacity = 0.74;
+  }
   body.add(smoke.points);
 
-  // Floating Katana stands cleanly IN FRONT of the smoke swirl
+  // Primary floating weapon stands cleanly IN FRONT of the smoke swirl
   const swordPivot = new THREE.Group();
   swordPivot.position.set(0, 1.24, 0.38);
   body.add(swordPivot);
 
-  const katana = buildKatana({
-    accentColor,
-    bladeColor: 0xf4f8ff,
-    wrapColor: armorColor
-  });
-  katana.group.scale.setScalar(1.16);
-  katana.group.position.set(0, -0.12, 0);
+  const bossScale = isBoss ? 1.08 : 1.0;
+  let katana;
+  if (archetype === 'yari') {
+    katana = buildYari({ accentColor, bladeColor: 0xf4f8ff, wrapColor });
+    katana.group.scale.setScalar(1.06 * bossScale);
+    katana.group.position.set(0, 0, 0);
+  } else if (archetype === 'odachi') {
+    katana = buildOdachi({ accentColor, bladeColor: 0xf4f8ff, wrapColor });
+    katana.group.scale.setScalar(1.06 * bossScale);
+    katana.group.position.set(0, -0.14, 0);
+  } else {
+    katana = buildKatana({ accentColor, bladeColor: 0xf4f8ff, wrapColor });
+    katana.group.scale.setScalar(1.16 * bossScale);
+    katana.group.position.set(0, -0.12, 0);
+  }
   swordPivot.add(katana.group);
+
+  // Off-hand Wakizashi for Niten (twin-blade) archetype
+  let offhandPivot = null;
+  let offhandWeapon = null;
+  if (archetype === 'niten') {
+    offhandPivot = new THREE.Group();
+    offhandPivot.position.set(0.38, 1.08, 0.34);
+    body.add(offhandPivot);
+    offhandWeapon = buildWakizashi({ accentColor, bladeColor: 0xf0f4ff, wrapColor });
+    offhandWeapon.group.scale.setScalar(1.12 * bossScale);
+    offhandWeapon.group.position.set(0, -0.08, 0);
+    offhandPivot.add(offhandWeapon.group);
+  }
 
   return {
     root,
     body,
     smoke,
+    archetype,
+    isBoss,
     swordPivot,
-    katana
+    katana,
+    offhandPivot,
+    offhandWeapon
   };
 }
 
@@ -753,6 +1055,22 @@ export class DuelScene {
     ring.position.y = 0.01;
     this.scene.add(ring);
 
+    // Optional Maai Ring gravel overlays (shown only when player carries the Maai Ring kata)
+    const makeMaaiRing = (color, opacity) => {
+      const m = new THREE.Mesh(
+        new THREE.RingGeometry(0.975, 1.0, 64),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false })
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.position.y = 0.018;
+      m.visible = false;
+      this.scene.add(m);
+      return m;
+    };
+    this.playerMaaiRing = makeMaaiRing(0xeab962, 0.34);
+    this.enemyMaaiRing = makeMaaiRing(0xd94638, 0.32);
+    this.yariDeadRing = makeMaaiRing(0xaac8e8, 0.28);
+
     // Torii gate silhouette in background
     const torii = new THREE.Group();
     const toriiMat = new THREE.MeshStandardMaterial({ color: 0x3b1718, roughness: 0.78 });
@@ -831,24 +1149,77 @@ export class DuelScene {
     this.playerWeaponAnchor = new THREE.Group();
     this.camera.add(this.playerWeaponAnchor);
 
-    this.playerKatana = buildKatana({
-      accentColor: 0xe3b154,
-      bladeColor: 0xf8fbff,
-      wrapColor: 0x161922,
-      isPlayer: true
-    });
+    this.playerOffhandAnchor = new THREE.Group();
+    this.camera.add(this.playerOffhandAnchor);
+    this.playerOffhandAnchor.position.set(-0.34, -0.44, -0.58);
+    this.playerOffhandAnchor.visible = false;
+
+    this.playerBladeId = 'katana';
+    this.setPlayerBlade('katana');
+  }
+
+  setPlayerBlade(bladeId = 'katana') {
+    this.playerBladeId = bladeId;
+    while (this.playerWeaponAnchor.children.length > 0) {
+      this.playerWeaponAnchor.remove(this.playerWeaponAnchor.children[0]);
+    }
+    while (this.playerOffhandAnchor.children.length > 0) {
+      this.playerOffhandAnchor.remove(this.playerOffhandAnchor.children[0]);
+    }
+    this.playerOffhandAnchor.visible = false;
+    this.playerOffhandWeapon = null;
+    if (this.playerRibbon) this.playerRibbon.clear();
+
+    if (bladeId === 'nodachi') {
+      this.playerKatana = buildOdachi({
+        accentColor: 0xe3b154,
+        bladeColor: 0xf8fbff,
+        wrapColor: 0x1a1512
+      });
+      this.playerKatana.group.scale.setScalar(0.90);
+    } else if (bladeId === 'wakizashi') {
+      this.playerKatana = buildWakizashi({
+        accentColor: 0xe3b154,
+        bladeColor: 0xf8fbff,
+        wrapColor: 0x161922
+      });
+      this.playerKatana.group.scale.setScalar(1.06);
+    } else if (bladeId === 'muramasa') {
+      this.playerKatana = buildKatana({
+        accentColor: 0x9e241b,
+        bladeColor: 0xe8d0d2,
+        wrapColor: 0x1c0c0e,
+        isPlayer: true
+      });
+      this.playerKatana.bladeMat.emissive.setHex(0x4a1014);
+      this.playerKatana.bladeMat.emissiveIntensity = 0.34;
+    } else {
+      this.playerKatana = buildKatana({
+        accentColor: bladeId === 'niten' ? 0xd96858 : 0xe3b154,
+        bladeColor: 0xf8fbff,
+        wrapColor: 0x161922,
+        isPlayer: true
+      });
+      if (bladeId === 'niten') {
+        const off = buildWakizashi({
+          accentColor: 0xd96858,
+          bladeColor: 0xf4f8ff,
+          wrapColor: 0x161922
+        });
+        off.group.scale.setScalar(0.88);
+        this.playerOffhandAnchor.add(off.group);
+        this.playerOffhandWeapon = off;
+        this.playerOffhandAnchor.visible = true;
+      }
+    }
+
     this.playerWeaponAnchor.add(this.playerKatana.group);
-    // Default chudan framing
     this.playerWeaponAnchor.position.set(0.26, -0.34, -0.68);
   }
 
-  setOpponentStyle(style) {
+  setOpponentStyle(style, archetype = 'ronin', isBoss = false) {
     this.currentStyle = style || {};
-    if (this.enemyRig) {
-      this.scene.remove(this.enemyRig.root);
-    }
-    this.enemyRig = buildSamuraiRig(this.currentStyle);
-    this.scene.add(this.enemyRig.root);
+    this.setEnemyArchetype(archetype, isBoss);
 
     if (this.waitingLineGroup) this.scene.remove(this.waitingLineGroup);
     this.waitingLineGroup = new THREE.Group();
@@ -860,6 +1231,11 @@ export class DuelScene {
     this.fallenCount = 0;
     this.scene.add(this.fallenGroup);
 
+    if (this.projectileGroup) this.scene.remove(this.projectileGroup);
+    this.projectileGroup = new THREE.Group();
+    this.projectileMeshes = new Map();
+    this.scene.add(this.projectileGroup);
+
     // Clear any lingering dispersed smoke on reset
     for (const s of this.slicedRemains) {
       this.scene.remove(s.root);
@@ -870,6 +1246,15 @@ export class DuelScene {
     this.enemyRibbon.clear();
     this.clearBlood();
     this.cameraInitialized = false;
+  }
+
+  setEnemyArchetype(archetype = 'ronin', isBoss = false) {
+    if (this.enemyRig) {
+      this.scene.remove(this.enemyRig.root);
+    }
+    this.enemyRig = buildSamuraiRig(this.currentStyle || {}, archetype, isBoss);
+    this.scene.add(this.enemyRig.root);
+    this.enemyRibbon.clear();
   }
 
   clearBlood() {
@@ -935,28 +1320,30 @@ export class DuelScene {
     }
   }
 
-  addGlanceScar(slashAngle) {
+  addGlanceScar(slashAngle, heavy = false) {
     if (!this.enemyRig || !this.enemyRig.smoke) return;
-    // Localized grazing wound: only part & subtly redden the narrow band of smoke where the blade grazed
+    // Localized wound: narrow band on a graze; deeper, wider crimson parting on a boss vital-break
     const dx = Math.cos(slashAngle);
     const dy = -Math.sin(slashAngle);
     const nx = -dy;
     const ny = dx;
     const pos = this.enemyRig.smoke.geo.attributes.position.array;
+    const band = heavy ? 0.30 : 0.20;
+    const force = heavy ? 2.4 : 1.4;
+    const stain = heavy ? 0.92 : 0.55;
 
     for (let i = 0; i < this.enemyRig.smoke.particles.length; i++) {
       const p = this.enemyRig.smoke.particles[i];
       const px = pos[i * 3];
       const py = pos[i * 3 + 1] - 1.06;
-      // Perpendicular distance from the grazing slash line across the torso
       const perpDist = Math.abs(px * nx + py * ny);
-      if (perpDist < 0.20) {
-        const proximity = 1 - perpDist / 0.20;
+      if (perpDist < band) {
+        const proximity = 1 - perpDist / band;
         const side = (px * nx + py * ny) >= 0 ? 1 : -1;
-        p.vx += (side * nx * 1.4 - dx * 0.8) * proximity;
-        p.vy += (side * ny * 1.4 + dy * 0.6) * proximity;
-        p.vz += (Math.random() - 0.5) * 0.9 * proximity;
-        p.crimson = Math.max(p.crimson, 0.55 * proximity);
+        p.vx += (side * nx * force - dx * 0.9) * proximity;
+        p.vy += (side * ny * force + dy * 0.6) * proximity;
+        p.vz += (Math.random() - 0.5) * (heavy ? 1.4 : 0.9) * proximity;
+        p.crimson = Math.max(p.crimson, stain * proximity);
       }
     }
   }
@@ -990,6 +1377,7 @@ export class DuelScene {
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
 
+    const [tr, tg, tb] = this.enemyRig?.smoke?.tint || [0.15, 0.17, 0.26];
     for (let i = 0; i < count; i++) {
       let lx, ly, lz;
       if (srcArr) {
@@ -1010,12 +1398,12 @@ export class DuelScene {
       basePos[i * 3 + 1] = wy;
       basePos[i * 3 + 2] = wz;
 
-      // Subtle crimson tint right along the surgical cut seam
+      // Subtle crimson tint right along the surgical cut seam, preserving archetype smoke color
       const signedD = (wx - cutOrigin.x) * cutNormal.x + (wy - cutOrigin.y) * cutNormal.y + (wz - cutOrigin.z) * cutNormal.z;
       const seamHot = Math.abs(signedD) < 0.14 ? 0.55 : 0;
-      baseCol[i * 3] = 0.22 + seamHot * 0.65;
-      baseCol[i * 3 + 1] = 0.24 * (1 - seamHot * 0.5);
-      baseCol[i * 3 + 2] = 0.34 * (1 - seamHot * 0.5);
+      baseCol[i * 3] = (tr + 0.07) + seamHot * 0.65;
+      baseCol[i * 3 + 1] = (tg + 0.07) * (1 - seamHot * 0.5);
+      baseCol[i * 3 + 2] = (tb + 0.08) * (1 - seamHot * 0.5);
     }
 
     const sharedGeo = new THREE.BufferGeometry();
@@ -1108,31 +1496,75 @@ export class DuelScene {
     }
   }
 
+  _buildWaitingFigure(archetype = 'ronin', phase = 0) {
+    const vis = getArchetypeVisual(archetype);
+    const g = new THREE.Group();
+    const smoke = buildSmokeBody(44, true, vis.smokeTint);
+    g.add(smoke.points);
+
+    if (archetype === 'yari') {
+      const y = buildYari({ accentColor: vis.accentColor, bladeColor: 0xcbd6e6, wrapColor: vis.wrapColor });
+      y.group.scale.setScalar(0.96);
+      y.group.position.set(-0.28, 1.02, 0.22);
+      y.group.rotation.set(0.22, -0.05, 0.12);
+      g.add(y.group);
+    } else if (archetype === 'odachi') {
+      const o = buildOdachi({ accentColor: vis.accentColor, bladeColor: 0xcbd6e6, wrapColor: vis.wrapColor });
+      o.group.scale.setScalar(0.96);
+      o.group.position.set(0.06, 1.52, 0.26);
+      o.group.rotation.set(-0.22, 0, 0.08);
+      g.add(o.group);
+    } else if (archetype === 'niten') {
+      const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xcbd6e6, wrapColor: vis.wrapColor });
+      k.group.scale.setScalar(1.0);
+      k.group.position.set(-0.28, 1.28, 0.30);
+      k.group.rotation.set(0.40, 0.10, -0.25);
+      g.add(k.group);
+
+      const w = buildWakizashi({ accentColor: vis.accentColor, bladeColor: 0xcbd6e6, wrapColor: vis.wrapColor });
+      w.group.scale.setScalar(1.0);
+      w.group.position.set(0.32, 1.04, 0.32);
+      w.group.rotation.set(0.60, -0.10, 0.38);
+      g.add(w.group);
+    } else if (archetype === 'iaido') {
+      const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xcbd6e6, wrapColor: vis.wrapColor });
+      k.group.scale.setScalar(1.02);
+      k.group.position.set(0.32, 0.86, 0.20);
+      k.group.rotation.set(1.15, -0.32, 1.25);
+      g.add(k.group);
+    } else {
+      const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xcbd6e6, wrapColor: vis.wrapColor });
+      k.group.scale.setScalar(1.02);
+      k.group.position.set(0.12, 1.18, 0.34);
+      k.group.rotation.set(0.55, -0.06, -0.08);
+      g.add(k.group);
+    }
+
+    return { group: g, smoke, archetype, phase };
+  }
+
   _syncLineVisuals(state) {
-    // Sync waiting line of samurai behind the active challenger
+    // Sync waiting line of samurai behind the active challenger (matching each warrior's weapon archetype!)
     const want = state.waitingLine ? state.waitingLine.length : 0;
-    if (this.waitingMeshes.length !== want) {
+    let needsRebuild = this.waitingMeshes.length !== want;
+    if (!needsRebuild) {
+      for (let i = 0; i < want; i++) {
+        if (this.waitingMeshes[i].archetype !== (state.waitingLine[i].archetype || 'ronin')) {
+          needsRebuild = true;
+          break;
+        }
+      }
+    }
+    if (needsRebuild) {
       while (this.waitingLineGroup.children.length > 0) {
         this.waitingLineGroup.remove(this.waitingLineGroup.children[0]);
       }
       this.waitingMeshes = [];
       for (let i = 0; i < want; i++) {
-        const g = new THREE.Group();
-        const smoke = buildSmokeBody(44, true);
-        g.add(smoke.points);
-
-        const k = buildKatana({
-          accentColor: this.currentStyle.accentColor || 0xd4a44a,
-          bladeColor: 0xcbd6e6,
-          wrapColor: this.currentStyle.armorColor || 0x20293d
-        });
-        k.group.scale.setScalar(1.02);
-        k.group.position.set(0.12, 1.18, 0.34);
-        k.group.rotation.set(0.55, -0.06, -0.08);
-        g.add(k.group);
-
-        this.waitingLineGroup.add(g);
-        this.waitingMeshes.push({ group: g, blade: k.group, smoke, phase: i * 1.3 });
+        const arch = state.waitingLine[i].archetype || 'ronin';
+        const fig = this._buildWaitingFigure(arch, i * 1.3);
+        this.waitingLineGroup.add(fig.group);
+        this.waitingMeshes.push(fig);
       }
     }
 
@@ -1144,21 +1576,70 @@ export class DuelScene {
       if (m.smoke) updateSmokeBody(m.smoke, 0.016, this.time + m.phase);
     }
 
-    // Sync fallen blades embedded tip-first in the courtyard gravel (accumulating field!)
+    // Sync fallen weapons embedded in the courtyard gravel (accumulating battlefield of katanas, spears & odachis!)
     const fallen = state.fallenBlades || [];
     while (this.fallenCount < fallen.length) {
       const f = fallen[this.fallenCount];
-      const k = buildKatana({
-        accentColor: this.currentStyle.accentColor || 0xd4a44a,
-        bladeColor: 0xaab4c4,
-        wrapColor: this.currentStyle.armorColor || 0x20293d
-      });
-      // Slight natural tilt variation so the graveyard of blades looks organic
+      const arch = f.archetype || 'ronin';
+      const vis = getArchetypeVisual(arch);
       const tilt = (Math.random() - 0.5) * 0.24;
-      k.group.position.set(f.x, 0.72, f.z);
-      k.group.rotation.set(Math.PI - 0.16 + tilt, f.yaw, 0.14 + tilt * 0.5);
-      this.fallenGroup.add(k.group);
+
+      if (arch === 'yari') {
+        const y = buildYari({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        y.group.position.set(f.x, 1.34, f.z);
+        y.group.rotation.set(Math.PI - 0.14 + tilt * 0.6, f.yaw, 0.12 + tilt * 0.5);
+        this.fallenGroup.add(y.group);
+      } else if (arch === 'odachi') {
+        const o = buildOdachi({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        o.group.position.set(f.x, 1.12, f.z);
+        o.group.rotation.set(Math.PI - 0.16 + tilt, f.yaw, 0.12 + tilt * 0.5);
+        this.fallenGroup.add(o.group);
+      } else if (arch === 'niten') {
+        const pair = new THREE.Group();
+        const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        k.group.position.set(-0.08, 0.72, 0);
+        k.group.rotation.set(Math.PI - 0.18 + tilt, 0, 0.22);
+        const w = buildWakizashi({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        w.group.position.set(0.10, 0.48, 0.04);
+        w.group.rotation.set(Math.PI - 0.14 - tilt, 0.3, -0.24);
+        pair.add(k.group, w.group);
+        pair.position.set(f.x, 0, f.z);
+        pair.rotation.y = f.yaw;
+        this.fallenGroup.add(pair);
+      } else {
+        const k = buildKatana({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
+        k.group.position.set(f.x, 0.72, f.z);
+        k.group.rotation.set(Math.PI - 0.16 + tilt, f.yaw, 0.14 + tilt * 0.5);
+        this.fallenGroup.add(k.group);
+      }
       this.fallenCount++;
+    }
+  }
+
+  _syncProjectiles(state) {
+    if (!this.projectileGroup || !this.projectileMeshes) return;
+    const list = state.projectiles || [];
+    const aliveIds = new Set();
+
+    for (const pr of list) {
+      aliveIds.add(pr.id);
+      let entry = this.projectileMeshes.get(pr.id);
+      if (!entry) {
+        entry = buildKunai();
+        this.projectileGroup.add(entry.group);
+        this.projectileMeshes.set(pr.id, entry);
+      }
+      entry.group.position.set(pr.x, pr.y, pr.z);
+      const yaw = Math.atan2(pr.vx, pr.vz);
+      entry.group.rotation.set(pr.deflected ? pr.spin : 0, yaw, pr.spin);
+      entry.glint.material.opacity = pr.deflected ? 0.25 : 0.78;
+    }
+
+    for (const [id, entry] of this.projectileMeshes.entries()) {
+      if (!aliveIds.has(id)) {
+        this.projectileGroup.remove(entry.group);
+        this.projectileMeshes.delete(id);
+      }
     }
   }
 
@@ -1173,10 +1654,44 @@ export class DuelScene {
     this.haloMoonMat.opacity = 0.22 + duskT * 0.16;
     this.moonLight.color.lerpColors(this._cLightDusk, this._cLightBlood, duskT);
 
-    // Subtle crimson blood sheen on player's katana blade after clean cuts
-    const blood = Math.max(0, Math.min(1, state.player.bladeBlood || 0));
+    // Subtle crimson blood sheen on player's katana blade after clean cuts (Muramasa always carries a cursed blush)
+    const baseBlood = this.playerBladeId === 'muramasa' ? 0.42 : 0;
+    const blood = Math.max(baseBlood, Math.min(1, state.player.bladeBlood || 0));
     this.playerKatana.bladeMat.color.lerpColors(this._cBladeClean, this._cBladeBlood, blood * 0.65);
     this.playerKatana.bladeMat.emissive.lerpColors(this._cEmissiveClean, this._cEmissiveBlood, blood * 0.7);
+
+    // Maai Ring gravel reach overlays (only visible when player owns Maai Ring kata)
+    const showMaai = Boolean(state.active && !state.finished && state.player.build?.passives?.includes('maai_ring'));
+    if (this.playerMaaiRing && this.enemyMaaiRing && this.yariDeadRing) {
+      if (showMaai) {
+        const pBlade = state.player.build?.blade || 'katana';
+        const pReach = pBlade === 'nodachi' ? 3.06 : pBlade === 'wakizashi' ? 2.08 : pBlade === 'niten' ? 2.46 : 2.52;
+        this.playerMaaiRing.visible = true;
+        this.playerMaaiRing.position.set(state.player.x, 0.018, state.player.z);
+        this.playerMaaiRing.scale.setScalar(pReach);
+
+        const eAlive = state.enemy && state.enemy.state !== 'defeated';
+        this.enemyMaaiRing.visible = eAlive;
+        if (eAlive) {
+          const eArch = state.enemy.archetype || 'ronin';
+          const eReach = eArch === 'yari' ? 3.55 : eArch === 'odachi' ? 3.15 : eArch === 'iaido' ? 2.78 : eArch === 'niten' ? 2.48 : 2.55;
+          this.enemyMaaiRing.position.set(state.enemy.x, 0.018, state.enemy.z);
+          this.enemyMaaiRing.scale.setScalar(eReach);
+
+          this.yariDeadRing.visible = eArch === 'yari';
+          if (eArch === 'yari') {
+            this.yariDeadRing.position.set(state.enemy.x, 0.019, state.enemy.z);
+            this.yariDeadRing.scale.setScalar(1.92);
+          }
+        } else {
+          this.yariDeadRing.visible = false;
+        }
+      } else {
+        this.playerMaaiRing.visible = false;
+        this.enemyMaaiRing.visible = false;
+        this.yariDeadRing.visible = false;
+      }
+    }
 
     // Flicker lanterns & sway bamboo
     for (const l of this.lanternLights) {
@@ -1280,9 +1795,10 @@ export class DuelScene {
     // Update First-Person Player Katana
     this._updatePlayerKatana(dt, state);
 
-    // Update Rival Samurai Rig, Waiting Line & Sliced Remains
+    // Update Rival Samurai Rig, Waiting Line, Projectiles & Sliced Remains
     this._updateEnemyRig(dt, state);
     this._syncLineVisuals(state);
+    this._syncProjectiles(state);
     this._updateSlicedRemains(dt);
 
     // Update 3D Sparks
@@ -1298,10 +1814,14 @@ export class DuelScene {
 
     const eBase = new THREE.Vector3();
     const eTip = new THREE.Vector3();
-    this.enemyRig.katana.baseAnchor.getWorldPosition(eBase);
-    this.enemyRig.katana.tipAnchor.getWorldPosition(eTip);
+    const activeEnemyWeapon = (e.currentAttack?.offhand && this.enemyRig.offhandWeapon)
+      ? this.enemyRig.offhandWeapon
+      : this.enemyRig.katana;
+    activeEnemyWeapon.baseAnchor.getWorldPosition(eBase);
+    activeEnemyWeapon.tipAnchor.getWorldPosition(eTip);
     const eSlashing = e.state === 'strike';
-    this.enemyRibbon.sample(eBase, eTip, eSlashing, 0xff7b5c);
+    const eRibbonColor = e.archetype === 'odachi' ? 0xffa65c : e.archetype === 'yari' ? 0xd0e4ff : e.archetype === 'iaido' ? 0xffe49c : 0xff7b5c;
+    this.enemyRibbon.sample(eBase, eTip, eSlashing, eRibbonColor);
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -1327,6 +1847,9 @@ export class DuelScene {
       anchor.position.y += (ty - anchor.position.y) * rate;
       anchor.position.z += (tz - anchor.position.z) * rate;
       k.quaternion.slerp(targetQuat, rate);
+      if (this.playerOffhandAnchor?.visible) {
+        this.playerOffhandAnchor.position.y += ((-0.75 - drop * 0.6) - this.playerOffhandAnchor.position.y) * rate;
+      }
       return;
     }
 
@@ -1369,11 +1892,14 @@ export class DuelScene {
       bladeDir = new THREE.Vector3(dx * sinA, dy * sinA, -cosA).normalize();
     } else if (p.action === 'thrust') {
       const t = Math.min(1, p.actionT);
-      const poke = t < 0.22 ? -(t / 0.22) * 0.14 : Math.sin(((t - 0.22) / 0.78) * Math.PI);
+      // Instant straight dart forward (minimal 8% coil, snappy full extension, crisp return)
+      const poke = t < 0.08
+        ? -(t / 0.08) * 0.05
+        : Math.sin(Math.pow((t - 0.08) / 0.92, 0.58) * Math.PI);
       hiltX = 0.04;
-      hiltY = -halfH * 0.68 + poke * 0.12;
-      hiltZ = -0.42 - poke * 0.46;
-      bladeDir = new THREE.Vector3(-0.04, 0.22, -0.97).normalize();
+      hiltY = -halfH * 0.64 + poke * 0.16;
+      hiltZ = -0.44 - poke * 0.56;
+      bladeDir = new THREE.Vector3(-0.04, 0.20, -0.98).normalize();
     } else if (p.action === 'parryRecoil') {
       const bounce = Math.sin(Math.min(1, p.actionT) * Math.PI);
       hiltX = 0.08;
@@ -1408,13 +1934,48 @@ export class DuelScene {
     }
 
     const targetQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), bladeDir);
-    const baseRate = p.action === 'slash' ? 34 : p.action === 'thrust' ? 20 : 10;
+    const baseRate = p.action === 'slash' ? 34 : p.action === 'thrust' ? 38 : 10;
     const rate = Math.min(1, dt * baseRate * (1 - strain * 0.24));
 
     anchor.position.x += (hiltX - anchor.position.x) * rate;
     anchor.position.y += (hiltY - anchor.position.y) * rate;
     anchor.position.z += (hiltZ - anchor.position.z) * rate;
     k.quaternion.slerp(targetQuat, rate);
+
+    // Actively animate Twin Blades off-hand Wakizashi so it moves naturally with stance, guard & cuts
+    if (this.playerOffhandAnchor?.visible && this.playerOffhandWeapon) {
+      const offAnchor = this.playerOffhandAnchor;
+      const offGroup = this.playerOffhandWeapon.group;
+      let ox, oy, oz, offDir;
+
+      if (p.guardActive) {
+        // Crossed twin-blade guard!
+        ox = -halfW * 0.52;
+        oy = -halfH * 0.56;
+        oz = -0.58;
+        offDir = new THREE.Vector3(0.55, 0.78, -0.30).normalize();
+      } else if (p.action === 'slash') {
+        // Dynamic counter-balance tucked low-left as main blade cleaves
+        const drive = Math.sin(Math.min(1, p.actionT) * Math.PI);
+        ox = -halfW * 0.86 - drive * 0.08;
+        oy = -halfH * 0.86 + drive * 0.14;
+        oz = -0.52 + drive * 0.06;
+        offDir = new THREE.Vector3(0.32 + drive * 0.28, 0.65 - drive * 0.18, -0.68).normalize();
+      } else {
+        // Low-left breathing stance tucked cleanly out of center vision
+        ox = -halfW * 0.84 - tip.x * 0.04;
+        oy = -halfH * 0.92 - 0.04 + idleSway * 1.1 - strain * 0.04;
+        oz = -0.46;
+        offDir = new THREE.Vector3(0.36, 0.62 + idleSway * 1.4, -0.70).normalize();
+      }
+
+      const offQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), offDir);
+      const oRate = Math.min(1, dt * (p.guardActive ? 18 : 12));
+      offAnchor.position.x += (ox - offAnchor.position.x) * oRate;
+      offAnchor.position.y += (oy - offAnchor.position.y) * oRate;
+      offAnchor.position.z += (oz - offAnchor.position.z) * oRate;
+      offGroup.quaternion.slerp(offQuat, oRate);
+    }
   }
 
   _updateEnemyRig(dt, state) {
@@ -1437,7 +1998,8 @@ export class DuelScene {
       updateSmokeBody(rig.smoke, dt, this.time);
     }
 
-    // Target floating katana transform in rival local space (cleanly in front of mask/ink at z ~ 0.38!)
+    // Target floating primary weapon transform in rival local space
+    const arch = e.archetype || 'ronin';
     let sx = 0.06;
     let sy = 1.24 + hover;
     let sz = 0.38;
@@ -1446,9 +2008,18 @@ export class DuelScene {
     let rz = -0.24;
     let glintOpacity = 0;
 
+    // Off-hand Wakizashi target transform (for Niten twin-blade archetype)
+    let ox = 0.38;
+    let oy = 1.08 + hover;
+    let oz = 0.16;
+    let orx = 0.62;
+    let ory = 0.14;
+    let orz = 0.40;
+
     const atk = e.currentAttack;
     const dirX = atk ? Math.cos(atk.angle) : 1;
     const dirY = atk ? Math.sin(atk.angle) : 0.6;
+    const isOffhandAtk = Boolean(atk && atk.offhand && rig.offhandPivot);
 
     if (e.state === 'defeated') {
       sx = 0.0;
@@ -1469,10 +2040,68 @@ export class DuelScene {
       rx = 0.45 - 0.68 * amp * knock;
       ry = -side * 0.48 * amp * knock;
       rz = side * 0.92 * amp * knock;
+
+      ox = -side * 0.50 * amp * knock;
+      oy = 1.12 + 0.12 * amp * knock;
+      oz = 0.05 - 0.22 * amp * knock;
+      orx = 0.42 - 0.5 * amp * knock;
+      ory = side * 0.4 * amp * knock;
+      orz = -side * 0.75 * amp * knock;
     } else if (e.state === 'windup' && atk) {
       const t = Math.min(1, e.stateT);
       const ease = 1 - Math.pow(1 - t, 2);
-      if (atk.isThrust) {
+
+      if (isOffhandAtk) {
+        // Main katana holds steady flank guard while off-hand wakizashi chambers
+        sx = -0.46;
+        sy = 1.38 + hover;
+        sz = 0.04;
+        rx = 0.26;
+        ry = 0.22;
+        rz = -0.34;
+
+        ox = dirX * 0.54 * ease;
+        oy = 1.22 + dirY * 0.36 * ease;
+        oz = -0.14 * ease;
+        orx = 0.30 - dirY * 0.38 * ease;
+        ory = dirX * 0.42 * ease;
+        orz = (atk.angle - Math.PI * 0.5) * ease;
+      } else if (arch === 'yari') {
+        if (atk.isThrust) {
+          // Draw the long spear shaft straight back, silver tip dead-center
+          sx = -0.06 * (1 - ease);
+          sy = 1.24;
+          sz = -0.82 * ease;
+          rx = Math.PI * 0.5;
+          ry = 0;
+          rz = 0;
+        } else {
+          // Wide horizontal spear sweep chambered to the flank
+          sx = dirX * 0.42 * ease;
+          sy = 1.18;
+          sz = -0.32 * ease;
+          rx = Math.PI * 0.48;
+          ry = dirX * 0.98 * ease;
+          rz = 0;
+        }
+      } else if (arch === 'iaido') {
+        // Coiled stillness low at the hip with a brief hilt glint before exploding out
+        sx = 0.42;
+        sy = 0.82;
+        sz = -0.14 * ease;
+        rx = 1.18;
+        ry = -0.38;
+        rz = 1.38;
+        glintOpacity = t > 0.58 ? Math.min(0.85, (t - 0.58) * 2.2) : 0;
+      } else if (arch === 'odachi') {
+        // Heavy towering heave far behind the shoulder
+        sx = dirX * 0.72 * ease;
+        sy = 1.46 + dirY * 0.52 * ease;
+        sz = -0.26 * ease;
+        rx = 0.12 - dirY * 0.55 * ease;
+        ry = dirX * 0.48 * ease;
+        rz = (atk.angle - Math.PI * 0.5) * ease;
+      } else if (atk.isThrust) {
         // Drawn straight back, tip aimed directly at player
         sx = 0.0;
         sy = 1.34;
@@ -1489,11 +2118,50 @@ export class DuelScene {
         ry = dirX * 0.45 * ease;
         rz = (atk.angle - Math.PI * 0.5) * ease;
       }
-      glintOpacity = 0;
     } else if (e.state === 'strike' && atk) {
       const t = Math.min(1, e.stateT);
       const ease = 1 - Math.pow(1 - t, 3);
-      if (atk.isThrust) {
+      const sweep = 1 - ease * 2; // +1 -> -1
+
+      if (isOffhandAtk) {
+        sx = -0.44;
+        sy = 1.36;
+        sz = 0.06;
+        rx = 0.30;
+        ry = 0.20;
+        rz = -0.32;
+
+        ox = dirX * 0.60 * sweep;
+        oy = 1.24 + dirY * 0.40 * sweep;
+        oz = 0.18 + Math.sin(t * Math.PI) * 0.46;
+        orx = 0.96 + Math.sin(t * Math.PI) * 0.38;
+        ory = dirX * 0.48 * sweep;
+        orz = (atk.angle - Math.PI * 0.5) - (1 - sweep) * 0.32;
+      } else if (arch === 'yari') {
+        if (atk.isThrust) {
+          const poke = Math.sin(t * Math.PI);
+          sx = 0;
+          sy = 1.24;
+          sz = -0.68 + poke * 1.42;
+          rx = Math.PI * 0.5;
+          ry = 0;
+          rz = 0;
+        } else {
+          sx = dirX * 0.44 * sweep;
+          sy = 1.18;
+          sz = -0.18 + Math.sin(t * Math.PI) * 0.42;
+          rx = Math.PI * 0.48;
+          ry = dirX * 1.05 * sweep;
+          rz = 0;
+        }
+      } else if (arch === 'odachi') {
+        sx = dirX * 0.74 * sweep;
+        sy = 1.36 + dirY * 0.54 * sweep;
+        sz = 0.16 + Math.sin(t * Math.PI) * 0.56;
+        rx = 1.02 + Math.sin(t * Math.PI) * 0.46;
+        ry = dirX * 0.55 * sweep;
+        rz = (atk.angle - Math.PI * 0.5) - (1 - sweep) * 0.38;
+      } else if (atk.isThrust) {
         const poke = Math.sin(t * Math.PI);
         sx = 0;
         sy = 1.34;
@@ -1503,7 +2171,6 @@ export class DuelScene {
         rz = 0;
       } else {
         // Whip across the 3D cut plane from origin to end
-        const sweep = 1 - ease * 2; // +1 -> -1
         sx = dirX * 0.62 * sweep;
         sy = 1.32 + dirY * 0.46 * sweep;
         sz = 0.14 + Math.sin(t * Math.PI) * 0.48;
@@ -1512,30 +2179,76 @@ export class DuelScene {
         rz = (atk.angle - Math.PI * 0.5) - (1 - sweep) * 0.35;
       }
     } else if (e.state === 'deflect') {
-      // Physically snap the floating katana across the player's cut line to intercept steel!
+      // Physically snap the floating weapon across the player's cut line to intercept steel!
       const t = Math.min(1, e.stateT);
       const kick = Math.sin(t * Math.PI);
       sx = 0.0;
       sy = 1.32 + kick * 0.06;
       sz = 0.42 - kick * 0.14;
-      rx = 0.22;
+      rx = arch === 'yari' ? 0.68 : 0.22;
       ry = 0.0;
       rz = (e.deflectAngle - Math.PI * 0.5) + kick * 0.18;
       glintOpacity = 0;
     } else if (e.state === 'recover') {
-      sx = -0.28;
-      sy = 1.05;
-      sz = 0.22;
-      rx = 0.92;
-      ry = 0.2;
-      rz = -0.45;
+      if (arch === 'yari') {
+        sx = -0.26;
+        sy = 0.94;
+        sz = 0.14;
+        rx = 1.62;
+        ry = 0.24;
+        rz = -0.28;
+      } else if (arch === 'odachi') {
+        sx = -0.34;
+        sy = 0.86;
+        sz = 0.24;
+        rx = 1.28;
+        ry = 0.26;
+        rz = -0.52;
+      } else if (arch === 'iaido') {
+        // Brief zanshin follow-through held wide after the flash draw
+        sx = -0.46;
+        sy = 1.10;
+        sz = 0.28;
+        rx = 1.02;
+        ry = 0.38;
+        rz = -0.64;
+      } else {
+        sx = -0.28;
+        sy = 1.05;
+        sz = 0.22;
+        rx = 0.92;
+        ry = 0.2;
+        rz = -0.45;
+      }
     } else {
-      // Classic kenjutsu guard stances expressed purely through the floating blade
-      if (e.stance === 'jodan') {
+      // Classic kenjutsu & archetype guard stances expressed purely through the floating weapon(s)
+      if (e.stance === 'yari') {
+        sx = -0.28;
+        sy = 1.08 + hover;
+        sz = -0.14;
+        rx = 1.26;
+        ry = -0.14;
+        rz = 0.06;
+      } else if (e.stance === 'niten') {
+        sx = -0.36;
+        sy = 1.44 + hover;
+        sz = 0.08;
+        rx = 0.34;
+        ry = 0.16;
+        rz = -0.28;
+      } else if (e.stance === 'iaido') {
+        // Low-tucked hip posture — eerie stillness
+        sx = 0.36;
+        sy = 0.86 + hover * 0.35;
+        sz = 0.02;
+        rx = 1.12;
+        ry = -0.32;
+        rz = 1.32;
+      } else if (e.stance === 'jodan') {
         sx = 0.0;
-        sy = 1.72 + hover;
+        sy = (arch === 'odachi' ? 1.80 : 1.72) + hover;
         sz = -0.04;
-        rx = -0.32;
+        rx = arch === 'odachi' ? -0.38 : -0.32;
         ry = 0;
         rz = 0.08;
       } else if (e.stance === 'hasso') {
@@ -1572,7 +2285,20 @@ export class DuelScene {
     sp.rotation.y += (ry - sp.rotation.y) * rate;
     sp.rotation.z += (rz - sp.rotation.z) * rate;
 
+    if (rig.offhandPivot) {
+      const op = rig.offhandPivot;
+      op.position.x += (ox - op.position.x) * rate;
+      op.position.y += (oy - op.position.y) * rate;
+      op.position.z += ((oz + 0.24) - op.position.z) * rate;
+      op.rotation.x += (orx - op.rotation.x) * rate;
+      op.rotation.y += (ory - op.rotation.y) * rate;
+      op.rotation.z += (orz - op.rotation.z) * rate;
+    }
+
     rig.katana.glint.material.opacity = glintOpacity;
+    if (rig.offhandWeapon) {
+      rig.offhandWeapon.glint.material.opacity = 0;
+    }
   }
 
   getClashPoint(state) {
