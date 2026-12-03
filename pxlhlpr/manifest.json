@@ -1,7 +1,7 @@
 {
   "name": "pxlhlpr",
   "short_name": "pxlhlpr",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "Pixel art mat calculator for Canon SELPHY prints and reference photo study cropper.",
   "start_url": "./index.html",
   "scope": "./",

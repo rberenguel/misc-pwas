@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pxlhlpr-0.1.1';
+const CACHE_NAME = 'pxlhlpr-0.1.3';
 const ASSETS = [
   './',
   './index.html',

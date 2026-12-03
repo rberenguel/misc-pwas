@@ -489,14 +489,6 @@ function downloadStudyOriginal() {
   exportCanvasPng(out, `study-orig-${ow}x${oh}.png`);
 }
 
-function sendToMat(w, h) {
-  $('w').value = w;
-  $('h').value = h;
-  stepOffset = 0;
-  updateMat();
-  switchTab('mat');
-}
-
 // Load user photo
 $('imgInput').addEventListener('change', e => {
   const file = e.target.files && e.target.files[0];
@@ -569,11 +561,8 @@ $('swapStudyDims').addEventListener('click', () => {
   updateStudyBlock(true);
 });
 
-// Export / Mat buttons
+// Export buttons
 $('dlFullOrig').addEventListener('click', downloadFrameOriginal);
-$('matFull').addEventListener('click', () => {
-  sendToMat(state.pixelCanvas.width, state.pixelCanvas.height);
-});
 $('dlStudyOrig').addEventListener('click', downloadStudyOriginal);
 
 // 1) Aspect-locked drag & resize on original photo (frameBox)
@@ -651,18 +640,18 @@ $('frameBox').addEventListener('pointermove', e => {
 $('frameBox').addEventListener('pointerup', () => { fDrag = null; });
 $('frameBox').addEventListener('pointercancel', () => { fDrag = null; });
 
-// 2) Freeform drag & resize on resized drawing (studyBox)
+// 2) Freeform drag & resize on resized drawing (draggable anywhere on studyStage)
 let sDrag = null;
 let sStart = { x: 0, y: 0, sx: 0, sy: 0, sw: 0, sh: 0 };
 
-$('studyBox').addEventListener('pointerdown', e => {
+$('studyStage').addEventListener('pointerdown', e => {
   e.preventDefault();
   sDrag = e.target.dataset.h || 'move';
   sStart = { x: e.clientX, y: e.clientY, sx: state.sx, sy: state.sy, sw: state.sw, sh: state.sh };
-  $('studyBox').setPointerCapture(e.pointerId);
+  $('studyStage').setPointerCapture(e.pointerId);
 });
 
-$('studyBox').addEventListener('pointermove', e => {
+$('studyStage').addEventListener('pointermove', e => {
   if (!sDrag) return;
   const dx = Math.round((e.clientX - sStart.x) / state.drawDispScale);
   const dy = Math.round((e.clientY - sStart.y) / state.drawDispScale);
@@ -707,8 +696,8 @@ $('studyBox').addEventListener('pointermove', e => {
   updateStudyBlock(true);
 });
 
-$('studyBox').addEventListener('pointerup', () => { sDrag = null; });
-$('studyBox').addEventListener('pointercancel', () => { sDrag = null; });
+$('studyStage').addEventListener('pointerup', () => { sDrag = null; });
+$('studyStage').addEventListener('pointercancel', () => { sDrag = null; });
 
 let resizeTimer = 0;
 window.addEventListener('resize', () => {
