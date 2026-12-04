@@ -125,38 +125,8 @@ export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xf4f7fc, wra
   blade.position.y = 0.03;
   group.add(blade);
 
-  // Glint flare mesh near tip (activated during enemy attack windups)
-  const glintCanvas = document.createElement('canvas');
-  glintCanvas.width = 128;
-  glintCanvas.height = 128;
-  const gctx = glintCanvas.getContext('2d');
-  const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.22, 'rgba(255,220,130,0.92)');
-  grad.addColorStop(0.55, 'rgba(255,105,65,0.35)');
-  grad.addColorStop(1, 'rgba(255,80,50,0)');
-  gctx.fillStyle = grad;
-  gctx.fillRect(0, 0, 128, 128);
-  gctx.strokeStyle = 'rgba(255,248,220,0.9)';
-  gctx.lineWidth = 4;
-  gctx.beginPath();
-  gctx.moveTo(8, 64);
-  gctx.lineTo(120, 64);
-  gctx.moveTo(64, 8);
-  gctx.lineTo(64, 120);
-  gctx.stroke();
-
-  const glintTex = new THREE.CanvasTexture(glintCanvas);
-  const glintMat = new THREE.SpriteMaterial({
-    map: glintTex,
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false
-  });
-  const glint = new THREE.Sprite(glintMat);
+  const glint = createGlintSprite();
   glint.position.set(0.04, 0.84, 0);
-  glint.scale.set(0.55, 0.55, 1);
   group.add(glint);
 
   // Tip anchor for ribbon trail & world clash point
@@ -171,30 +141,52 @@ export function buildKatana({ accentColor = 0xc9933b, bladeColor = 0xf4f7fc, wra
   return { group, blade, bladeMat, glint, tipAnchor, baseAnchor };
 }
 
-function createGlintSprite() {
+let _sharedGlintTex = null;
+function getGlintTexture() {
+  if (_sharedGlintTex) return _sharedGlintTex;
   const glintCanvas = document.createElement('canvas');
-  glintCanvas.width = 128;
-  glintCanvas.height = 128;
+  glintCanvas.width = 64;
+  glintCanvas.height = 64;
   const gctx = glintCanvas.getContext('2d');
-  const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 60);
+  const grad = gctx.createRadialGradient(32, 32, 1, 32, 32, 30);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.22, 'rgba(255,220,130,0.92)');
+  grad.addColorStop(0.24, 'rgba(255,220,130,0.92)');
   grad.addColorStop(0.55, 'rgba(255,105,65,0.35)');
   grad.addColorStop(1, 'rgba(255,80,50,0)');
   gctx.fillStyle = grad;
-  gctx.fillRect(0, 0, 128, 128);
+  gctx.fillRect(0, 0, 64, 64);
   gctx.strokeStyle = 'rgba(255,248,220,0.9)';
-  gctx.lineWidth = 4;
+  gctx.lineWidth = 2;
   gctx.beginPath();
-  gctx.moveTo(8, 64);
-  gctx.lineTo(120, 64);
-  gctx.moveTo(64, 8);
-  gctx.lineTo(64, 120);
+  gctx.moveTo(4, 32);
+  gctx.lineTo(60, 32);
+  gctx.moveTo(32, 4);
+  gctx.lineTo(32, 60);
   gctx.stroke();
+  _sharedGlintTex = new THREE.CanvasTexture(glintCanvas);
+  return _sharedGlintTex;
+}
 
-  const glintTex = new THREE.CanvasTexture(glintCanvas);
+let _sharedLanternTex = null;
+function getLanternGlowTexture() {
+  if (_sharedLanternTex) return _sharedLanternTex;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  g.addColorStop(0, 'rgba(255, 200, 110, 0.72)');
+  g.addColorStop(0.4, 'rgba(255, 148, 60, 0.28)');
+  g.addColorStop(1, 'rgba(255, 120, 40, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  _sharedLanternTex = new THREE.CanvasTexture(c);
+  return _sharedLanternTex;
+}
+
+function createGlintSprite() {
   const glintMat = new THREE.SpriteMaterial({
-    map: glintTex,
+    map: getGlintTexture(),
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
@@ -203,6 +195,24 @@ function createGlintSprite() {
   const glint = new THREE.Sprite(glintMat);
   glint.scale.set(0.55, 0.55, 1);
   return glint;
+}
+
+function disposeObject3D(root) {
+  if (!root) return;
+  const disposedGeo = new Set();
+  root.traverse((obj) => {
+    if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+      disposedGeo.add(obj.geometry);
+      obj.geometry.dispose();
+    }
+    if (obj.material) {
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) m.dispose();
+      } else {
+        obj.material.dispose();
+      }
+    }
+  });
 }
 
 export function buildYari({ accentColor = 0xc8d2de, bladeColor = 0xf4f8ff, wrapColor = 0x2b241d } = {}) {
@@ -848,16 +858,26 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false)
 export class DuelScene {
   constructor(canvas) {
     this.canvas = canvas;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.isMobile = Boolean(
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      /iPhone|iPad|iPod|Android/i.test(navigator.userAgent || '')
+    );
+    // Avoid pinning mobile GPU clocks to max boost; cap mobile DPR to 1.5 (44% fewer shaded pixels on OLED)
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'default' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.localClippingEnabled = true;
 
     this.slicedRemains = [];
+    this._frameCount = 0;
+    this._tmpPBase = new THREE.Vector3();
+    this._tmpPTip = new THREE.Vector3();
+    this._tmpEBase = new THREE.Vector3();
+    this._tmpETip = new THREE.Vector3();
+    this._tmpTrans = new THREE.Vector3();
+    this._tmpProj = new THREE.Vector3();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0d101b);
@@ -870,10 +890,10 @@ export class DuelScene {
 
     this.sparks = new SparkSystem(this.scene);
     this.playerRibbon = new SlashRibbon(this.scene, 0xfff3d4, 14);
-    this.enemyRibbon = new SlashRibbon(this.scene, 0xff9b7a, 14);
+    this.enemyRigMap = new Map();
 
-    this.lanternLights = [];
-    this.bambooStalks = [];
+    this.lanternHalos = [];
+    this.bambooMesh = null;
     this.petals = null;
     this.time = 0;
     this.lookYaw = Math.PI; // smoothly tracks yaw toward active rival without snapping
@@ -896,6 +916,7 @@ export class DuelScene {
     this.camera.fov = this.baseFov;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2));
     this.renderer.setSize(w, h);
   }
 
@@ -941,26 +962,17 @@ export class DuelScene {
   _buildEnvironment() {
     this._buildSteelEnvMap();
 
-    // Lighting
-    const hemi = new THREE.HemisphereLight(0x90a4d4, 0x3d2e28, 1.35);
+    // Lean lighting (no unused shadow pass, no 4 per-pixel lantern PointLights)
+    const hemi = new THREE.HemisphereLight(0x90a4d4, 0x45342c, 1.45);
     this.scene.add(hemi);
 
-    const moonLight = new THREE.DirectionalLight(0xffcb8c, 2.0);
+    const moonLight = new THREE.DirectionalLight(0xffcb8c, 2.05);
     moonLight.position.set(8, 13, -12);
-    moonLight.castShadow = true;
-    moonLight.shadow.mapSize.set(1024, 1024);
-    moonLight.shadow.camera.near = 1;
-    moonLight.shadow.camera.far = 36;
-    const d = 10;
-    moonLight.shadow.camera.left = -d;
-    moonLight.shadow.camera.right = d;
-    moonLight.shadow.camera.top = d;
-    moonLight.shadow.camera.bottom = -d;
     this.scene.add(moonLight);
 
     this.moonLight = moonLight;
 
-    // Cool front-side specular rim light so both samurai armor and blades gleam clearly
+    // Cool front-side specular rim light so blades gleam clearly
     const rim = new THREE.DirectionalLight(0x9bc0ff, 1.35);
     rim.position.set(-6, 7, 11);
     this.scene.add(rim);
@@ -1019,12 +1031,12 @@ export class DuelScene {
     gTex.wrapS = gTex.wrapT = THREE.RepeatWrapping;
     gTex.repeat.set(4, 4);
 
+    // Fast Lambert courtyard ground (saves per-pixel PBR + envMap lookups across the entire screen)
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(32, 48),
-      new THREE.MeshStandardMaterial({ map: gTex, roughness: 0.94, metalness: 0.06 })
+      new THREE.MeshLambertMaterial({ map: gTex })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
     this.scene.add(ground);
 
     // Persistent 1:1 dark arterial blood decal layer over the gravel courtyard (-10..+10m)
@@ -1071,9 +1083,9 @@ export class DuelScene {
     this.enemyMaaiRing = makeMaaiRing(0xd94638, 0.32);
     this.yariDeadRing = makeMaaiRing(0xaac8e8, 0.28);
 
-    // Torii gate silhouette in background
+    // Torii gate silhouette in background (fast Lambert)
     const torii = new THREE.Group();
-    const toriiMat = new THREE.MeshStandardMaterial({ color: 0x3b1718, roughness: 0.78 });
+    const toriiMat = new THREE.MeshLambertMaterial({ color: 0x3b1718 });
     const postGeo = new THREE.CylinderGeometry(0.18, 0.22, 4.6, 10);
     const pL = new THREE.Mesh(postGeo, toriiMat);
     pL.position.set(-2.1, 2.3, 0);
@@ -1087,8 +1099,10 @@ export class DuelScene {
     torii.position.set(0, 0, -14.5);
     this.scene.add(torii);
 
-    // Stone Lanterns (Toro) around ring
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0x2f333e, roughness: 0.9 });
+    // Stone Lanterns (Toro) around ring — warm glow halo sprites instead of 4 expensive PointLights
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0x2f333e });
+    const lanternBoxMat = new THREE.MeshBasicMaterial({ color: 0xffb85c });
+    const lanternTex = getLanternGlowTexture();
     const lanternAngles = [Math.PI * 0.25, Math.PI * 0.75, Math.PI * 1.25, Math.PI * 1.75];
     for (const a of lanternAngles) {
       const lx = Math.cos(a) * 8.4;
@@ -1097,34 +1111,49 @@ export class DuelScene {
       lGroup.position.set(lx, 0, lz);
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.35, 6), stoneMat);
       pillar.position.y = 0.675;
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 0.32), new THREE.MeshBasicMaterial({ color: 0xffb85c }));
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.3, 0.32), lanternBoxMat);
       box.position.y = 1.5;
       const roof = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.28, 6), stoneMat);
       roof.position.y = 1.8;
       lGroup.add(pillar, box, roof);
       this.scene.add(lGroup);
 
-      const light = new THREE.PointLight(0xff9c42, 2.2, 9.5, 1.8);
-      light.position.set(lx, 1.55, lz);
-      this.scene.add(light);
-      this.lanternLights.push({ light, phase: Math.random() * 10 });
+      const haloMat = new THREE.SpriteMaterial({
+        map: lanternTex,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const haloSprite = new THREE.Sprite(haloMat);
+      haloSprite.position.set(lx, 1.55, lz);
+      haloSprite.scale.set(2.6, 2.6, 1);
+      this.scene.add(haloSprite);
+      this.lanternHalos.push({ sprite: haloSprite, mat: haloMat, phase: Math.random() * 10 });
     }
 
-    // Bamboo silhouettes around perimeter
-    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x16221c, roughness: 0.8 });
-    for (let i = 0; i < 42; i++) {
-      const angle = (i / 42) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
+    // Bamboo silhouettes batched into a single InstancedMesh (42 draw calls -> 1 draw call!)
+    const bambooCount = 42;
+    const bambooGeo = new THREE.CylinderGeometry(0.045, 0.068, 1.0, 6);
+    const bambooMat = new THREE.MeshLambertMaterial({ color: 0x16221c });
+    const bambooMesh = new THREE.InstancedMesh(bambooGeo, bambooMat, bambooCount);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < bambooCount; i++) {
+      const angle = (i / bambooCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
       const rad = 10.2 + Math.random() * 7.5;
       const height = 5.5 + Math.random() * 5.5;
-      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.068, height, 6), bambooMat);
-      stalk.position.set(Math.cos(angle) * rad, height * 0.5, Math.sin(angle) * rad);
-      stalk.rotation.z = (Math.random() - 0.5) * 0.08;
-      this.scene.add(stalk);
-      this.bambooStalks.push({ mesh: stalk, baseZ: stalk.rotation.z, phase: Math.random() * Math.PI * 2 });
+      dummy.position.set(Math.cos(angle) * rad, height * 0.5, Math.sin(angle) * rad);
+      dummy.rotation.set(0, 0, (Math.random() - 0.5) * 0.08);
+      dummy.scale.set(1, height, 1);
+      dummy.updateMatrix();
+      bambooMesh.setMatrixAt(i, dummy.matrix);
     }
+    bambooMesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(bambooMesh);
+    this.bambooMesh = bambooMesh;
 
     // Floating dusk petals / embers
-    const pCount = 90;
+    const pCount = 56;
     const pPos = new Float32Array(pCount * 3);
     this.petalData = [];
     for (let i = 0; i < pCount; i++) {
@@ -1161,10 +1190,14 @@ export class DuelScene {
   setPlayerBlade(bladeId = 'katana') {
     this.playerBladeId = bladeId;
     while (this.playerWeaponAnchor.children.length > 0) {
-      this.playerWeaponAnchor.remove(this.playerWeaponAnchor.children[0]);
+      const ch = this.playerWeaponAnchor.children[0];
+      this.playerWeaponAnchor.remove(ch);
+      disposeObject3D(ch);
     }
     while (this.playerOffhandAnchor.children.length > 0) {
-      this.playerOffhandAnchor.remove(this.playerOffhandAnchor.children[0]);
+      const ch = this.playerOffhandAnchor.children[0];
+      this.playerOffhandAnchor.remove(ch);
+      disposeObject3D(ch);
     }
     this.playerOffhandAnchor.visible = false;
     this.playerOffhandWeapon = null;
@@ -1215,23 +1248,82 @@ export class DuelScene {
 
     this.playerWeaponAnchor.add(this.playerKatana.group);
     this.playerWeaponAnchor.position.set(0.26, -0.34, -0.68);
+    this.playerWeaponAnchor.visible = true;
+  }
+
+  _clearEnemyRigs() {
+    if (!this.enemyRigMap) return;
+    for (const entry of this.enemyRigMap.values()) {
+      this.scene.remove(entry.rig.root);
+      disposeObject3D(entry.rig.root);
+      if (entry.ribbon?.mesh) {
+        this.scene.remove(entry.ribbon.mesh);
+        disposeObject3D(entry.ribbon.mesh);
+      }
+    }
+    this.enemyRigMap.clear();
+    this.enemyRig = null;
+  }
+
+  _syncActiveEnemyRigs(state) {
+    const list = Array.isArray(state.enemies) && state.enemies.length > 0
+      ? state.enemies
+      : (state.enemy ? [state.enemy] : []);
+    const aliveIds = new Set();
+
+    for (const en of list) {
+      if (!en || en.state === 'defeated') continue;
+      const key = en.id ?? 0;
+      aliveIds.add(key);
+      if (!this.enemyRigMap.has(key)) {
+        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss));
+        rig.root.position.set(en.x, 0, en.z);
+        this.scene.add(rig.root);
+        const ribbon = new SlashRibbon(this.scene, 0xff9b7a, 14);
+        this.enemyRigMap.set(key, { rig, ribbon, archetype: en.archetype, isBoss: Boolean(en.isBoss) });
+      }
+    }
+
+    for (const [id, entry] of this.enemyRigMap.entries()) {
+      if (!aliveIds.has(id)) {
+        this.scene.remove(entry.rig.root);
+        disposeObject3D(entry.rig.root);
+        if (entry.ribbon?.mesh) {
+          this.scene.remove(entry.ribbon.mesh);
+          disposeObject3D(entry.ribbon.mesh);
+        }
+        this.enemyRigMap.delete(id);
+      }
+    }
+
+    const primaryId = state.enemy?.id ?? 0;
+    this.enemyRig = this.enemyRigMap.get(primaryId)?.rig || null;
   }
 
   setOpponentStyle(style, archetype = 'ronin', isBoss = false) {
     this.currentStyle = style || {};
-    this.setEnemyArchetype(archetype, isBoss);
+    this._clearEnemyRigs();
 
-    if (this.waitingLineGroup) this.scene.remove(this.waitingLineGroup);
+    if (this.waitingLineGroup) {
+      this.scene.remove(this.waitingLineGroup);
+      disposeObject3D(this.waitingLineGroup);
+    }
     this.waitingLineGroup = new THREE.Group();
     this.waitingMeshes = [];
     this.scene.add(this.waitingLineGroup);
 
-    if (this.fallenGroup) this.scene.remove(this.fallenGroup);
+    if (this.fallenGroup) {
+      this.scene.remove(this.fallenGroup);
+      disposeObject3D(this.fallenGroup);
+    }
     this.fallenGroup = new THREE.Group();
     this.fallenCount = 0;
     this.scene.add(this.fallenGroup);
 
-    if (this.projectileGroup) this.scene.remove(this.projectileGroup);
+    if (this.projectileGroup) {
+      this.scene.remove(this.projectileGroup);
+      disposeObject3D(this.projectileGroup);
+    }
     this.projectileGroup = new THREE.Group();
     this.projectileMeshes = new Map();
     this.scene.add(this.projectileGroup);
@@ -1239,22 +1331,17 @@ export class DuelScene {
     // Clear any lingering dispersed smoke on reset
     for (const s of this.slicedRemains) {
       this.scene.remove(s.root);
+      disposeObject3D(s.root);
     }
     this.slicedRemains = [];
 
     this.playerRibbon.clear();
-    this.enemyRibbon.clear();
     this.clearBlood();
     this.cameraInitialized = false;
   }
 
-  setEnemyArchetype(archetype = 'ronin', isBoss = false) {
-    if (this.enemyRig) {
-      this.scene.remove(this.enemyRig.root);
-    }
-    this.enemyRig = buildSamuraiRig(this.currentStyle || {}, archetype, isBoss);
-    this.scene.add(this.enemyRig.root);
-    this.enemyRibbon.clear();
+  setEnemyArchetype(_archetype = 'ronin', _isBoss = false) {
+    // Active enemy rigs are managed dynamically per enemy.id by _syncActiveEnemyRigs()
   }
 
   clearBlood() {
@@ -1311,29 +1398,31 @@ export class DuelScene {
     this.bloodTex.needsUpdate = true;
   }
 
-  clearEnemyScars() {
-    if (!this.enemyRig || !this.enemyRig.smoke) return;
-    for (const p of this.enemyRig.smoke.particles) {
+  clearEnemyScars(enemyId = null) {
+    const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || null;
+    if (!rig || !rig.smoke) return;
+    for (const p of rig.smoke.particles) {
       p.ox = p.oy = p.oz = 0;
       p.vx = p.vy = p.vz = 0;
       p.crimson = 0;
     }
   }
 
-  addGlanceScar(slashAngle, heavy = false) {
-    if (!this.enemyRig || !this.enemyRig.smoke) return;
+  addGlanceScar(slashAngle, heavy = false, enemyId = null) {
+    const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || this.enemyRig;
+    if (!rig || !rig.smoke) return;
     // Localized wound: narrow band on a graze; deeper, wider crimson parting on a boss vital-break
     const dx = Math.cos(slashAngle);
     const dy = -Math.sin(slashAngle);
     const nx = -dy;
     const ny = dx;
-    const pos = this.enemyRig.smoke.geo.attributes.position.array;
+    const pos = rig.smoke.geo.attributes.position.array;
     const band = heavy ? 0.30 : 0.20;
     const force = heavy ? 2.4 : 1.4;
     const stain = heavy ? 0.92 : 0.55;
 
-    for (let i = 0; i < this.enemyRig.smoke.particles.length; i++) {
-      const p = this.enemyRig.smoke.particles[i];
+    for (let i = 0; i < rig.smoke.particles.length; i++) {
+      const p = rig.smoke.particles[i];
       const px = pos[i * 3];
       const py = pos[i * 3 + 1] - 1.06;
       const perpDist = Math.abs(px * nx + py * ny);
@@ -1348,9 +1437,10 @@ export class DuelScene {
     }
   }
 
-  spawnSlicedMantle(worldX, worldZ, yaw, slashAngle) {
+  spawnSlicedMantle(worldX, worldZ, yaw, slashAngle, enemyId = null) {
     // Pixel-exact surgical slice through the swirling smoke using opposing WebGL clipping planes!
     // Even soft smoke puffs are sliced razor-straight along your exact cut line as if solid.
+    const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || this.enemyRig;
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
     const camFwd = new THREE.Vector3();
@@ -1370,14 +1460,14 @@ export class DuelScene {
     const upperPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal, cutOrigin);
     const lowerPlane = new THREE.Plane().setFromNormalAndCoplanarPoint(cutNormal.clone().negate(), cutOrigin);
 
-    const srcArr = this.enemyRig?.smoke?.geo?.attributes?.position?.array;
+    const srcArr = rig?.smoke?.geo?.attributes?.position?.array;
     const count = srcArr ? Math.floor(srcArr.length / 3) : 112;
     const basePos = new Float32Array(count * 3);
     const baseCol = new Float32Array(count * 3);
     const cosY = Math.cos(yaw);
     const sinY = Math.sin(yaw);
 
-    const [tr, tg, tb] = this.enemyRig?.smoke?.tint || [0.15, 0.17, 0.26];
+    const [tr, tg, tb] = rig?.smoke?.tint || [0.15, 0.17, 0.26];
     for (let i = 0; i < count; i++) {
       let lx, ly, lz;
       if (srcArr) {
@@ -1463,6 +1553,7 @@ export class DuelScene {
       s.age += dt;
       if (s.age >= s.maxAge) {
         this.scene.remove(s.root);
+        disposeObject3D(s.root);
         this.slicedRemains.splice(i, 1);
         continue;
       }
@@ -1476,7 +1567,8 @@ export class DuelScene {
         s.upperPts.position.x += ux;
         s.upperPts.position.y += uy;
         s.upperPts.position.z += uz;
-        s.upperPlane.translate(new THREE.Vector3(ux, uy, uz));
+        this._tmpTrans.set(ux, uy, uz);
+        s.upperPlane.translate(this._tmpTrans);
         s.upperVel.multiplyScalar(damp);
 
         const lx = s.lowerVel.x * dt;
@@ -1485,7 +1577,8 @@ export class DuelScene {
         s.lowerPts.position.x += lx;
         s.lowerPts.position.y += ly;
         s.lowerPts.position.z += lz;
-        s.lowerPlane.translate(new THREE.Vector3(lx, ly, lz));
+        this._tmpTrans.set(lx, ly, lz);
+        s.lowerPlane.translate(this._tmpTrans);
         s.lowerVel.multiplyScalar(damp);
       }
 
@@ -1499,7 +1592,7 @@ export class DuelScene {
   _buildWaitingFigure(archetype = 'ronin', phase = 0) {
     const vis = getArchetypeVisual(archetype);
     const g = new THREE.Group();
-    const smoke = buildSmokeBody(44, true, vis.smokeTint);
+    const smoke = buildSmokeBody(30, true, vis.smokeTint);
     g.add(smoke.points);
 
     if (archetype === 'yari') {
@@ -1557,7 +1650,9 @@ export class DuelScene {
     }
     if (needsRebuild) {
       while (this.waitingLineGroup.children.length > 0) {
-        this.waitingLineGroup.remove(this.waitingLineGroup.children[0]);
+        const ch = this.waitingLineGroup.children[0];
+        this.waitingLineGroup.remove(ch);
+        disposeObject3D(ch);
       }
       this.waitingMeshes = [];
       for (let i = 0; i < want; i++) {
@@ -1568,12 +1663,13 @@ export class DuelScene {
       }
     }
 
+    const updateBgSmoke = (this._frameCount & 1) === 0;
     for (let i = 0; i < want; i++) {
       const w = state.waitingLine[i];
       const m = this.waitingMeshes[i];
       m.group.position.set(w.x, Math.sin(this.time * 2.1 + m.phase) * 0.035, w.z);
       m.group.rotation.y = Math.atan2(state.player.x - w.x, state.player.z - w.z);
-      if (m.smoke) updateSmokeBody(m.smoke, 0.016, this.time + m.phase);
+      if (m.smoke && updateBgSmoke) updateSmokeBody(m.smoke, 0.032, this.time + m.phase);
     }
 
     // Sync fallen weapons embedded in the courtyard gravel (accumulating battlefield of katanas, spears & odachis!)
@@ -1584,7 +1680,17 @@ export class DuelScene {
       const vis = getArchetypeVisual(arch);
       const tilt = (Math.random() - 0.5) * 0.24;
 
-      if (arch === 'yari') {
+      if (f.isPlayer) {
+        // Player's own dropped sword lying flat on the gravel where they fell
+        const k = arch === 'nodachi'
+          ? buildOdachi({ accentColor: 0xe3b154, bladeColor: 0xf4f8ff, wrapColor: 0x161922 })
+          : arch === 'wakizashi'
+            ? buildWakizashi({ accentColor: 0xe3b154, bladeColor: 0xf4f8ff, wrapColor: 0x161922 })
+            : buildKatana({ accentColor: arch === 'muramasa' ? 0x9e241b : 0xe3b154, bladeColor: 0xf4f8ff, wrapColor: 0x161922 });
+        k.group.position.set(f.x, 0.045, f.z);
+        k.group.rotation.set(Math.PI * 0.5, f.yaw + 0.45, 0.35);
+        this.fallenGroup.add(k.group);
+      } else if (arch === 'yari') {
         const y = buildYari({ accentColor: vis.accentColor, bladeColor: 0xaab4c4, wrapColor: vis.wrapColor });
         y.group.position.set(f.x, 1.34, f.z);
         y.group.rotation.set(Math.PI - 0.14 + tilt * 0.6, f.yaw, 0.12 + tilt * 0.5);
@@ -1638,6 +1744,7 @@ export class DuelScene {
     for (const [id, entry] of this.projectileMeshes.entries()) {
       if (!aliveIds.has(id)) {
         this.projectileGroup.remove(entry.group);
+        disposeObject3D(entry.group);
         this.projectileMeshes.delete(id);
       }
     }
@@ -1645,6 +1752,7 @@ export class DuelScene {
 
   updateVisuals(dt, state) {
     this.time += dt;
+    this._frameCount++;
 
     // Dynamic dusk -> blood-moon night progression as kills climb
     const duskT = Math.min(1, (state.kills || 0) / 14);
@@ -1693,12 +1801,15 @@ export class DuelScene {
       }
     }
 
-    // Flicker lanterns & sway bamboo
-    for (const l of this.lanternLights) {
-      l.light.intensity = 2.0 + Math.sin(this.time * 5.2 + l.phase) * 0.25 + Math.sin(this.time * 13.7 + l.phase) * 0.1;
+    // Flicker cheap lantern glow sprites & sway instanced bamboo grove (1 draw call)
+    for (const l of this.lanternHalos) {
+      const flick = Math.sin(this.time * 5.2 + l.phase) * 0.07 + Math.sin(this.time * 13.7 + l.phase) * 0.03;
+      l.mat.opacity = 0.74 + flick;
+      const s = 2.55 + flick * 1.4;
+      l.sprite.scale.set(s, s, 1);
     }
-    for (const b of this.bambooStalks) {
-      b.mesh.rotation.z = b.baseZ + Math.sin(this.time * 0.9 + b.phase) * 0.024;
+    if (this.bambooMesh) {
+      this.bambooMesh.rotation.z = Math.sin(this.time * 0.85) * 0.012;
     }
 
     // Drift petals
@@ -1727,8 +1838,29 @@ export class DuelScene {
     const dxLook = e.x - p.x;
     const dzLook = e.z - p.z;
     const horizDist = Math.max(0.01, Math.hypot(dxLook, dzLook));
-    const desiredYaw = Math.atan2(dxLook, dzLook);
+    let desiredYaw = Math.atan2(dxLook, dzLook);
     const desiredPitch = Math.atan2(1.32 - 1.56, horizDist);
+
+    // Soft dual-framing in 2v1: gently lean ~24% toward the second rival when both are in front
+    // so both blades stay readable on a portrait screen without stealing your aim!
+    const aliveList = Array.isArray(state.enemies)
+      ? state.enemies.filter((en) => en && en.state !== 'defeated')
+      : [];
+    const hasDuo = aliveList.length > 1;
+    if (hasDuo && !state.finished) {
+      const other = aliveList.find((en) => en !== e);
+      if (other) {
+        const otherYaw = Math.atan2(other.x - p.x, other.z - p.z);
+        let sep = otherYaw - desiredYaw;
+        while (sep > Math.PI) sep -= Math.PI * 2;
+        while (sep < -Math.PI) sep += Math.PI * 2;
+        const absSep = Math.abs(sep);
+        if (absSep < 1.45) {
+          const weight = 0.24 * Math.max(0, 1 - Math.max(0, absSep - 0.95) / 0.50);
+          desiredYaw += sep * weight;
+        }
+      }
+    }
 
     if (!this.cameraInitialized) {
       this.lookYaw = desiredYaw;
@@ -1740,8 +1872,8 @@ export class DuelScene {
       while (dYaw > Math.PI) dYaw -= Math.PI * 2;
       while (dYaw < -Math.PI) dYaw += Math.PI * 2;
 
-      // Slower, deliberate cinematic turn when acquiring the next samurai; responsive tracking during duel
-      const turnSpeed = state.targetSwitchTimer > 0 ? 3.4 : 9.5;
+      // Crisp waist-twist speed on manual footwork tap pivot; cinematic acquire between waves
+      const turnSpeed = state.pivotTimer > 0 ? 12.5 : state.targetSwitchTimer > 0 ? 3.8 : 9.5;
       const alpha = 1 - Math.exp(-turnSpeed * dt);
       this.lookYaw += dYaw * alpha;
       this.lookPitch += (desiredPitch - this.lookPitch) * alpha;
@@ -1752,7 +1884,7 @@ export class DuelScene {
     const lookDirZ = Math.cos(this.lookYaw) * Math.cos(this.lookPitch);
 
     if (state.finished && p.hp <= 0) {
-      // Collapse viewport to the gravel as if really slain (gravity drop + side roll + thud settle)
+      // Phase 1: Collapse viewport to the gravel as if really slain (gravity drop + side roll + thud settle)
       const t = Math.min(1, state.deathT || 0);
       let fall;
       if (t < 0.76) {
@@ -1763,14 +1895,51 @@ export class DuelScene {
         fall = 1.0 - Math.sin(u * Math.PI) * 0.045;
       }
       const side = state.deathSide || 1;
-      const camY = 1.56 * (1 - fall) + 0.16 * fall;
-      const camX = p.x + shakeX + side * fall * 0.24;
-      const camZ = p.z;
+      const floorX = p.x + shakeX + side * fall * 0.24;
+      const floorY = 1.56 * (1 - fall) + 0.16 * fall + shakeY;
+      const floorZ = p.z;
+      const floorLookX = floorX + lookDirX * 3;
+      const floorLookY = floorY + (lookDirY + fall * 0.18) * 3;
+      const floorLookZ = floorZ + lookDirZ * 3;
 
-      this.camera.position.set(camX, camY + shakeY, camZ);
-      this.camera.lookAt(camX + lookDirX * 3, camY + (lookDirY + fall * 0.18) * 3, camZ + lookDirZ * 3);
-      this.camera.rotateZ(side * fall * 1.18);
+      // Phase 2: Spirit floats gently upward above the courtyard to look down over all the bloodspill & fallen blades
+      const spRaw = Math.max(0, Math.min(1, state.spiritT || 0));
+      const s = spRaw * spRaw * (3 - 2 * spRaw); // smooth cubic ease-in-out
+
+      if (s > 0.001) {
+        // Ease fog slightly so the crimson pools & planted weapons read vividly from above
+        this.scene.fog.density = 0.048 - s * 0.022;
+
+        // Center the slow spirit orbit cleanly over the blood-soaked courtyard
+        const focusX = p.x * 0.28;
+        const focusZ = p.z * 0.28;
+        const driftTime = Math.max(0, (state.deathElapsed || 0) - 1.15);
+        const orbitAngle = this.lookYaw + Math.PI + driftTime * 0.09;
+        const orbitRad = 4.2;
+
+        const aerialX = focusX + Math.sin(orbitAngle) * orbitRad;
+        const aerialY = 9.8;
+        const aerialZ = focusZ + Math.cos(orbitAngle) * orbitRad;
+
+        const camX = floorX + (aerialX - floorX) * s;
+        const camY = floorY + (aerialY - floorY) * s;
+        const camZ = floorZ + (aerialZ - floorZ) * s;
+
+        const lx = floorLookX + (focusX - floorLookX) * s;
+        const ly = floorLookY + (0.04 - floorLookY) * s;
+        const lz = floorLookZ + (focusZ - floorLookZ) * s;
+
+        this.camera.position.set(camX, camY, camZ);
+        this.camera.lookAt(lx, ly, lz);
+        this.camera.rotateZ(side * fall * 1.18 * (1 - s));
+      } else {
+        this.scene.fog.density = 0.048;
+        this.camera.position.set(floorX, floorY, floorZ);
+        this.camera.lookAt(floorLookX, floorLookY, floorLookZ);
+        this.camera.rotateZ(side * fall * 1.18);
+      }
     } else {
+      this.scene.fog.density = 0.048;
       // Subtle whole-body torso torque & dip when driving a katana cut
       let bodyDip = 0;
       let bodyRoll = 0;
@@ -1787,16 +1956,42 @@ export class DuelScene {
       if (bodyRoll !== 0) this.camera.rotateZ(bodyRoll);
     }
 
-    // Dynamic FOV kick on charge/lunge
-    const targetFov = this.baseFov + p.lungeBoost * 8.0 - state.parryZoom * 5.0;
-    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
-    this.camera.updateProjectionMatrix();
+    // Dynamic FOV kick on charge/lunge + subtle +5.5 deg width in 2v1 so both rivals breathe in portrait view
+    const duoFovBoost = hasDuo && !state.finished ? 5.5 : 0;
+    const targetFov = this.baseFov + duoFovBoost + p.lungeBoost * 8.0 - state.parryZoom * 5.0;
+    if (Math.abs(targetFov - this.camera.fov) > 0.02) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Project every alive rival's real 3D torso to 2D screen coordinates for direct screen-space slashing
+    this.camera.updateMatrixWorld();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const activeEnemies = Array.isArray(state.enemies) && state.enemies.length > 0
+      ? state.enemies
+      : (state.enemy ? [state.enemy] : []);
+    for (const en of activeEnemies) {
+      if (!en || en.state === 'defeated') continue;
+      this._tmpProj.set(en.x, 1.24, en.z).project(this.camera);
+      const sx = (this._tmpProj.x * 0.5 + 0.5) * vw;
+      const sy = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+      en._screenX = sx;
+      en._screenY = sy;
+      en._onScreen = this._tmpProj.z > -1 && this._tmpProj.z < 1 &&
+        sx >= -48 && sx <= vw + 48 && sy >= -48 && sy <= vh + 48;
+    }
 
     // Update First-Person Player Katana
     this._updatePlayerKatana(dt, state);
 
-    // Update Rival Samurai Rig, Waiting Line, Projectiles & Sliced Remains
-    this._updateEnemyRig(dt, state);
+    // Sync & update all active Rival Samurai Rigs (1v1 or 2v1 duo), Waiting Line, Projectiles & Sliced Remains
+    this._syncActiveEnemyRigs(state);
+    for (const en of activeEnemies) {
+      if (!en || en.state === 'defeated') continue;
+      const entry = this.enemyRigMap.get(en.id ?? 0);
+      if (entry) this._updateEnemyRig(entry.rig, en, dt, state);
+    }
     this._syncLineVisuals(state);
     this._syncProjectiles(state);
     this._updateSlicedRemains(dt);
@@ -1804,24 +1999,25 @@ export class DuelScene {
     // Update 3D Sparks
     this.sparks.update(dt);
 
-    // Update Slash Ribbons
-    const pBase = new THREE.Vector3();
-    const pTip = new THREE.Vector3();
-    this.playerKatana.baseAnchor.getWorldPosition(pBase);
-    this.playerKatana.tipAnchor.getWorldPosition(pTip);
+    // Update Slash Ribbons (reuse pre-allocated vectors to avoid per-frame GC)
+    this.playerKatana.baseAnchor.getWorldPosition(this._tmpPBase);
+    this.playerKatana.tipAnchor.getWorldPosition(this._tmpPTip);
     const pSlashing = p.action === 'slash' && p.actionT >= (p.chamberFrac || 0.2) && p.actionT < 0.94;
-    this.playerRibbon.sample(pBase, pTip, pSlashing, p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
+    this.playerRibbon.sample(this._tmpPBase, this._tmpPTip, pSlashing, p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
 
-    const eBase = new THREE.Vector3();
-    const eTip = new THREE.Vector3();
-    const activeEnemyWeapon = (e.currentAttack?.offhand && this.enemyRig.offhandWeapon)
-      ? this.enemyRig.offhandWeapon
-      : this.enemyRig.katana;
-    activeEnemyWeapon.baseAnchor.getWorldPosition(eBase);
-    activeEnemyWeapon.tipAnchor.getWorldPosition(eTip);
-    const eSlashing = e.state === 'strike';
-    const eRibbonColor = e.archetype === 'odachi' ? 0xffa65c : e.archetype === 'yari' ? 0xd0e4ff : e.archetype === 'iaido' ? 0xffe49c : 0xff7b5c;
-    this.enemyRibbon.sample(eBase, eTip, eSlashing, eRibbonColor);
+    for (const en of activeEnemies) {
+      if (!en || en.state === 'defeated') continue;
+      const entry = this.enemyRigMap.get(en.id ?? 0);
+      if (!entry) continue;
+      const activeEnemyWeapon = (en.currentAttack?.offhand && entry.rig.offhandWeapon)
+        ? entry.rig.offhandWeapon
+        : entry.rig.katana;
+      activeEnemyWeapon.baseAnchor.getWorldPosition(this._tmpEBase);
+      activeEnemyWeapon.tipAnchor.getWorldPosition(this._tmpETip);
+      const eSlashing = en.state === 'strike';
+      const eRibbonColor = en.archetype === 'odachi' ? 0xffa65c : en.archetype === 'yari' ? 0xd0e4ff : en.archetype === 'iaido' ? 0xffe49c : 0xff7b5c;
+      entry.ribbon.sample(this._tmpEBase, this._tmpETip, eSlashing, eRibbonColor);
+    }
 
     this.renderer.render(this.scene, this.camera);
   }
@@ -1837,6 +2033,14 @@ export class DuelScene {
     const idleSway = Math.sin(this.time * (2.2 + strain * 1.4)) * (0.012 + strain * 0.016);
 
     if (state.finished && p.hp <= 0) {
+      // Hide first-person held blades once the spirit floats away from the fallen body
+      const departed = (state.spiritT || 0) > 0.14;
+      anchor.visible = !departed;
+      if (this.playerOffhandAnchor) {
+        this.playerOffhandAnchor.visible = !departed && this.playerBladeId === 'niten';
+      }
+      if (departed) return;
+
       const drop = Math.min(1, (state.deathT || 0) * 1.35);
       const tx = 0.25 + drop * 0.3;
       const ty = -0.64 - drop * 0.55;
@@ -1852,6 +2056,7 @@ export class DuelScene {
       }
       return;
     }
+    anchor.visible = true;
 
     const tip = p.tip || { x: 0.08, y: 0.16 };
     const planeZ = -0.82 - p.lungeBoost * 0.10;
@@ -1978,10 +2183,9 @@ export class DuelScene {
     }
   }
 
-  _updateEnemyRig(dt, state) {
-    const e = state.enemy;
+  _updateEnemyRig(rig, e, dt, state) {
     const p = state.player;
-    const rig = this.enemyRig;
+    if (!rig || !e) return;
 
     // Hide active rig once defeated so it doesn't overlap the planted blade in fallenGroup
     rig.root.visible = e.state !== 'defeated';
@@ -1992,10 +2196,11 @@ export class DuelScene {
     const yaw = Math.atan2(p.x - e.x, p.z - e.z);
     rig.root.rotation.y = yaw;
 
-    // Living shape-shifting smoke vortex (no hat, pure form from mist)
-    const hover = Math.sin(this.time * 2.4) * 0.04;
+    // Living shape-shifting smoke vortex (phase-offset per rival so duo smoke swirls organically!)
+    const phaseOff = ((e.id || 0) * 1.73) % 6.28;
+    const hover = Math.sin(this.time * 2.4 + phaseOff) * 0.04;
     if (rig.smoke) {
-      updateSmokeBody(rig.smoke, dt, this.time);
+      updateSmokeBody(rig.smoke, dt, this.time + phaseOff);
     }
 
     // Target floating primary weapon transform in rival local space

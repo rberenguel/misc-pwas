@@ -1,10 +1,13 @@
-const CACHE = 'spin-v0.1.36';
+const CACHE = 'spin-v0.1.47';
 const PRECACHE = [
   './',
   './index.html',
   './manifest.json',
   './style.css',
   './main.js',
+  './surfaces.js',
+  './opponents.js',
+  './storage.js',
   './court.js',
   './cards.js',
   './state.js',

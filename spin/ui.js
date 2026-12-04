@@ -14,6 +14,12 @@ import {
   swapPlayerDeckCard,
   generateDraftChoices
 } from './state.js';
+import {
+  getTournamentRounds,
+  getTournamentRound,
+  getRoundSurface
+} from './opponents.js';
+import { saveGameState } from './storage.js';
 
 const ACCURACY_MODES = ['curve', 'stripe', 'both'];
 let currentAccuracyMode = 'curve';
@@ -165,7 +171,7 @@ export function openGameTrailModal() {
   const artifactBtn = document.getElementById('trail-artifact-btn');
   if (artifactBtn) {
     artifactBtn.onclick = () => {
-      openMatchArtifactModal('ALL');
+      openMatchArtifactModal('ALL', () => openGameTrailModal());
     };
   }
 
@@ -300,10 +306,142 @@ async function fetchAppVersion() {
 }
 
 /**
- * Opens the succinct How to Play / Pre-Playing modal covering core basics.
- * @param {Function} [onStart] - Optional callback triggered when player clicks "START MATCH" / dismisses.
+ * Renders and opens the Splash Screen overlay before the mini instructions / match.
  */
-export function openHowToPlayModal(onStart = null) {
+export function hideSplashScreen() {
+  const splash = document.getElementById('splash-overlay');
+  if (splash) {
+    splash.style.display = 'none';
+    splash.classList.remove('visible');
+  }
+}
+
+export function openSplashScreen({
+  initialMode = 'hard',
+  savedSummary = null,
+  onContinue = null,
+  onNewTournament = null,
+  onPreviewSurface = null,
+  onHowToPlay = null
+} = {}) {
+  const splash = document.getElementById('splash-overlay');
+  if (!splash) {
+    if (typeof onNewTournament === 'function') onNewTournament(initialMode);
+    return;
+  }
+
+  let selectedMode = initialMode || 'hard';
+  const modeMeta = {
+    hard: { label: 'HARD', note: 'BALANCED · 3-ROUND BRACKET' },
+    clay: { label: 'CLAY', note: 'RED CLAY · HEAVY SPIN & DROPS' },
+    grass: { label: 'GRASS', note: 'FAST TURF · SERVES & LOW SLICES' },
+    tour: { label: 'TOUR', note: 'QF HARD · SF CLAY · FINAL GRASS' }
+  };
+
+  const renderSplash = () => {
+    const info = modeMeta[selectedMode] || modeMeta.hard;
+    const versionBadge = cachedAppVersion ? `v${cachedAppVersion}` : '';
+
+    splash.innerHTML = `
+      <div class="splash-card" data-mode="${selectedMode}">
+        <div class="splash-emblem" aria-hidden="true">
+          <svg viewBox="0 0 120 76" class="splash-svg">
+            <rect x="14" y="10" width="92" height="56" rx="1" class="splash-court-outline" />
+            <line x1="60" y1="10" x2="60" y2="66" class="splash-court-net" />
+            <line x1="34" y1="10" x2="34" y2="66" class="splash-court-line" />
+            <line x1="86" y1="10" x2="86" y2="66" class="splash-court-line" />
+            <line x1="34" y1="38" x2="86" y2="38" class="splash-court-line" />
+            <path d="M 22,56 Q 58,12 96,24" class="splash-ball-arc" />
+            <circle cx="96" cy="24" r="4.5" class="splash-ball-dot" />
+          </svg>
+        </div>
+
+        <div class="splash-brand">
+          <h1 class="splash-title">SPIN</h1>
+          <div class="splash-subtitle">TACTICAL CARD TENNIS <span id="splash-version">${versionBadge}</span></div>
+        </div>
+
+        <div class="splash-mode-block">
+          <div class="splash-mode-pills" role="group" aria-label="Surface or Tour">
+            ${['hard', 'clay', 'grass', 'tour'].map((m) => `
+              <button type="button" class="splash-mode-pill ${selectedMode === m ? 'active' : ''}" data-mode="${m}">${modeMeta[m].label}</button>
+            `).join('')}
+          </div>
+          <div class="splash-mode-note">${info.note}</div>
+        </div>
+
+        <div class="splash-actions">
+          ${savedSummary ? `
+            <button type="button" id="splash-continue-btn" class="splash-btn splash-btn-primary">
+              <span>CONTINUE</span>
+              <span class="splash-btn-sub">${savedSummary.roundCode} · ${savedSummary.surface} · VS ${savedSummary.opponentName} (${savedSummary.gamesLabel})</span>
+            </button>
+            <button type="button" id="splash-new-btn" class="splash-btn splash-btn-secondary">
+              NEW TOURNAMENT
+            </button>
+          ` : `
+            <button type="button" id="splash-new-btn" class="splash-btn splash-btn-primary">
+              PLAY TOURNAMENT
+            </button>
+          `}
+        </div>
+
+        <button type="button" id="splash-howto-btn" class="splash-howto-link">HOW TO PLAY</button>
+      </div>
+    `;
+
+    fetchAppVersion().then((ver) => {
+      const el = document.getElementById('splash-version');
+      if (ver && el) el.textContent = `v${ver}`;
+    });
+
+    splash.querySelectorAll('.splash-mode-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.mode;
+        if (!next || next === selectedMode) return;
+        selectedMode = next;
+        if (typeof onPreviewSurface === 'function') {
+          onPreviewSurface(getRoundSurface(selectedMode, 0));
+        }
+        renderSplash();
+      });
+    });
+
+    const contBtn = document.getElementById('splash-continue-btn');
+    if (contBtn && typeof onContinue === 'function') {
+      contBtn.addEventListener('click', () => {
+        hideSplashScreen();
+        onContinue();
+      });
+    }
+
+    const newBtn = document.getElementById('splash-new-btn');
+    if (newBtn && typeof onNewTournament === 'function') {
+      newBtn.addEventListener('click', () => {
+        hideSplashScreen();
+        onNewTournament(selectedMode);
+      });
+    }
+
+    const howToBtn = document.getElementById('splash-howto-btn');
+    if (howToBtn && typeof onHowToPlay === 'function') {
+      howToBtn.addEventListener('click', () => {
+        onHowToPlay();
+      });
+    }
+  };
+
+  renderSplash();
+  splash.style.display = 'flex';
+  requestAnimationFrame(() => splash.classList.add('visible'));
+}
+
+/**
+ * Opens the succinct How to Play / Pre-Playing modal covering core basics.
+ * @param {Function} [onStart] - Optional callback triggered when player clicks "PLAY" / dismisses.
+ * @param {Object} [options] - Optional extras such as { onMainMenu }.
+ */
+export function openHowToPlayModal(onStart = null, options = {}) {
   const overlay = document.getElementById('modal-overlay');
   const t = document.getElementById('modal-title');
   const b = document.getElementById('modal-body');
@@ -314,6 +452,7 @@ export function openHowToPlayModal(onStart = null) {
   }
 
   const isPrePlaying = typeof onStart === 'function';
+  const showMainMenuBtn = !isPrePlaying && typeof options.onMainMenu === 'function';
 
   let html = `
     <div class="how-to-play-container">
@@ -337,9 +476,22 @@ export function openHowToPlayModal(onStart = null) {
         <div class="how-step-icon">🃏</div>
         <div class="how-step-text">
           <strong>TWEAK YOUR DECK</strong>
-          <span>Swap cards after each game in a match. More of the same, more precision.</span>
+          <span>First to 3 games wins the match. Swap cards after each game and carry your deck through the 3-round tournament.</span>
         </div>
       </div>
+
+      <div class="how-step how-step-depth">
+        <div class="how-step-icon">🎾</div>
+        <div class="how-step-text">
+          <strong>MORE THAN MEETS THE EYE</strong>
+          <span>Looks simple—plays deep. Surface, spin buildup, footwork inertia, backhands, and leftover stamina all shape every rally beneath the surface.</span>
+        </div>
+      </div>
+      ${showMainMenuBtn ? `
+        <div class="how-menu-footer">
+          <button type="button" id="how-main-menu-btn" class="how-main-menu-btn">MAIN MENU</button>
+        </div>
+      ` : ''}
     </div>
   `;
 
@@ -365,10 +517,184 @@ export function openHowToPlayModal(onStart = null) {
     }
   };
 
+  if (showMainMenuBtn) {
+    const menuBtn = document.getElementById('how-main-menu-btn');
+    if (menuBtn) {
+      menuBtn.onclick = () => {
+        overlay.style.display = 'none';
+        options.onMainMenu();
+      };
+    }
+  }
+
   if (closeBtn) closeBtn.onclick = finish;
   overlay.onclick = (e) => {
     if (e.target === overlay) finish();
   };
+}
+
+/**
+ * Opens the End-of-Match / Tournament Bracket modal when someone reaches 3 games.
+ */
+export function openMatchResultModal({
+  pWon = false,
+  isChampion = false,
+  reason = '',
+  onNextRound = null,
+  onRematch = null,
+  onNewTournament = null
+} = {}) {
+  const overlay = document.getElementById('modal-overlay');
+  const t = document.getElementById('modal-title');
+  const b = document.getElementById('modal-body');
+  const closeBtn = document.getElementById('modal-close-btn');
+  if (!overlay || !b) return;
+
+  const currentRoundIdx = gameState.tournamentRound || 0;
+  const bracketRounds = getTournamentRounds(gameState.tournamentDraw);
+  const currentRound = getTournamentRound(currentRoundIdx, gameState.tournamentDraw);
+  const nextRound = !isChampion && pWon ? getTournamentRound(currentRoundIdx + 1, gameState.tournamentDraw) : null;
+  const nextSurface = nextRound ? getRoundSurface(gameState.tournamentMode, nextRound.index).toUpperCase() : '';
+
+  const renderResultView = () => {
+    const heading = isChampion
+      ? 'TOURNAMENT CHAMPION'
+      : (pWon ? `${currentRound.code} VICTORY` : `${currentRound.code} ELIMINATED`);
+
+    if (t) t.textContent = heading;
+    if (closeBtn) {
+      closeBtn.textContent = 'MENU';
+      closeBtn.onclick = () => {
+        overlay.style.display = 'none';
+        if (typeof onNewTournament === 'function') onNewTournament();
+      };
+    }
+    overlay.onclick = null;
+
+    // Build 3-step tournament bracket ladder
+    const bracketHtml = bracketRounds.map((r) => {
+      const hist = (gameState.tournamentHistory || []).find(h => h.roundIndex === r.index);
+      const isCurrent = (r.index === currentRoundIdx);
+      let stateClass = 'upcoming';
+      let scoreTag = getRoundSurface(gameState.tournamentMode, r.index).toUpperCase();
+      if (hist) {
+        stateClass = hist.won ? 'won' : 'lost';
+        scoreTag = `${hist.playerGames}-${hist.cpuGames}`;
+      } else if (isCurrent) {
+        stateClass = pWon ? 'won' : 'lost';
+        scoreTag = `${gameState.playerGames}-${gameState.cpuGames}`;
+      }
+      return `
+        <div class="bracket-node ${stateClass}">
+          <div class="bracket-code">${r.code}</div>
+          <div class="bracket-opp">${r.opponent.shortName}</div>
+          <div class="bracket-meta">${scoreTag}</div>
+        </div>
+      `;
+    }).join('<div class="bracket-arrow">›</div>');
+
+    // Top deck mastery summary
+    const counts = {};
+    [...(gameState.playerMasterRallyDeck || []), ...(gameState.playerMasterServeDeck || [])].forEach(k => {
+      counts[k] = (counts[k] || 0) + 1;
+    });
+    let topKey = null;
+    let topCnt = 1;
+    Object.entries(counts).forEach(([k, cnt]) => {
+      if (cnt > topCnt) {
+        topCnt = cnt;
+        topKey = k;
+      }
+    });
+    const deckLine = topKey
+      ? `SIGNATURE: ${(CARD_LIBRARY[topKey]?.name || topKey).toUpperCase()} (×${topCnt})`
+      : 'BALANCED ALL-COURT DECK';
+
+    const stats = gameState.matchStats || {};
+    b.innerHTML = `
+      <div class="match-result-container">
+        <div class="match-result-hero ${pWon ? 'win' : 'loss'}">
+          <div class="match-result-score">1P ${gameState.playerGames} — ${gameState.cpuGames} ${currentRound.opponent.shortName}</div>
+          <div class="match-result-sub">${reason || (pWon ? 'Match complete.' : 'Defeated.')}</div>
+        </div>
+
+        <div class="bracket-strip">${bracketHtml}</div>
+
+        <div class="match-result-stats">
+          <div class="mr-stat"><span>ACES</span><strong>${stats.playerAces || 0} / ${stats.cpuAces || 0}</strong></div>
+          <div class="mr-stat"><span>WINNERS</span><strong>${stats.playerWinners || 0} / ${stats.cpuWinners || 0}</strong></div>
+          <div class="mr-stat"><span>ERRORS</span><strong>${stats.playerErrors || 0} / ${stats.cpuErrors || 0}</strong></div>
+          <div class="mr-stat"><span>MAX RALLY</span><strong>${stats.longestRally || 0}</strong></div>
+        </div>
+
+        <div class="match-result-deck">${deckLine}</div>
+
+        <button type="button" id="mr-artifact-btn" class="mr-artifact-btn">
+          <i class="ph-light ph-camera"></i> VIEW MATCH ARTIFACT
+        </button>
+
+        <div class="match-result-actions">
+          ${pWon && !isChampion && nextRound ? `
+            <button type="button" id="mr-next-btn" class="splash-btn splash-btn-primary">
+              <span>TWEAK DECK & NEXT ROUND</span>
+              <span class="splash-btn-sub">${nextRound.code} · ${nextSurface} · VS ${nextRound.opponent.name}</span>
+            </button>
+          ` : ''}
+          ${!pWon ? `
+            <button type="button" id="mr-rematch-btn" class="splash-btn splash-btn-primary">
+              <span>REMATCH ${currentRound.opponent.shortName}</span>
+              <span class="splash-btn-sub">KEEP CURRENT DECK</span>
+            </button>
+            <button type="button" id="mr-new-btn" class="splash-btn splash-btn-secondary">
+              NEW TOURNAMENT
+            </button>
+          ` : ''}
+          ${isChampion ? `
+            <button type="button" id="mr-new-btn" class="splash-btn splash-btn-primary">
+              NEW TOURNAMENT
+            </button>
+          ` : ''}
+        </div>
+      </div>
+    `;
+
+    const artBtn = document.getElementById('mr-artifact-btn');
+    if (artBtn) {
+      artBtn.onclick = () => {
+        openMatchArtifactModal('ALL', () => {
+          renderResultView();
+          overlay.style.display = 'flex';
+        });
+      };
+    }
+
+    const nextBtn = document.getElementById('mr-next-btn');
+    if (nextBtn && typeof onNextRound === 'function') {
+      nextBtn.onclick = () => {
+        overlay.style.display = 'none';
+        onNextRound();
+      };
+    }
+
+    const rematchBtn = document.getElementById('mr-rematch-btn');
+    if (rematchBtn && typeof onRematch === 'function') {
+      rematchBtn.onclick = () => {
+        overlay.style.display = 'none';
+        onRematch();
+      };
+    }
+
+    const newBtn = document.getElementById('mr-new-btn');
+    if (newBtn && typeof onNewTournament === 'function') {
+      newBtn.onclick = () => {
+        overlay.style.display = 'none';
+        onNewTournament();
+      };
+    }
+  };
+
+  renderResultView();
+  overlay.style.display = 'flex';
 }
 
 /**
@@ -396,14 +722,20 @@ export function openPostGameDraftModal(pWon, reason = '', onComplete) {
     if (typeof onComplete === 'function') onComplete(result);
   };
 
-  if (t) {
-    t.textContent = `${pWon ? 'GAME TO 1P' : 'GAME TO CPU'} (${gameState.playerGames}-${gameState.cpuGames}) · CHOOSE CARDS`;
-  }
-  if (closeBtn) {
-    closeBtn.textContent = 'SKIP';
-    closeBtn.onclick = () => finishModal({ skipped: true });
-  }
-  overlay.onclick = null;
+  const roundInfo = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw);
+  const oppShort = (roundInfo && roundInfo.opponent && roundInfo.opponent.shortName) || 'CPU';
+
+  const bindDraftChrome = () => {
+    if (t) {
+      t.textContent = `${pWon ? 'GAME TO 1P' : `GAME TO ${oppShort}`} (${gameState.playerGames}-${gameState.cpuGames}) · CHOOSE CARDS`;
+    }
+    if (closeBtn) {
+      closeBtn.textContent = 'SKIP';
+      closeBtn.onclick = () => finishModal({ skipped: true });
+    }
+    overlay.onclick = null;
+  };
+  bindDraftChrome();
 
   const renderDraftView = () => {
     const targetIsServe = isServeCard(selectedAddKey);
@@ -432,7 +764,7 @@ export function openPostGameDraftModal(pWon, reason = '', onComplete) {
     // Summary banner with artifact button
     html += `
       <div class="draft-game-summary">
-        <span>${pWon ? '1P' : 'CPU'} won game (${gameState.playerGames || 0}-${gameState.cpuGames || 0})</span>
+        <span>${pWon ? '1P' : oppShort} won game (${gameState.playerGames || 0}-${gameState.cpuGames || 0})</span>
         <button id="draft-view-artifact-btn" class="draft-view-artifact-btn" type="button"><i class="ph-light ph-camera"></i> MATCH ARTIFACT</button>
       </div>
     `;
@@ -561,13 +893,11 @@ export function openPostGameDraftModal(pWon, reason = '', onComplete) {
     const artifactBtn = document.getElementById('draft-view-artifact-btn');
     if (artifactBtn) {
       artifactBtn.onclick = () => {
-        openMatchArtifactModal('LAST_GAME');
-        const artifactCloseBtn = document.getElementById('modal-close-btn');
-        if (artifactCloseBtn) {
-          artifactCloseBtn.onclick = () => {
-            openPostGameDraftModal(pWon, reason, onComplete);
-          };
-        }
+        openMatchArtifactModal('LAST_GAME', () => {
+          bindDraftChrome();
+          renderDraftView();
+          overlay.style.display = 'flex';
+        });
       };
     }
 
@@ -600,13 +930,16 @@ export function updateOpponentDisplay() {
   oppContainer.innerHTML = '';
   const hand = gameState.cpuHand || [];
 
-  hand.forEach((cardKey) => {
-    const isRevealed = (gameState.cpuRevealedCard === cardKey);
+  hand.forEach((cardKey, idx) => {
+    const isRevealed = (typeof gameState.cpuRevealedCardIndex === 'number')
+      ? (gameState.cpuRevealedCardIndex === idx)
+      : (gameState.cpuRevealedCard === cardKey);
     const card = CARD_LIBRARY[cardKey];
     const el = document.createElement('div');
     el.className = `card opp-card ${isRevealed ? 'revealed' : 'face-down'}`;
-    el.id = `cpu-card-${cardKey}`;
+    el.id = `cpu-card-${idx}-${cardKey}`;
     el.dataset.cardKey = cardKey;
+    el.dataset.handIndex = String(idx);
 
     if (isRevealed && card) {
       const tone = getAccuracyTone(card.baseAccuracy);
@@ -655,8 +988,19 @@ export function updateUI(onCardSelect) {
   const scoreEl = document.getElementById('score-display');
   if (scoreEl) scoreEl.textContent = getTennisScoreString();
 
+  const roundInfo = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw);
+  const opp = roundInfo.opponent;
+
   const serverEl = document.getElementById('server-indicator');
-  if (serverEl) serverEl.textContent = `SERVER: ${gameState.currentServer}`;
+  if (serverEl) {
+    const serverName = gameState.currentServer === '1P' ? '1P' : opp.shortName;
+    serverEl.textContent = `SRV: ${serverName}`;
+  }
+
+  const cpuTitleEl = document.querySelector('#cpu-hand-container .hand-title');
+  if (cpuTitleEl) {
+    cpuTitleEl.textContent = `${roundInfo.code} · ${opp.name}`;
+  }
 
   // Stamina status with clear sprint cost context
   const staminaEl = document.getElementById('stamina-label');
@@ -714,6 +1058,7 @@ export function updateUI(onCardSelect) {
 
   // Build context for dynamic accuracy calculation
   const nuanceContext = {
+    surface: gameState.surface || 'hard',
     distanceMoved: gameState.distanceMoved,
     incomingSpeed: gameState.lastShotSpeed,
     rallyLength: gameState.rallyLength,
@@ -727,17 +1072,24 @@ export function updateUI(onCardSelect) {
     momentumPenalty: gameState.playerMomentumPenalty || null
   };
 
-  gameState.playerHand.forEach((cardKey) => {
+  gameState.playerHand.forEach((cardKey, idx) => {
     const card = CARD_LIBRARY[cardKey];
     if (!card) return;
 
     const el = document.createElement('div');
     el.className = 'card';
-    el.id = `card-${cardKey}`;
+    el.id = `card-${idx}-${cardKey}`;
     el.dataset.cardKey = cardKey;
+    el.dataset.handIndex = String(idx);
     if (card.isSafeOption) el.classList.add('safe-option');
-    if (gameState.selectedCardKey === cardKey) el.classList.add('selected');
-    if (gameState.justDrawnCardKey === cardKey) el.classList.add('just-drawn');
+    const isSelected = (typeof gameState.selectedCardIndex === 'number')
+      ? (gameState.selectedCardIndex === idx)
+      : (gameState.selectedCardKey === cardKey);
+    const isJustDrawn = (typeof gameState.justDrawnCardIndex === 'number')
+      ? (gameState.justDrawnCardIndex === idx)
+      : false;
+    if (isSelected) el.classList.add('selected');
+    if (isJustDrawn) el.classList.add('just-drawn');
 
     const canAfford = (gameState.stamina >= card.cost);
     const isPlayable = isTurn && canAfford;
@@ -752,7 +1104,6 @@ export function updateUI(onCardSelect) {
 
     // Discard availability
     const canDiscard = isTurn && !gameState.discardUsedThisTurn && !card.isSafeOption;
-    const isJustDrawn = (gameState.justDrawnCardKey === cardKey);
 
     el.innerHTML = `
       <div class="card-top-stripe"></div>
@@ -772,11 +1123,12 @@ export function updateUI(onCardSelect) {
       if (e.target.closest('.card-discard-btn')) {
         if (!canDiscard) return;
         e.stopPropagation();
-        const res = discardPlayerCard(cardKey);
+        const res = discardPlayerCard(cardKey, idx);
         if (res && res.success) {
           const discardedName = CARD_LIBRARY[res.discarded]?.name || res.discarded;
           const drawnName = CARD_LIBRARY[res.drawn]?.name || res.drawn;
           setFeed(`DISCARDED: ${discardedName.toUpperCase()}`, `DREW: ${drawnName.toUpperCase()} FROM DECK`);
+          saveGameState();
           updateUI(onCardSelect);
         }
         return;
@@ -784,7 +1136,7 @@ export function updateUI(onCardSelect) {
 
       if (!isPlayable) return;
       if (typeof onCardSelect === 'function') {
-        onCardSelect(cardKey);
+        onCardSelect(cardKey, idx);
       }
     });
 

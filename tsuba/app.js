@@ -3,6 +3,7 @@ import { DuelInput } from './input.js';
 import { CombatEngine } from './combat.js';
 import { SoundEngine } from './audio.js';
 import { getUpgradeById } from './upgrades.js';
+import { renderRunScroll } from './scroll.js';
 
 const shellEl = document.getElementById('game-shell');
 const sceneCanvas = document.getElementById('scene-canvas');
@@ -78,6 +79,8 @@ function showFiveRingsQuote() {
 const menuOverlay = document.getElementById('menu-overlay');
 const resultOverlay = document.getElementById('result-overlay');
 const victoryOverlay = document.getElementById('victory-overlay');
+const scrollOverlay = document.getElementById('scroll-overlay');
+const scrollPreviewEl = document.getElementById('scroll-preview');
 const resultWaveSub = document.getElementById('result-wave-sub');
 const statKills = document.getElementById('stat-kills');
 const statParries = document.getElementById('stat-parries');
@@ -89,6 +92,12 @@ const recKillsEl = document.getElementById('rec-kills');
 const recParriesEl = document.getElementById('rec-parries');
 const recTimeEl = document.getElementById('rec-time');
 const btnMute = document.getElementById('btn-mute');
+const btnFullscreen = document.getElementById('btn-fullscreen');
+const btnStart = document.getElementById('btn-start');
+const modeToggleEl = document.querySelector('.mode-toggle');
+const btnModeSolo = document.getElementById('btn-mode-solo');
+const btnModeDuo = document.getElementById('btn-mode-duo');
+let duelPausedInMenu = false;
 
 const RECORDS_KEY = 'tsuba_records_v1';
 
@@ -147,7 +156,8 @@ const sound = new SoundEngine();
 const scene = new DuelScene(sceneCanvas);
 
 function resizeFx() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const maxDpr = scene.isMobile ? 1.5 : 2;
+  const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
   fxCanvas.width = Math.floor(window.innerWidth * dpr);
   fxCanvas.height = Math.floor(window.innerHeight * dpr);
   fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -197,6 +207,10 @@ const combat = new CombatEngine({
   onDash() {
     sound.playDash();
     vibrate(14);
+  },
+  onPivot() {
+    sound.playStep(0.75);
+    vibrate(10);
   },
   onStep(intensity) {
     sound.playStep(intensity);
@@ -250,23 +264,23 @@ const combat = new CombatEngine({
     flashVignette('parry');
     vibrate(18);
   },
-  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false) {
+  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null) {
     sound.playCut(isLethal || isBossVitalBreak);
     const pt = scene.getClashPoint(combat);
     scene.sparks.burst(pt, isLethal ? 28 : isBossVitalBreak ? 20 : 7, 'blood');
     scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : isBossVitalBreak ? 0.95 : 0.42);
     if (isLethal) {
       const yaw = Math.atan2(combat.player.x - x, combat.player.z - z);
-      scene.spawnSlicedMantle(x, z, yaw, slashAngle);
+      scene.spawnSlicedMantle(x, z, yaw, slashAngle, enemyId);
       addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 110, '#ff9d7a');
       vibrate([26, 18, 30]);
       showFiveRingsQuote();
     } else if (isBossVitalBreak) {
-      scene.addGlanceScar(slashAngle, true);
+      scene.addGlanceScar(slashAngle, true, enemyId);
       addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 92, '#ffd68a');
       vibrate([24, 14, 24]);
     } else {
-      scene.addGlanceScar(slashAngle, false);
+      scene.addGlanceScar(slashAngle, false, enemyId);
       vibrate(16);
     }
   },
@@ -313,6 +327,9 @@ const input = new DuelInput(shellEl, {
   },
   onDash(sx, fy) {
     combat.playerDash(sx, fy);
+  },
+  onPivot() {
+    combat.playerPivot();
   }
 });
 
@@ -391,8 +408,56 @@ btnOfferPass?.addEventListener('click', () => {
   input.setEnabled(true);
 });
 
+function isFullscreenActive() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function requestDesktopFullscreen() {
+  if (scene.isMobile || isFullscreenActive()) return;
+  const target = shellEl || document.documentElement;
+  const req = target.requestFullscreen || target.webkitRequestFullscreen || document.documentElement.requestFullscreen;
+  if (!req) return;
+  try {
+    const res = req.call(target);
+    if (res && typeof res.catch === 'function') res.catch(() => {});
+  } catch (_) {}
+}
+
+function toggleDesktopFullscreen() {
+  if (isFullscreenActive()) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    if (exit) {
+      try {
+        const res = exit.call(document);
+        if (res && typeof res.catch === 'function') res.catch(() => {});
+      } catch (_) {}
+    }
+  } else {
+    requestDesktopFullscreen();
+  }
+}
+
+let wasFullscreen = false;
+function handleFullscreenChange() {
+  const nowFs = isFullscreenActive();
+  scene.resize();
+  resizeFx();
+  // If desktop player exits fullscreen via Esc mid-duel, pause cleanly so they don't eat a free hit
+  if (wasFullscreen && !nowFs && combat.active && !combat.paused && !combat.finished && !combat.victoryTriggered) {
+    showMenu();
+  }
+  wasFullscreen = nowFs;
+}
+document.addEventListener('fullscreenchange', handleFullscreenChange);
+document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+
 function startDuel() {
   sound.unlock();
+  requestDesktopFullscreen();
+  duelPausedInMenu = false;
+  if (btnStart) btnStart.textContent = 'DRAW';
+  if (modeToggleEl) modeToggleEl.classList.remove('hidden');
+
   combat.reset();
   scene.setPlayerBlade('katana');
   scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
@@ -406,6 +471,7 @@ function startDuel() {
   resultOverlay.classList.add('hidden');
   if (victoryOverlay) victoryOverlay.classList.add('hidden');
   if (offerOverlay) offerOverlay.classList.add('hidden');
+  if (scrollOverlay) scrollOverlay.classList.add('hidden');
   hudTop.classList.remove('hidden');
   hudPlayer.classList.remove('hidden');
   footworkZone.classList.remove('hidden');
@@ -415,13 +481,46 @@ function startDuel() {
   sound.playTaiko();
 }
 
+function resumeDuel() {
+  requestDesktopFullscreen();
+  duelPausedInMenu = false;
+  if (btnStart) btnStart.textContent = 'DRAW';
+  if (modeToggleEl) modeToggleEl.classList.remove('hidden');
+
+  menuOverlay.classList.add('hidden');
+  hudTop.classList.remove('hidden');
+  hudPlayer.classList.remove('hidden');
+  footworkZone.classList.remove('hidden');
+  renderBuildGlyphs(combat.player.build);
+
+  if (combat.pendingOffer && offerOverlay) {
+    offerOverlay.classList.remove('hidden');
+  } else {
+    combat.paused = false;
+    input.setEnabled(true);
+  }
+}
+
 function showMenu() {
-  combat.active = false;
+  const canPause = Boolean(combat.active && !combat.finished && !combat.victoryTriggered);
+  if (canPause) {
+    duelPausedInMenu = true;
+    combat.paused = true;
+    if (btnStart) btnStart.textContent = 'RESUME';
+    if (modeToggleEl) modeToggleEl.classList.add('hidden');
+  } else {
+    duelPausedInMenu = false;
+    combat.active = false;
+    if (btnStart) btnStart.textContent = 'DRAW';
+    if (modeToggleEl) modeToggleEl.classList.remove('hidden');
+  }
+
   input.setEnabled(false);
   menuOverlay.classList.remove('hidden');
   resultOverlay.classList.add('hidden');
   if (victoryOverlay) victoryOverlay.classList.add('hidden');
   if (offerOverlay) offerOverlay.classList.add('hidden');
+  if (scrollOverlay) scrollOverlay.classList.add('hidden');
   if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
   hudTop.classList.add('hidden');
   hudPlayer.classList.add('hidden');
@@ -437,6 +536,7 @@ function showVictory() {
 }
 
 function continueEndless() {
+  requestDesktopFullscreen();
   if (victoryOverlay) victoryOverlay.classList.add('hidden');
   combat.continueEndless();
   input.setEnabled(true);
@@ -458,15 +558,119 @@ function showResult() {
   resultOverlay.classList.remove('hidden');
 }
 
-document.getElementById('btn-start').addEventListener('click', startDuel);
+let lastScrollCanvas = null;
+
+function openRunScroll() {
+  if (!scrollOverlay || !scrollPreviewEl) return;
+  const quote = lastQuoteIdx >= 0
+    ? FIVE_RINGS_QUOTES[lastQuoteIdx]
+    : FIVE_RINGS_QUOTES[Math.floor(Math.random() * FIVE_RINGS_QUOTES.length)];
+  lastScrollCanvas = renderRunScroll(combat, quote);
+  scrollPreviewEl.src = lastScrollCanvas.toDataURL('image/png');
+  scrollOverlay.classList.remove('hidden');
+}
+
+async function saveRunScroll() {
+  if (!lastScrollCanvas) return;
+  const filename = `tsuba-wave${combat.wave || 1}-${combat.kills || 0}felled.png`;
+  const blob = await new Promise((resolve) => lastScrollCanvas.toBlob(resolve, 'image/png'));
+  if (!blob) return;
+
+  // Prefer native iOS Share Sheet ("Save Image" directly to Photos in standalone PWA!)
+  try {
+    const file = new File([blob], filename, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'TSUBA Duel Scroll' });
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+  }
+
+  // Fallback direct PNG download on desktop
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+btnStart?.addEventListener('click', () => {
+  if (duelPausedInMenu) resumeDuel();
+  else startDuel();
+});
 document.getElementById('btn-rematch').addEventListener('click', startDuel);
 document.getElementById('btn-endless')?.addEventListener('click', continueEndless);
 document.getElementById('btn-victory-again')?.addEventListener('click', startDuel);
+document.getElementById('btn-result-scroll')?.addEventListener('click', openRunScroll);
+document.getElementById('btn-victory-scroll')?.addEventListener('click', openRunScroll);
+document.getElementById('btn-scroll-save')?.addEventListener('click', saveRunScroll);
+document.getElementById('btn-scroll-close')?.addEventListener('click', () => {
+  if (scrollOverlay) scrollOverlay.classList.add('hidden');
+});
 document.getElementById('btn-menu').addEventListener('click', showMenu);
+
+let loadedAppVersion = '';
+
+function syncModeToggleUi() {
+  const isDuo = Boolean(combat.duoMode);
+  if (btnModeSolo) {
+    btnModeSolo.classList.toggle('active', !isDuo);
+    btnModeSolo.setAttribute('aria-checked', String(!isDuo));
+  }
+  if (btnModeDuo) {
+    btnModeDuo.classList.toggle('active', isDuo);
+    btnModeDuo.setAttribute('aria-checked', String(isDuo));
+  }
+  const vEl = document.getElementById('app-version');
+  if (vEl && loadedAppVersion) {
+    vEl.textContent = isDuo ? `v${loadedAppVersion} · DUO` : `v${loadedAppVersion}`;
+  }
+}
+
+function selectDuelMode(isDuo) {
+  combat.setDuoMode(isDuo);
+  if (!combat.active) {
+    combat.reset();
+    scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  }
+  syncModeToggleUi();
+  vibrate(10);
+}
+
+btnModeSolo?.addEventListener('click', () => selectDuelMode(false));
+btnModeDuo?.addEventListener('click', () => selectDuelMode(true));
+syncModeToggleUi();
+
+const btnChangelogToggle = document.getElementById('btn-changelog-toggle');
+const changelogDrawer = document.getElementById('changelog-drawer');
+btnChangelogToggle?.addEventListener('click', () => {
+  if (!changelogDrawer) return;
+  const open = changelogDrawer.classList.toggle('hidden') === false;
+  btnChangelogToggle.setAttribute('aria-expanded', String(open));
+});
 
 btnMute.addEventListener('click', () => {
   sound.setMuted(!sound.muted);
   btnMute.textContent = sound.muted ? '🔇' : '🔊';
+});
+
+btnFullscreen?.addEventListener('click', toggleDesktopFullscreen);
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape') return;
+  if (scrollOverlay && !scrollOverlay.classList.contains('hidden')) {
+    scrollOverlay.classList.add('hidden');
+    return;
+  }
+  if (duelPausedInMenu) {
+    resumeDuel();
+  } else if (combat.active && !combat.paused && !combat.finished && !combat.victoryTriggered) {
+    showMenu();
+  }
 });
 
 let heartbeatTimer = 0;
@@ -519,12 +723,13 @@ function updateHud(dt = 0.016) {
   const distress = Math.max(bloodLoss, lowStam * 0.8);
 
   if (bleedVignetteEl) {
+    const spiritFade = Math.max(0, 1 - (combat.spiritT || 0) * 1.4);
     const baseOpacity = bloodLoss > 0.18 ? (bloodLoss - 0.18) * 0.82 : 0;
     const pulse = distress > 0.45 ? Math.sin(performance.now() * 0.0065) * 0.1 * distress : 0;
-    bleedVignetteEl.style.opacity = String(Math.max(0, Math.min(0.85, baseOpacity + pulse)));
+    bleedVignetteEl.style.opacity = String(Math.max(0, Math.min(0.85, (baseOpacity + pulse) * spiritFade)));
   }
 
-  if (!combat.finished && distress > 0.42) {
+  if (!combat.finished && !combat.paused && distress > 0.42) {
     heartbeatTimer -= dt;
     if (heartbeatTimer <= 0) {
       sound.playHeartbeat(distress);
@@ -535,55 +740,140 @@ function updateHud(dt = 0.016) {
   }
 }
 
+let fxHasPixels = false;
+
 function drawFxOverlay(dt, now) {
   const w = window.innerWidth;
   const h = window.innerHeight;
-  fxCtx.clearRect(0, 0, w, h);
 
-  // 1. Subtle steel-glint telegraph (reads the 3D blade windup rather than a loud arcade line)
   const e = combat.enemy;
-  if (combat.active && e.currentAttack && (e.state === 'windup' || e.state === 'strike')) {
-    const atk = e.currentAttack;
-    const t = e.state === 'windup' ? e.stateT : 1;
-    if (t > 0.44) {
-      const cx = w * 0.5;
-      const cy = h * 0.42;
-      const alpha = e.state === 'strike'
-        ? (1 - e.stateT) * 0.45
-        : Math.min(0.42, (t - 0.44) * 0.78);
+  const attacker = (Array.isArray(combat.enemies)
+    ? combat.enemies.find((en) => en && en.state !== 'defeated' && en.currentAttack && (en.state === 'windup' || en.state === 'strike'))
+    : null) || e;
+  const hasTelegraph = Boolean(
+    combat.active && attacker && attacker.currentAttack && (attacker.state === 'windup' || attacker.state === 'strike') &&
+    (attacker.state === 'strike' || attacker.stateT > 0.44)
+  );
+  const hasKunai = Boolean(combat.active && combat.projectiles && combat.projectiles.some((pr) => !pr.deflected));
 
-      fxCtx.save();
-      if (atk.isThrust) {
-        const r = 16 + (1 - Math.min(1, t)) * 22;
-        fxCtx.strokeStyle = `rgba(255, 224, 150, ${alpha})`;
-        fxCtx.lineWidth = 1.6;
-        fxCtx.beginPath();
-        fxCtx.arc(cx, cy, r, 0, Math.PI * 2);
-        fxCtx.stroke();
-      } else {
-        const len = Math.min(w, h) * 0.24;
-        const dx = Math.cos(atk.angle) * len;
-        const dy = Math.sin(atk.angle) * len;
-
-        const grad = fxCtx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
-        grad.addColorStop(0, 'rgba(255, 240, 180, 0)');
-        grad.addColorStop(0.5, `rgba(255, 228, 165, ${alpha})`);
-        grad.addColorStop(1, 'rgba(255, 130, 95, 0)');
-
-        fxCtx.strokeStyle = grad;
-        fxCtx.lineWidth = 2;
-        fxCtx.lineCap = 'round';
-        fxCtx.beginPath();
-        fxCtx.moveTo(cx - dx, cy - dy);
-        fxCtx.lineTo(cx + dx, cy + dy);
-        fxCtx.stroke();
+  // Peripheral flank shimmer when a second active rival circles outside portrait view
+  const flankCues = [];
+  if (combat.active && !combat.finished && Array.isArray(combat.enemies) && combat.enemies.length > 1) {
+    const p = combat.player;
+    const lookYaw = scene.lookYaw || 0;
+    const fwdX = Math.sin(lookYaw);
+    const fwdZ = Math.cos(lookYaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    for (const other of combat.enemies) {
+      if (!other || other === e || other.state === 'defeated') continue;
+      const dx = other.x - p.x;
+      const dz = other.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 0.05) continue;
+      const fwdDot = (dx * fwdX + dz * fwdZ) / d;
+      const sideDot = (dx * rightX + dz * rightZ) / d;
+      if (fwdDot < 0.72 || Math.abs(sideDot) > 0.42) {
+        const offAxis = Math.min(1, Math.max(Math.abs(sideDot), (0.72 - fwdDot) * 0.9));
+        const prox = Math.max(0, Math.min(1, 1 - (d - 1.8) / 4.2));
+        const hot = other.state === 'windup' || other.state === 'strike' || d < 2.95;
+        flankCues.push({
+          side: sideDot >= 0 ? 1 : -1,
+          intensity: Math.max(0.22, offAxis * (0.45 + prox * 0.55)),
+          hot
+        });
       }
+    }
+  }
+  const hasFlankCue = flankCues.length > 0;
+
+  input.pruneTrail(now);
+  const hasTrail = input.trail.length >= 2;
+  const hasFlashes = clashFlashes.length > 0;
+
+  if (!hasTelegraph && !hasKunai && !hasFlankCue && !hasTrail && !hasFlashes) {
+    if (fxHasPixels) {
+      fxCtx.clearRect(0, 0, w, h);
+      fxHasPixels = false;
+    }
+    return;
+  }
+
+  fxCtx.clearRect(0, 0, w, h);
+  fxHasPixels = true;
+
+  // 0. Subtle peripheral edge crescent when a second active rival flanks off-screen
+  if (hasFlankCue) {
+    const pulse = 0.88 + Math.sin(now * 0.008) * 0.12;
+    for (const cue of flankCues) {
+      const ex = cue.side > 0 ? w : 0;
+      const ey = h * 0.44;
+      const rx = Math.min(44, w * 0.11);
+      const ry = h * 0.20;
+      const alpha = Math.min(0.62, cue.intensity * (cue.hot ? 0.58 : 0.38) * pulse);
+      fxCtx.save();
+      fxCtx.translate(ex, ey);
+      fxCtx.scale(1, ry / rx);
+      const grad = fxCtx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+      if (cue.hot) {
+        grad.addColorStop(0, `rgba(236, 108, 68, ${alpha})`);
+        grad.addColorStop(0.55, `rgba(210, 72, 48, ${alpha * 0.42})`);
+        grad.addColorStop(1, 'rgba(180, 48, 36, 0)');
+      } else {
+        grad.addColorStop(0, `rgba(128, 168, 232, ${alpha})`);
+        grad.addColorStop(0.55, `rgba(88, 126, 198, ${alpha * 0.4})`);
+        grad.addColorStop(1, 'rgba(60, 92, 160, 0)');
+      }
+      fxCtx.fillStyle = grad;
+      fxCtx.beginPath();
+      fxCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      fxCtx.fill();
       fxCtx.restore();
     }
   }
 
+  // 1. Subtle steel-glint telegraph anchored on whichever rival is actually swinging!
+  if (hasTelegraph) {
+    const atk = attacker.currentAttack;
+    const t = attacker.state === 'windup' ? attacker.stateT : 1;
+    const hasProj = typeof attacker._screenX === 'number' && typeof attacker._screenY === 'number' && attacker._onScreen !== false;
+    const cx = hasProj ? Math.max(42, Math.min(w - 42, attacker._screenX)) : w * 0.5;
+    const cy = hasProj ? Math.max(80, Math.min(h * 0.72, attacker._screenY)) : h * 0.42;
+    const alpha = attacker.state === 'strike'
+      ? (1 - attacker.stateT) * 0.45
+      : Math.min(0.42, (t - 0.44) * 0.78);
+
+    fxCtx.save();
+    if (atk.isThrust) {
+      const r = 16 + (1 - Math.min(1, t)) * 22;
+      fxCtx.strokeStyle = `rgba(255, 224, 150, ${alpha})`;
+      fxCtx.lineWidth = 1.6;
+      fxCtx.beginPath();
+      fxCtx.arc(cx, cy, r, 0, Math.PI * 2);
+      fxCtx.stroke();
+    } else {
+      const len = Math.min(w, h) * 0.24;
+      const dx = Math.cos(atk.angle) * len;
+      const dy = Math.sin(atk.angle) * len;
+
+      const grad = fxCtx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy);
+      grad.addColorStop(0, 'rgba(255, 240, 180, 0)');
+      grad.addColorStop(0.5, `rgba(255, 228, 165, ${alpha})`);
+      grad.addColorStop(1, 'rgba(255, 130, 95, 0)');
+
+      fxCtx.strokeStyle = grad;
+      fxCtx.lineWidth = 2;
+      fxCtx.lineCap = 'round';
+      fxCtx.beginPath();
+      fxCtx.moveTo(cx - dx, cy - dy);
+      fxCtx.lineTo(cx + dx, cy + dy);
+      fxCtx.stroke();
+    }
+    fxCtx.restore();
+  }
+
   // 1b. Subtle incoming kunai spark cue (fair warning for off-axis back-line throws in Waves 6+)
-  if (combat.active && combat.projectiles && combat.projectiles.length > 0) {
+  if (hasKunai) {
     const p = combat.player;
     const lookYaw = scene.lookYaw || 0;
     const fwdX = Math.sin(lookYaw);
@@ -615,9 +905,8 @@ function drawFxOverlay(dt, now) {
   }
 
   // 2. Player live swipe ink trail
-  input.pruneTrail(now);
   const trail = input.trail;
-  if (trail.length >= 2) {
+  if (hasTrail) {
     fxCtx.save();
     fxCtx.lineCap = 'round';
     fxCtx.lineJoin = 'round';
@@ -671,7 +960,10 @@ function drawFxOverlay(dt, now) {
   fetch('./manifest.json')
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
-      if (data && data.version) el.textContent = `v${data.version}`;
+      if (data && data.version) {
+        loadedAppVersion = data.version;
+        syncModeToggleUi();
+      }
     })
     .catch(() => {});
 })();
@@ -709,6 +1001,17 @@ btnUpdateReload?.addEventListener('click', () => window.location.reload());
 let lastTime = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
+  if (document.hidden) {
+    lastTime = now;
+    return;
+  }
+
+  // Keep active combat & spirit ascent smooth at 60fps; throttle menus/cards to ~8fps and settled overhead orbit to ~15fps
+  const isSettledOrbit = combat.finished && (combat.spiritT || 0) >= 1;
+  const idleOverlay = !combat.active || combat.paused;
+  const minInterval = idleOverlay ? 125 : isSettledOrbit ? 66 : 15.4;
+  if (now - lastTime < minInterval) return;
+
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 

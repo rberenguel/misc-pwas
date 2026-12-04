@@ -1,4 +1,5 @@
 /* --- COURT GEOMETRY & ENTITY RENDERER --- */
+import { getSurfaceConfig } from './surfaces.js';
 
 export const COURT_CELLS = {
   // CPU half (Top)
@@ -26,16 +27,37 @@ export const COURT_CELLS = {
   'c-ply-scn-r': { col: 2, depth: 0, half: 'ply', isCorner: true, isFrontCorner: true, parentId: 'c-ply-sv-r', label: '1P-SCN-R' }
 };
 
-export function getSpeedConfig(speed) {
+export function getSpeedConfig(speed, surfaceKey = 'hard', cardKey = '') {
+  const surface = getSurfaceConfig(surfaceKey);
+  let baseDuration = 620;
+  let timing = 'cubic-bezier(0.2, 0.8, 0.25, 1)';
+
   switch (speed) {
     case 'fast':
-      return { duration: 380, timing: 'cubic-bezier(0.12, 0.85, 0.3, 1)' };
+      baseDuration = 380;
+      timing = 'cubic-bezier(0.12, 0.85, 0.3, 1)';
+      break;
     case 'slow':
-      return { duration: 920, timing: 'cubic-bezier(0.25, 0.85, 0.45, 1)' };
+      baseDuration = 920;
+      timing = 'cubic-bezier(0.25, 0.85, 0.45, 1)';
+      break;
     case 'normal':
     default:
-      return { duration: 620, timing: 'cubic-bezier(0.2, 0.8, 0.25, 1)' };
+      baseDuration = 620;
+      timing = 'cubic-bezier(0.2, 0.8, 0.25, 1)';
+      break;
   }
+
+  let mult = surface.flightDurationMult;
+  if (cardKey === 'control_slice') {
+    // Low-skidding knife slice drives flatter through grass/hard, slows slightly on clay grit
+    mult *= surface.id === 'grass' ? 0.90 : (surface.id === 'clay' ? 1.04 : 0.96);
+  }
+
+  return {
+    duration: Math.round(baseDuration * mult),
+    timing
+  };
 }
 
 export function getCellCenter(id) {
@@ -67,6 +89,25 @@ export function getCourtStageCoords() {
     bottom: c.bottom - s.top,
     width: c.width,
     height: c.height
+  };
+}
+
+export function stageToNormalizedCoords(coords) {
+  if (!coords || typeof coords.x !== 'number' || typeof coords.y !== 'number') return null;
+  const court = getCourtStageCoords();
+  if (!court || court.width <= 0 || court.height <= 0) return null;
+  return {
+    x: (coords.x - court.left) / court.width,
+    y: (coords.y - court.top) / court.height
+  };
+}
+
+export function normalizedToStageCoords(norm) {
+  if (!norm || typeof norm.x !== 'number' || typeof norm.y !== 'number') return null;
+  const court = getCourtStageCoords();
+  return {
+    x: court.left + norm.x * court.width,
+    y: court.top + norm.y * court.height
   };
 }
 
@@ -143,28 +184,6 @@ export function getReboundCoords(landingPos, fromPos, reboundDist = 75) {
     x: landing.x + ux * effectiveDist,
     y: landing.y + uy * effectiveDist
   };
-}
-
-export function getIntermediateCell(currentPosId, targetPosId) {
-  const cur = COURT_CELLS[currentPosId];
-  const tgt = COURT_CELLS[targetPosId];
-  if (!cur || !tgt) return currentPosId;
-
-  const half = cur.half;
-  let nextCol = cur.col;
-  let nextDepth = cur.depth;
-
-  if (cur.col < tgt.col) nextCol = cur.col + 1;
-  else if (cur.col > tgt.col) nextCol = cur.col - 1;
-  else if (cur.depth < tgt.depth) nextDepth = cur.depth + 1;
-  else if (cur.depth > tgt.depth) nextDepth = cur.depth - 1;
-
-  for (const [id, cell] of Object.entries(COURT_CELLS)) {
-    if (cell.half === half && !cell.isCorner && cell.col === nextCol && cell.depth === nextDepth) {
-      return id;
-    }
-  }
-  return currentPosId;
 }
 
 export function triggerNetShake() {
@@ -288,7 +307,8 @@ export function getShotLandingCoords(targetId, cardKey = '', isServe = false, sp
  * Also aligns landingCoords.x if the post-bounce trajectory is clamped by the sideline so
  * (fromCoords -> landingCoords -> strikeCoords) is strictly collinear.
  */
-export function getPostBounceCoords(landingCoords, fromCoords, targetId, cardKey = '', speed = 'normal', spinMomentum = 0) {
+export function getPostBounceCoords(landingCoords, fromCoords, targetId, cardKey = '', speed = 'normal', spinMomentum = 0, surfaceKey = 'hard') {
+  const surface = getSurfaceConfig(surfaceKey);
   const court = getCourtStageCoords();
   const cell = COURT_CELLS[targetId];
   const is1PTarget = Boolean(cell && cell.half === 'ply');
@@ -303,23 +323,25 @@ export function getPostBounceCoords(landingCoords, fromCoords, targetId, cardKey
 
   let carryDist = 38;
   if (cardKey === 'feather_drop') {
-    carryDist = 11;
+    carryDist = 11 * surface.dropCarryMult;
   } else if (cardKey === 'disguised_drop') {
-    carryDist = 15;
+    carryDist = 15 * surface.dropCarryMult;
   } else if (cardKey === 'emergency_slice') {
-    carryDist = 24;
+    carryDist = 24 * surface.postBounceCarryMult;
   } else if (cardKey === 'control_slice') {
-    carryDist = 28;
+    // Low-skidding knife slice bites and drives through the turf (especially lethal on Grass)
+    carryDist = 34 * surface.sliceSkidMult;
   } else if (cardKey === 'moonball_lob' || cardKey === 'heavy_looper') {
-    carryDist = 41;
+    carryDist = 41 * surface.postBounceCarryMult;
   } else if (speed === 'fast') {
-    carryDist = 46;
+    carryDist = 46 * surface.postBounceCarryMult;
   } else if (speed === 'normal') {
-    carryDist = 38;
+    carryDist = 38 * surface.postBounceCarryMult;
   }
 
   if (isDeepCell && spinMomentum !== 0) {
-    carryDist = Math.max(20, carryDist + spinMomentum * 4.5);
+    const spinScale = spinMomentum > 0 ? surface.topspinKickMult : surface.sliceSkidMult;
+    carryDist = Math.max(18, carryDist + spinMomentum * 4.5 * spinScale);
   }
 
   const dx = landing.x - from.x;
@@ -331,8 +353,9 @@ export function getPostBounceCoords(landingCoords, fromCoords, targetId, cardKey
   const rawStrikeY = from.y + dy * t;
 
   const padX = (cell && cell.isCorner) ? 5 : 10;
-  const minTop = (!is1PTarget && isDeepCell) ? (court.top - 14 - Math.max(0, spinMomentum * 3)) : (court.top + 8);
-  const maxBottom = (is1PTarget && isDeepCell) ? (court.bottom + 14 + Math.max(0, spinMomentum * 3)) : (court.bottom - 8);
+  const deepKickPad = Math.max(0, spinMomentum * 3 * surface.topspinKickMult);
+  const minTop = (!is1PTarget && isDeepCell) ? (court.top - 14 - deepKickPad) : (court.top + 8);
+  const maxBottom = (is1PTarget && isDeepCell) ? (court.bottom + 14 + deepKickPad) : (court.bottom - 8);
 
   const strikeX = Math.max(court.left + padX, Math.min(court.right - padX, rawStrikeX));
   const strikeY = Math.max(minTop, Math.min(maxBottom, rawStrikeY));
@@ -592,13 +615,18 @@ export function calculateHitterRecovery(hitter, currentCoords, condition = 'NEUT
   };
 }
 
-export function calculateReachability(receiver, defenderCoords, targetCoords, duration = 620, stamina = 3, condition = 'NEUTRAL', isServe = false, incomingTag = 'RALLY', isCornerTarget = false, momentumPenalty = null) {
+export function calculateReachability(receiver, defenderCoords, targetCoords, duration = 620, stamina = 3, condition = 'NEUTRAL', isServe = false, incomingTag = 'RALLY', isCornerTarget = false, momentumPenalty = null, surfaceKey = 'hard') {
+  const surface = getSurfaceConfig(surfaceKey);
   const distPx = Math.hypot(targetCoords.x - defenderCoords.x, targetCoords.y - defenderCoords.y);
 
   if (isServe) {
-    // Fast serves (flat_serve / t_cannon_serve, duration <= 400) leave a tight reaction window;
-    // serves painted into the T or wide corner beyond maxCoverable result in a clean ACE!
-    const serveMaxCoverable = (duration <= 400) ? 33 : 40;
+    // Fast serves leave a tight reaction window; scaled by surface (Clay expands reach, Grass tightens it)
+    const fastServeCutoff = Math.round(405 * surface.flightDurationMult);
+    const baseServeCoverable = (duration <= fastServeCutoff) ? 33 : 40;
+    const serveMaxCoverable = Math.round(baseServeCoverable * surface.serveAceReachMult);
+    const serveSprintSpeed = 0.24 * surface.sprintSpeedMult;
+    const serveSprintDur = Math.round(distPx / serveSprintSpeed);
+
     if (distPx > serveMaxCoverable) {
       return {
         canReach: false,
@@ -606,7 +634,8 @@ export function calculateReachability(receiver, defenderCoords, targetCoords, du
         distPx: Math.round(distPx),
         maxCoverable: serveMaxCoverable,
         endCoords: targetCoords,
-        sprintDuration: duration,
+        sprintSpeed: serveSprintSpeed,
+        sprintDuration: Math.max(120, Math.min(duration, serveSprintDur)),
         resultingCondition: 'SCRAMBLE'
       };
     }
@@ -617,14 +646,14 @@ export function calculateReachability(receiver, defenderCoords, targetCoords, du
       distPx: Math.round(distPx),
       maxCoverable: serveMaxCoverable,
       endCoords: targetCoords,
-      sprintDuration: duration,
+      sprintSpeed: serveSprintSpeed,
+      sprintDuration: Math.max(110, Math.min(duration, serveSprintDur)),
       resultingCondition: isStretchedServe ? 'SCRAMBLE' : 'IN_POSITION'
     };
   }
 
-  // Base sprint speed in px/ms calibrated so a player at baseline center (~135-175px from corners)
-  // can reach fast corner shots (in scramble) while a player pulled wide (~230-300px) can be passed cleanly.
-  const baseSpeed = 0.48;
+  // Base sprint speed in px/ms scaled by court surface traction
+  const baseSpeed = 0.48 * surface.sprintSpeedMult;
 
   let staminaMod = 1.0;
   if (stamina >= 2) staminaMod = 1.04;
@@ -636,8 +665,11 @@ export function calculateReachability(receiver, defenderCoords, targetCoords, du
   else if (condition === 'OPPORTUNITY') condMod = 1.10;
 
   let momentumMod = 1.0;
-  if (momentumPenalty === 'WRONG_FOOTED') momentumMod = 0.88; // Braking against recovery momentum
-  else if (momentumPenalty === 'WHIPLASH') momentumMod = 0.93; // Alternating side-to-side direction change
+  if (momentumPenalty === 'WRONG_FOOTED') {
+    momentumMod = Math.max(0.76, 1 - 0.12 * surface.momentumPenaltyMult);
+  } else if (momentumPenalty === 'WHIPLASH') {
+    momentumMod = Math.max(0.84, 1 - 0.07 * surface.momentumPenaltyMult);
+  }
 
   const sprintSpeed = baseSpeed * staminaMod * condMod * momentumMod;
   const rawMaxCoverable = duration * sprintSpeed;
@@ -647,13 +679,13 @@ export function calculateReachability(receiver, defenderCoords, targetCoords, du
 
   if (distPx > maxCoverable || incomingTag === 'PUNISH') {
     // Unreachable or Punish Smash: Clean Winner!
-    // Defender actively tracks the ball at full sprint speed toward targetCoords
     return {
       canReach: false,
       isWinner: true,
       distPx: Math.round(distPx),
       maxCoverable: Math.round(maxCoverable),
       endCoords: targetCoords,
+      sprintSpeed,
       sprintDuration,
       resultingCondition: 'SCRAMBLE'
     };
@@ -671,29 +703,398 @@ export function calculateReachability(receiver, defenderCoords, targetCoords, du
     distPx: Math.round(distPx),
     maxCoverable: Math.round(maxCoverable),
     endCoords: targetCoords,
+    sprintSpeed,
     sprintDuration,
     resultingCondition: isStretched ? 'SCRAMBLE' : 'IN_POSITION'
   };
 }
 
-export function moveEntityTo(entityId, cellId, duration = 350, timing = 'ease-out') {
+const activeEntityAnimations = new Map();
+
+export function cancelEntityMovement(entityId) {
+  const anim = activeEntityAnimations.get(entityId);
+  if (anim) {
+    if (anim.rafId) cancelAnimationFrame(anim.rafId);
+    if (anim.timerId) clearTimeout(anim.timerId);
+    activeEntityAnimations.delete(entityId);
+  }
+}
+
+/**
+ * C2-smooth human velocity profile: starts at v=0, accelerates smoothly over `accelFrac`,
+ * cruises at top speed, then decelerates smoothly to v=0 over `decelFrac`.
+ * Returns exact normalized displacement in [0, 1].
+ */
+export function evaluateHumanProgress(u, accelFrac = 0.32, decelFrac = 0.32) {
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+
+  const a = Math.max(0.05, Math.min(0.49, accelFrac));
+  const d = Math.max(0.05, Math.min(0.65, decelFrac));
+  const totalRamp = a + d;
+  const effA = totalRamp > 0.96 ? (a / totalRamp) * 0.96 : a;
+  const effD = totalRamp > 0.96 ? (d / totalRamp) * 0.96 : d;
+  const cruise = 1 - effA - effD;
+  const vMax = 1 / (0.5 * effA + cruise + 0.5 * effD);
+
+  if (u < effA) {
+    return 0.5 * vMax * (u - (effA / Math.PI) * Math.sin((Math.PI * u) / effA));
+  }
+  const distAccel = 0.5 * vMax * effA;
+  if (u <= 1 - effD) {
+    return distAccel + vMax * (u - effA);
+  }
+  const distBeforeDecel = distAccel + vMax * cruise;
+  const w = u - (1 - effD);
+  return distBeforeDecel + 0.5 * vMax * (w + (effD / Math.PI) * Math.sin((Math.PI * w) / effD));
+}
+
+/**
+ * Animates a player/CPU entity using human kinematic acceleration, cruise, braking/sliding,
+ * subtle lateral footwork arc, and optional wrong-footed inertia drift.
+ */
+export function moveEntityTo(entityId, cellId, duration = 350, options = {}) {
   const el = document.getElementById(entityId);
   if (!el || !cellId) return;
-  const coords = getCellCenter(cellId);
-  if (!coords) return;
+  const target = getCellCenter(cellId);
+  if (!target) return;
+
+  cancelEntityMovement(entityId);
+
+  // Backwards compatibility if a CSS timing string was passed as 4th arg
+  const opts = (typeof options === 'string') ? {} : (options || {});
+  const mode = opts.mode || 'sprint'; // 'sprint' | 'slide' | 'recovery' | 'step'
+  const delayMs = Math.max(0, opts.delay || 0);
+  const wrongFootDirX = opts.wrongFootDirX || 0;
+  const isTopHalf = (entityId === 'cpu-entity');
 
   if (duration <= 0) {
     el.style.transition = 'none';
-    el.style.left = `${coords.x}px`;
-    el.style.top = `${coords.y}px`;
-    requestAnimationFrame(() => {
-      el.style.transition = '';
-    });
-  } else {
-    el.style.transition = `left ${duration}ms ${timing}, top ${duration}ms ${timing}`;
-    el.style.left = `${coords.x}px`;
-    el.style.top = `${coords.y}px`;
+    el.style.left = `${target.x}px`;
+    el.style.top = `${target.y}px`;
+    return;
   }
+
+  const startAnimation = () => {
+    // Begin from the entity's actual current on-screen position (smooth mid-stride interruption)
+    const curLeft = parseFloat(el.style.left);
+    const curTop = parseFloat(el.style.top);
+    const startX = Number.isFinite(curLeft) ? curLeft : target.x;
+    const startY = Number.isFinite(curTop) ? curTop : target.y;
+
+    const dx = target.x - startX;
+    const dy = target.y - startY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist < 1.5 && wrongFootDirX === 0) {
+      el.style.transition = 'none';
+      el.style.left = `${target.x}px`;
+      el.style.top = `${target.y}px`;
+      activeEntityAnimations.delete(entityId);
+      return;
+    }
+
+    // Choose human acceleration & deceleration profile by footwork type
+    let accelFrac = 0.32;
+    let decelFrac = 0.30;
+    if (mode === 'slide') {
+      // Explosive burst then long clay slide deceleration
+      accelFrac = 0.22;
+      decelFrac = 0.56;
+    } else if (mode === 'recovery') {
+      // Smooth athletic jog out of follow-through, soft settle into center
+      accelFrac = 0.36;
+      decelFrac = 0.46;
+    } else if (mode === 'step' || dist < 48) {
+      // Quick split-step adjustment and crisp plant
+      accelFrac = 0.38;
+      decelFrac = 0.44;
+    }
+
+    // Subtle organic baseline bow on wide lateral runs (humans arc slightly rather than glide on rails)
+    const lateralArcMag = (mode !== 'recovery' && Math.abs(dx) > 55)
+      ? Math.min(4.5, Math.abs(dx) * 0.024) * (isTopHalf ? -1 : 1)
+      : 0;
+
+    // Wrong-footed momentum carry: brief ~5-8px drift in the old direction before braking and reversing
+    const wrongFootMag = wrongFootDirX !== 0
+      ? wrongFootDirX * Math.min(8.5, Math.max(4.5, dist * 0.055))
+      : 0;
+
+    el.style.transition = 'none';
+    const startTime = performance.now();
+    const animState = { rafId: null, timerId: null };
+    activeEntityAnimations.set(entityId, animState);
+
+    const step = (now) => {
+      const elapsed = now - startTime;
+      const u = Math.min(1, elapsed / duration);
+      const s = evaluateHumanProgress(u, accelFrac, decelFrac);
+
+      let x = startX + dx * s;
+      let y = startY + dy * s;
+
+      // Apply subtle lateral footwork arc
+      if (lateralArcMag !== 0) {
+        y += Math.sin(Math.PI * s) * lateralArcMag;
+      }
+
+      // Apply brief wrong-footed inertia carry & brake at launch (zero at u=0 and u=1)
+      if (wrongFootMag !== 0 && u < 0.85) {
+        const tau = 0.11;
+        const impulse = (u / tau) * Math.exp(1 - u / tau) * (1 - u) * (1 - u);
+        x += wrongFootMag * impulse;
+      }
+
+      el.style.left = `${x.toFixed(2)}px`;
+      el.style.top = `${y.toFixed(2)}px`;
+
+      if (u < 1) {
+        animState.rafId = requestAnimationFrame(step);
+      } else {
+        el.style.left = `${target.x}px`;
+        el.style.top = `${target.y}px`;
+        activeEntityAnimations.delete(entityId);
+      }
+    };
+
+    animState.rafId = requestAnimationFrame(step);
+  };
+
+  if (delayMs > 0) {
+    const animState = { rafId: null, timerId: null };
+    animState.timerId = setTimeout(startAnimation, delayMs);
+    activeEntityAnimations.set(entityId, animState);
+  } else {
+    startAnimation();
+  }
+}
+
+export function clearSurfaceMarks(clearWear = false) {
+  const layer = document.getElementById('surface-marks-layer');
+  if (!layer) return;
+  if (clearWear) {
+    layer.innerHTML = '';
+    return;
+  }
+  // Sweep temporary/per-game marks (clay ball scuffs, clay skids, turf scuffs) while keeping cumulative grass wear canvas
+  layer.querySelectorAll('.clay-ball-mark, .clay-skid-mark, .grass-ball-scuff, .grass-brake-scuff').forEach(el => el.remove());
+}
+
+/**
+ * Accumulates organic Wimbledon-style brown turf wear at a player's footwork location on Grass.
+ * Wear builds gradually across the whole match wherever players serve, rally, and brake.
+ */
+export function recordGrassWear(wearList, stageCoords, weight = 0.14, surfaceKey = 'hard') {
+  const surface = getSurfaceConfig(surfaceKey);
+  if (!surface.grassScuffs || !Array.isArray(wearList) || !stageCoords) return;
+
+  const norm = stageToNormalizedCoords(stageCoords);
+  if (!norm) return;
+
+  // Allow slight wear right behind the baselines (serve/rally stance) within court bounds
+  if (norm.x < -0.06 || norm.x > 1.06 || norm.y < -0.10 || norm.y > 1.10) return;
+
+  // Bucket into a soft organic grid so overlapping steps darken the same turf patch naturally
+  const gx = Math.round(norm.x / 0.038);
+  const gy = Math.round(norm.y / 0.032);
+  const key = `${gx}:${gy}`;
+
+  let spot = wearList.find(s => s.key === key);
+  if (!spot) {
+    spot = {
+      key,
+      x: Math.max(-0.04, Math.min(1.04, norm.x + (Math.random() - 0.5) * 0.014)),
+      y: Math.max(-0.08, Math.min(1.08, norm.y + (Math.random() - 0.5) * 0.012)),
+      r: 0.055 + Math.random() * 0.022,
+      w: 0
+    };
+    wearList.push(spot);
+  }
+
+  spot.w = Math.min(1, spot.w + weight);
+  renderGrassWearLayer(wearList, surfaceKey);
+}
+
+/**
+ * Renders cumulative brown earth wear patches onto a crisp canvas inside #surface-marks-layer.
+ */
+export function renderGrassWearLayer(wearList, surfaceKey = 'hard') {
+  const surface = getSurfaceConfig(surfaceKey);
+  const layer = getSurfaceMarksLayer();
+  if (!layer) return;
+
+  let canvas = document.getElementById('grass-wear-canvas');
+  if (!surface.grassScuffs || !Array.isArray(wearList) || wearList.length === 0) {
+    if (canvas) canvas.remove();
+    return;
+  }
+
+  const stageEl = document.getElementById('court-stage');
+  if (!stageEl) return;
+  const stageRect = stageEl.getBoundingClientRect();
+  const court = getCourtStageCoords();
+  if (stageRect.width <= 0 || stageRect.height <= 0 || court.width <= 0 || court.height <= 0) return;
+
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    canvas.id = 'grass-wear-canvas';
+    layer.prepend(canvas);
+  }
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const targetW = Math.round(stageRect.width * dpr);
+  const targetH = Math.round(stageRect.height * dpr);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+  }
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, stageRect.width, stageRect.height);
+
+  // Clip wear tightly to the grass court + small baseline apron so it stays inside the turf
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(court.left, court.top - 8, court.width, court.height + 16);
+  ctx.clip();
+
+  drawGrassWearSpots(ctx, wearList, court.left, court.top, court.width, court.height);
+  ctx.restore();
+}
+
+/**
+ * Shared renderer for Wimbledon-style worn brown grass patches (used on live court & Match Artifact).
+ */
+export function drawGrassWearSpots(ctx, wearList, courtX, courtY, courtW, courtH) {
+  if (!ctx || !Array.isArray(wearList) || wearList.length === 0) return;
+
+  wearList.forEach(spot => {
+    const w = Math.max(0, Math.min(1, spot.w || 0));
+    if (w < 0.06) return;
+
+    const cx = courtX + spot.x * courtW;
+    const cy = courtY + spot.y * courtH;
+    const radius = (spot.r || 0.062) * courtW * (0.72 + w * 0.45);
+
+    // Gradual progression: pristine green -> subtle olive thinning -> dusty Wimbledon baseline earth
+    const coreAlpha = Math.min(0.54, (w - 0.04) * 0.52);
+    const midAlpha = Math.min(0.30, (w - 0.04) * 0.28);
+
+    const grad = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius);
+    if (w < 0.42) {
+      grad.addColorStop(0, `rgba(114, 96, 52, ${coreAlpha.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(88, 80, 40, ${midAlpha.toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(88, 80, 40, 0)');
+    } else {
+      grad.addColorStop(0, `rgba(116, 84, 48, ${coreAlpha.toFixed(3)})`);
+      grad.addColorStop(0.45, `rgba(130, 100, 56, ${midAlpha.toFixed(3)})`);
+      grad.addColorStop(0.78, `rgba(96, 84, 44, ${(midAlpha * 0.42).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(96, 84, 44, 0)');
+    }
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function getSurfaceMarksLayer() {
+  let layer = document.getElementById('surface-marks-layer');
+  if (!layer) {
+    const stageEl = document.getElementById('court-stage');
+    if (!stageEl) return null;
+    layer = document.createElement('div');
+    layer.id = 'surface-marks-layer';
+    stageEl.appendChild(layer);
+  }
+  return layer;
+}
+
+function trimLayerMarks(layer, selector, maxCount) {
+  const nodes = layer.querySelectorAll(selector);
+  if (nodes.length > maxCount) {
+    for (let i = 0; i < nodes.length - maxCount; i++) {
+      nodes[i].remove();
+    }
+  }
+}
+
+/**
+ * Leaves a persistent surface impact mark on Clay (no persistent ball marks on Grass/Hard).
+ */
+export function spawnPersistentBallMark(pos, fromPos = null, cardKey = '', surfaceKey = 'hard') {
+  const surface = getSurfaceConfig(surfaceKey);
+  if (!surface.persistentBallMarks) return;
+  if (!pos) return;
+
+  const coords = (typeof pos === 'object' && pos !== null && 'x' in pos) ? pos : getCellCenter(pos);
+  if (!coords) return;
+  const layer = getSurfaceMarksLayer();
+  if (!layer) return;
+
+  const from = fromPos
+    ? ((typeof fromPos === 'object' && fromPos !== null && 'x' in fromPos) ? fromPos : getCellCenter(fromPos))
+    : null;
+
+  let angleDeg = 0;
+  if (from) {
+    angleDeg = Math.atan2(coords.y - from.y, coords.x - from.x) * (180 / Math.PI);
+  }
+
+  // Clay ball mark: elongated dug-in red-clay oval with chalky dust rim
+  const isSkidBall = (cardKey === 'control_slice' || cardKey === 'flat_serve' || cardKey === 't_cannon_serve' || cardKey === 'slice_serve' || cardKey === 'inside_out_laser');
+  const isDrop = (cardKey === 'disguised_drop' || cardKey === 'feather_drop');
+  const markLen = isSkidBall ? 15 : (isDrop ? 8 : 11);
+  const markWid = isDrop ? 7 : 6;
+
+  const el = document.createElement('div');
+  el.className = 'clay-ball-mark';
+  el.style.left = `${coords.x}px`;
+  el.style.top = `${coords.y}px`;
+  el.style.width = `${markLen}px`;
+  el.style.height = `${markWid}px`;
+  el.style.transform = `translate(-50%, -50%) rotate(${angleDeg.toFixed(1)}deg)`;
+  layer.appendChild(el);
+  trimLayerMarks(layer, '.clay-ball-mark', 46);
+}
+
+/**
+ * Spawns directional footwork slide / skid marks on Clay.
+ */
+export function spawnSkidMarks(fromPos, toPos, surfaceKey = 'hard', isBrake = false) {
+  const surface = getSurfaceConfig(surfaceKey);
+  if (!surface.skidMarks) return;
+  if (!fromPos || !toPos) return;
+
+  const dx = toPos.x - fromPos.x;
+  const dy = toPos.y - fromPos.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < (isBrake ? 58 : 82)) return;
+
+  const layer = getSurfaceMarksLayer();
+  if (!layer) return;
+
+  const angleDeg = Math.atan2(dy, dx) * (180 / Math.PI);
+
+  // Subtle shoe slide across the final braking stretch
+  const slideLen = Math.min(30, Math.max(14, Math.round(dist * (isBrake ? 0.26 : 0.20))));
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const midX = toPos.x - ux * (slideLen * 0.55);
+  const midY = toPos.y - uy * (slideLen * 0.55);
+
+  const skid = document.createElement('div');
+  skid.className = `clay-skid-mark ${isBrake ? 'hard-brake' : ''}`;
+  skid.style.left = `${midX}px`;
+  skid.style.top = `${midY}px`;
+  skid.style.width = `${slideLen}px`;
+  skid.style.transform = `translate(-50%, -50%) rotate(${angleDeg.toFixed(1)}deg)`;
+  layer.appendChild(skid);
+  trimLayerMarks(layer, '.clay-skid-mark', 14);
 }
 
 export function spawnBounceMark(pos) {
@@ -780,28 +1181,24 @@ export function animateWinnerBall(startCoords, landingCoords, reboundCoords, fli
 
 export function renderEntities(playerPos, cpuPos, ballPos, instantBall = false) {
   if (playerPos) {
+    cancelEntityMovement('player-entity');
     const pCoords = getCellCenter(playerPos);
     const playerEl = document.getElementById('player-entity');
     if (playerEl) {
-      if (instantBall) playerEl.style.transition = 'none';
+      playerEl.style.transition = 'none';
       playerEl.style.left = `${pCoords.x}px`;
       playerEl.style.top = `${pCoords.y}px`;
-      if (instantBall) {
-        requestAnimationFrame(() => { playerEl.style.transition = ''; });
-      }
     }
   }
 
   if (cpuPos) {
+    cancelEntityMovement('cpu-entity');
     const cCoords = getCellCenter(cpuPos);
     const cpuEl = document.getElementById('cpu-entity');
     if (cpuEl) {
-      if (instantBall) cpuEl.style.transition = 'none';
+      cpuEl.style.transition = 'none';
       cpuEl.style.left = `${cCoords.x}px`;
       cpuEl.style.top = `${cCoords.y}px`;
-      if (instantBall) {
-        requestAnimationFrame(() => { cpuEl.style.transition = ''; });
-      }
     }
   }
 

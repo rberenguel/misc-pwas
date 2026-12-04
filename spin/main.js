@@ -5,7 +5,6 @@ import {
   computeNextSpinMomentum
 } from './cards.js';
 import {
-  initAudio,
   toggleAudio,
   playServeHit,
   playRallyHit,
@@ -14,6 +13,28 @@ import {
   playErrorSound,
   playWinnerSound
 } from './audio.js';
+import {
+  getSurfaceFromUrl,
+  getSurfaceConfig,
+  applySurfaceTheme,
+  normalizeSurfaceKey
+} from './surfaces.js';
+import {
+  MATCHES_GAMES_TO_WIN,
+  TOURNAMENT_ROUNDS,
+  generateTournamentDraw,
+  getTournamentRound,
+  getRoundSurface
+} from './opponents.js';
+import {
+  saveGameState,
+  loadSavedSnapshot,
+  getSavedRunSummary,
+  restoreGameStateFromSave,
+  clearSavedGameState,
+  hasSeenTutorial,
+  markTutorialSeen
+} from './storage.js';
 import {
   COURT_CELLS,
   getCellCenter,
@@ -24,7 +45,6 @@ import {
   getNetCoords,
   getOutOfBoundsCoords,
   getReboundCoords,
-  getIntermediateCell,
   getServeReturnPosition,
   getServeReturnCoords,
   getServeSetupPositions,
@@ -37,10 +57,17 @@ import {
   animateBallTo,
   animateWinnerBall,
   spawnBounceMark,
+  spawnPersistentBallMark,
+  spawnSkidMarks,
+  clearSurfaceMarks,
+  recordGrassWear,
+  renderGrassWearLayer,
   getEntityCoords,
   getNearestCell,
   calculateHitterRecovery,
-  calculateReachability
+  calculateReachability,
+  stageToNormalizedCoords,
+  normalizedToStageCoords
 } from './court.js';
 import {
   gameState,
@@ -52,6 +79,7 @@ import {
   drawCpuHand,
   onPlayerCardPlayed,
   onCpuCardPlayed,
+  grantSituationalSmash,
   cleanUpPointHand
 } from './state.js';
 import {
@@ -61,21 +89,27 @@ import {
 import {
   updateUI,
   setFeed,
-  showModal,
   openPostGameDraftModal,
-  openHowToPlayModal
+  openHowToPlayModal,
+  openSplashScreen,
+  openMatchResultModal
 } from './ui.js';
 import {
   recordMatchShot,
-  updateLastShotOutcome,
-  openMatchArtifactModal
+  updateLastShotOutcome
 } from './artifact.js';
+
+let sessionEpoch = 0;
 
 // Setup info / how to play button
 const infoBtn = document.getElementById('info-btn');
 if (infoBtn) {
   infoBtn.addEventListener('click', () => {
-    openHowToPlayModal();
+    openHowToPlayModal(null, {
+      onMainMenu: () => {
+        showSplash();
+      }
+    });
   });
 }
 
@@ -98,11 +132,33 @@ function getLegalServeTarget(server) {
   }
 }
 
+function setPlayerCoords(coords) {
+  gameState.playerCoords = coords;
+  gameState.playerNormCoords = coords ? stageToNormalizedCoords(coords) : null;
+}
+
+function setCpuCoords(coords) {
+  gameState.cpuCoords = coords;
+  gameState.cpuNormCoords = coords ? stageToNormalizedCoords(coords) : null;
+}
+
+function setBallStatePos(pos) {
+  gameState.ballPos = pos;
+  if (pos && typeof pos === 'object' && typeof pos.x === 'number') {
+    gameState.ballNormCoords = stageToNormalizedCoords(pos);
+  } else {
+    gameState.ballNormCoords = null;
+  }
+}
+
 /* --- POINT INITIALIZATION --- */
 export function initPoint(isSecondServe = false) {
+  const epoch = sessionEpoch;
   clearSelection();
   gameState.selectedCardKey = null;
+  gameState.selectedCardIndex = null;
   gameState.cpuRevealedCard = null;
+  gameState.cpuRevealedCardIndex = null;
   gameState.cpuCondition = 'NEUTRAL';
   gameState.cpuStamina = 3;
   gameState.spinMomentum = 0;
@@ -123,6 +179,7 @@ export function initPoint(isSecondServe = false) {
   }
 
   const isDeuce = (gameState.pointsPlayed % 2 === 0);
+  const oppShort = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw).opponent.shortName;
 
   if (gameState.currentServer === '1P') {
     gameState.turn = '1P';
@@ -141,11 +198,12 @@ export function initPoint(isSecondServe = false) {
 
     const setup = getServeSetupPositions('1P', isDeuce);
     gameState.playerPos = setup.playerPos;
-    gameState.playerCoords = setup.playerCoords;
+    setPlayerCoords(setup.playerCoords);
     gameState.cpuPos = setup.cpuPos;
-    gameState.cpuCoords = setup.cpuCoords;
-    gameState.ballPos = setup.ballCoords;
+    setCpuCoords(setup.cpuCoords);
+    setBallStatePos(setup.ballCoords);
     renderEntities(gameState.playerCoords, gameState.cpuCoords, setup.ballCoords, true);
+    saveGameState();
   } else {
     // CPU Serving
     gameState.turn = 'TRANSIT';
@@ -160,18 +218,25 @@ export function initPoint(isSecondServe = false) {
 
     const setup = getServeSetupPositions('CPU', isDeuce);
     gameState.playerPos = setup.playerPos;
-    gameState.playerCoords = setup.playerCoords;
+    setPlayerCoords(setup.playerCoords);
     gameState.cpuPos = setup.cpuPos;
-    gameState.cpuCoords = setup.cpuCoords;
-    gameState.ballPos = setup.ballCoords;
+    setCpuCoords(setup.cpuCoords);
+    setBallStatePos(setup.ballCoords);
     renderEntities(gameState.playerCoords, gameState.cpuCoords, setup.ballCoords, true);
-    setFeed(`CPU Serving...`, "", { record: false });
-    setTimeout(executeCpuServe, 850);
+    setFeed(`${oppShort} serving...`, "", { record: false });
+    saveGameState();
+    setTimeout(() => {
+      if (epoch !== sessionEpoch) return;
+      executeCpuServe();
+    }, 850);
   }
 }
 
-function selectCard(cardKey) {
+function selectCard(cardKey, handIndex = null) {
   gameState.selectedCardKey = cardKey;
+  gameState.selectedCardIndex = (typeof handIndex === 'number')
+    ? handIndex
+    : gameState.playerHand.indexOf(cardKey);
   gameState.previewCornerTarget = false;
   updateUI(selectCard);
   clearTargetHighlights();
@@ -220,6 +285,7 @@ function selectCard(cardKey) {
 
 function clearSelection() {
   gameState.selectedCardKey = null;
+  gameState.selectedCardIndex = null;
   gameState.previewCornerTarget = false;
   clearTargetHighlights();
 }
@@ -272,9 +338,11 @@ function startInFlightMovement(receiver, targetId, ballCoords, duration, isServe
 
   const stamina = (receiver === 'CPU') ? (gameState.cpuStamina ?? 3) : gameState.stamina;
   const condition = (receiver === 'CPU') ? gameState.cpuCondition : gameState.playerCondition;
-  const reach = calculateReachability(receiver, currentCoords, targetInfo.coords, duration, stamina, condition, isServe, incomingTag, isCornerTarget, momentumPenalty);
+  const surface = getSurfaceConfig(gameState.surface);
+  const reach = calculateReachability(receiver, currentCoords, targetInfo.coords, duration, stamina, condition, isServe, incomingTag, isCornerTarget, momentumPenalty, gameState.surface);
 
   console.log(`[DEBUG] Reachability check for ${receiver}:`, {
+    surface: surface.id,
     distPx: reach.distPx,
     maxCoverable: reach.maxCoverable,
     canReach: reach.canReach,
@@ -286,8 +354,12 @@ function startInFlightMovement(receiver, targetId, ballCoords, duration, isServe
     resultingCondition: reach.resultingCondition
   });
 
-  const delay = Math.min(30, Math.round(duration * 0.05));
-  const moveDuration = Math.max(100, duration - delay);
+  // Human reaction / split-step beat before launching into the sprint
+  const reactionDelay = isServe
+    ? Math.min(55, Math.round(duration * 0.10))
+    : (momentumPenalty === 'WRONG_FOOTED'
+      ? Math.min(68, Math.round(duration * 0.11))
+      : Math.min(48, Math.round(duration * 0.08)));
 
   // If reachable, destination is targetInfo.coords (at the ball).
   // If unreachable, defender sprints towards the ball but can only cover maxCoverable distance, staying stranded!
@@ -306,17 +378,56 @@ function startInFlightMovement(receiver, targetId, ballCoords, duration, isServe
     };
   }
 
+  // Velocity-based travel time with human acceleration, top-speed stride, and deceleration/slide
+  const travelDist = Math.hypot(destination.x - currentCoords.x, destination.y - currentCoords.y);
+  const physicalMs = Math.round(travelDist / (reach.sprintSpeed || 0.35));
+  const isHardBrake = Boolean(momentumPenalty || !reach.canReach || (reach.resultingCondition === 'SCRAMBLE' && travelDist >= 72));
+  const isSlideMove = surface.slideFactor > 0 && (travelDist >= 82 || (isHardBrake && travelDist >= 58));
+  const slideTailMs = isSlideMove ? Math.round(physicalMs * surface.slideFactor) : 0;
+  const maxMoveWindow = Math.max(120, Math.round(duration * (isSlideMove ? 1.04 : 0.94)) - reactionDelay);
+  const moveDuration = travelDist < 6
+    ? 95
+    : Math.max(135, Math.min(maxMoveWindow, Math.round(physicalMs * 1.08) + slideTailMs));
+  const moveMode = isSlideMove
+    ? 'slide'
+    : (travelDist < 48 ? 'step' : 'sprint');
+  const wrongFootDirX = (momentumPenalty === 'WRONG_FOOTED')
+    ? recoveryDirX
+    : (momentumPenalty === 'WHIPLASH' ? lastSprintDirX : 0);
+
   if (receiver === 'CPU') {
-    gameState.cpuCoords = destination;
+    setCpuCoords(destination);
     gameState.cpuPos = reach.canReach ? targetInfo.cellId : getNearestCell(destination, 'opp');
   } else {
-    gameState.playerCoords = destination;
+    setPlayerCoords(destination);
     gameState.playerPos = reach.canReach ? targetInfo.cellId : getNearestCell(destination, 'ply');
   }
 
-  setTimeout(() => {
-    moveEntityTo(entityId, destination, moveDuration, 'cubic-bezier(0.25, 0.85, 0.35, 1)');
-  }, delay);
+  moveEntityTo(entityId, destination, moveDuration, {
+    mode: moveMode,
+    delay: reactionDelay,
+    wrongFootDirX
+  });
+
+  if (isSlideMove || (surface.grassScuffs && isHardBrake)) {
+    const skidDelay = reactionDelay + Math.round(moveDuration * 0.48);
+    const startSnap = { x: currentCoords.x, y: currentCoords.y };
+    const endSnap = { x: destination.x, y: destination.y };
+    const surfaceSnap = gameState.surface;
+    setTimeout(() => {
+      spawnSkidMarks(startSnap, endSnap, surfaceSnap, isHardBrake);
+    }, skidDelay);
+  }
+
+  // Wimbledon-style gradual cumulative turf wear where players plant and brake on Grass
+  if (surface.grassScuffs) {
+    const wearWeight = isHardBrake ? 0.055 : (travelDist >= 40 ? 0.032 : 0.018);
+    const destSnap = { x: destination.x, y: destination.y };
+    const surfaceSnap = gameState.surface;
+    setTimeout(() => {
+      recordGrassWear(gameState.grassWear, destSnap, wearWeight, surfaceSnap);
+    }, reactionDelay + Math.round(moveDuration * 0.78));
+  }
 
   return reach;
 }
@@ -329,8 +440,13 @@ function startHitterRecovery(hitter, cardTag = 'RALLY', cardKey = '', condition 
     || getEntityCoords(entityId)
     || getCellCenter(is1P ? gameState.playerPos : gameState.cpuPos);
 
+  const surface = getSurfaceConfig(gameState.surface);
   const recovery = calculateHitterRecovery(hitter, currentCoords, condition, cardTag, cardKey);
-  const recoveryDuration = Math.round(shotDuration * 0.75);
+  const recDist = Math.hypot(recovery.coords.x - currentCoords.x, recovery.coords.y - currentCoords.y);
+  const recoverySpeed = 0.34 * surface.sprintSpeedMult;
+  const recoveryDuration = recDist < 6
+    ? 90
+    : Math.max(120, Math.min(Math.round(shotDuration * 0.82), Math.round(recDist / recoverySpeed)));
   const recoveredCell = getNearestCell(recovery.coords, is1P ? 'ply' : 'opp');
   const recDx = recovery.coords.x - currentCoords.x;
   const recoveryDirX = Math.abs(recDx) > 18 ? Math.sign(recDx) : 0;
@@ -345,18 +461,33 @@ function startHitterRecovery(hitter, cardTag = 'RALLY', cardKey = '', condition 
   });
 
   if (is1P) {
-    gameState.playerCoords = recovery.coords;
+    setPlayerCoords(recovery.coords);
     gameState.playerPos = recoveredCell;
     gameState.playerRecoveryDirX = recoveryDirX;
   } else {
-    gameState.cpuCoords = recovery.coords;
+    setCpuCoords(recovery.coords);
     gameState.cpuPos = recoveredCell;
     gameState.cpuRecoveryDirX = recoveryDirX;
   }
 
-  setTimeout(() => {
-    moveEntityTo(entityId, recovery.coords, recoveryDuration, 'ease-out');
-  }, 40);
+  const recoveryDelay = 85; // Natural follow-through pause before pushing off to recover
+  moveEntityTo(entityId, recovery.coords, recoveryDuration, {
+    mode: 'recovery',
+    delay: recoveryDelay
+  });
+
+  // Subtle turf wear on Grass at baseline recovery stance and serve push-off
+  if (surface.grassScuffs) {
+    const startSnap = { x: currentCoords.x, y: currentCoords.y };
+    const recSnap = { x: recovery.coords.x, y: recovery.coords.y };
+    const surfaceSnap = gameState.surface;
+    if (cardTag === 'SERVE') {
+      recordGrassWear(gameState.grassWear, startSnap, 0.024, surfaceSnap);
+    }
+    setTimeout(() => {
+      recordGrassWear(gameState.grassWear, recSnap, 0.020, surfaceSnap);
+    }, recoveryDelay + recoveryDuration);
+  }
 }
 
 /* --- 1P SHOT EXECUTION --- */
@@ -365,6 +496,7 @@ function executePlayerShot(targetId) {
   if (!card) return;
 
   const selectedKey = gameState.selectedCardKey;
+  const selectedIdx = gameState.selectedCardIndex;
   gameState.previewCornerTarget = false;
   clearTargetHighlights();
   gameState.turn = 'TRANSIT';
@@ -376,6 +508,7 @@ function executePlayerShot(targetId) {
   const copyCount = getPlayerCardCopyCount(selectedKey);
   const isFrontCorner = Boolean(COURT_CELLS[targetId]?.isFrontCorner);
   const nuanceContext = {
+    surface: gameState.surface || 'hard',
     distanceMoved: gameState.distanceMoved,
     incomingSpeed: gameState.lastShotSpeed,
     rallyLength: gameState.rallyLength,
@@ -399,7 +532,7 @@ function executePlayerShot(targetId) {
   const roll = Math.random();
   if (roll > dynamicAcc.accuracy) {
     // Shot execution failure
-    onPlayerCardPlayed(selectedKey);
+    onPlayerCardPlayed(selectedKey, selectedIdx);
     updateUI(selectCard);
 
     if (isServe) playServeHit(); else playRallyHit(card.speed === 'fast');
@@ -467,9 +600,10 @@ function executePlayerShot(targetId) {
         to: outCoords,
         outcome: isServe ? 'fault' : 'error'
       });
-      const speedCfg = getSpeedConfig(card.speed);
+      const speedCfg = getSpeedConfig(card.speed, gameState.surface, selectedKey);
       animateBallTo(outCoords, speedCfg.duration, speedCfg.timing, () => {
         spawnBounceMark(outCoords);
+        spawnPersistentBallMark(outCoords, ballStart, selectedKey, gameState.surface);
         playBounce();
         playErrorSound();
         if (isServe) {
@@ -491,9 +625,9 @@ function executePlayerShot(targetId) {
   }
 
   // Shot succeeded: update accumulated spin momentum
-  onPlayerCardPlayed(selectedKey);
-  gameState.spinMomentum = computeNextSpinMomentum(incomingSpin, selectedKey);
-  const speedCfg = getSpeedConfig(card.speed);
+  onPlayerCardPlayed(selectedKey, selectedIdx);
+  gameState.spinMomentum = computeNextSpinMomentum(incomingSpin, selectedKey, gameState.surface);
+  const speedCfg = getSpeedConfig(card.speed, gameState.surface, selectedKey);
 
   if (isServe) {
     playServeHit();
@@ -503,7 +637,7 @@ function executePlayerShot(targetId) {
   triggerStrokeArc('player-entity', gameState.playerStrokeWing || 'FOREHAND');
 
   setFeed(`1P: ${card.name} ──► ${targetId.replace('c-opp-', '').toUpperCase()}`, `Speed: ${card.speed.toUpperCase()}`);
-  gameState.ballPos = targetId;
+  setBallStatePos(targetId);
   updateUI(selectCard);
 
   // Measure initial distance before in-flight tracking
@@ -535,18 +669,19 @@ function executePlayerShot(targetId) {
     });
 
     animateWinnerBall(ballStart, landingCoords, endCoords, speedCfg.duration, () => {
+      spawnPersistentBallMark(landingCoords, ballStart, card.id, gameState.surface);
       playBounce();
     }, () => {
       const servePressureDist = (card.id === 'slice_serve' || card.id === 't_cannon_serve' || card.id === 'kick_twist_serve') ? 1 : 0;
-      resolveShotArrival('CPU', serveReturn.cellId, card.speed, card.tag, servePressureDist, initialPosId, reach, shotVector, true);
+      resolveShotArrival('CPU', serveReturn.cellId, card.speed, card.tag, servePressureDist, initialPosId, reach, shotVector, true, card.id);
     });
     return;
   }
 
-  const isSmashSetup = (card.tag === 'RESET' || card.tag === 'DEFENSE' || (curCell && curCell.depth === 0 && card.speed !== 'fast'));
+  const isSmashSetup = (card.tag === 'RESET' || card.tag === 'DEFENSE' || (curCell && curCell.depth === 0 && card.speed !== 'fast' && card.id !== 'control_slice'));
   const strikeCoords = isSmashSetup
     ? landingCoords
-    : getPostBounceCoords(landingCoords, ballStart, targetId, card.id, card.speed, gameState.spinMomentum);
+    : getPostBounceCoords(landingCoords, ballStart, targetId, card.id, card.speed, gameState.spinMomentum, gameState.surface);
   const shotVector = { from: ballStart, to: strikeCoords };
 
   // In-flight movement with real reachability check toward the strike point (post-bounce except for smashes)
@@ -572,21 +707,23 @@ function executePlayerShot(targetId) {
     // Unreturnable Winner: Single smooth continuous flight -> bounce -> rebound (NO PAUSE!)
     const reboundCoords = getReboundCoords(landingCoords, ballStart, 75);
     animateWinnerBall(ballStart, landingCoords, reboundCoords, speedCfg.duration, () => {
+      spawnPersistentBallMark(landingCoords, ballStart, card.id, gameState.surface);
       playBounce();
     }, () => {
-      resolveShotArrival('CPU', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true);
+      resolveShotArrival('CPU', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true, card.id);
     });
   } else if (isSmashSetup) {
     // Smash setup: receiver intercepts right on the bounce/high point
     animateBallTo(landingCoords, speedCfg.duration, speedCfg.timing, () => {
-      resolveShotArrival('CPU', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, false);
+      resolveShotArrival('CPU', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, false, card.id);
     });
   } else {
     // Standard rally shot: bounces at landingCoords then rises/decelerates to strikeCoords where receiver hits it
     animateWinnerBall(ballStart, landingCoords, strikeCoords, speedCfg.duration, () => {
+      spawnPersistentBallMark(landingCoords, ballStart, card.id, gameState.surface);
       playBounce();
     }, () => {
-      resolveShotArrival('CPU', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true);
+      resolveShotArrival('CPU', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true, card.id);
     });
   }
 }
@@ -603,19 +740,22 @@ function executeCpuServe() {
 
   const ballStart = getEntityCoords('ball-entity') || gameState.cpuCoords || getCellCenter(gameState.cpuPos);
 
+  const oppSkillMod = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw).opponent.skillMod || 0;
   const nuanceContext = {
+    surface: gameState.surface || 'hard',
     distanceMoved: 0,
     incomingSpeed: 'normal',
     rallyLength: 0,
     stamina: preShotStamina,
     playerCondition: 'SERVE',
     isServe: true,
-    serveAttempt: gameState.serveAttempt
+    serveAttempt: gameState.serveAttempt,
+    skillMod: oppSkillMod
   };
   const dynamicAcc = calculateDynamicAccuracy(chosenKey, nuanceContext);
 
   if (Math.random() > dynamicAcc.accuracy) {
-    onCpuCardPlayed(chosenKey);
+    onCpuCardPlayed(chosenKey, gameState.cpuRevealedCardIndex);
     playServeHit();
     triggerStrokeArc('cpu-entity', 'FOREHAND');
     const errRand = Math.random();
@@ -661,9 +801,10 @@ function executeCpuServe() {
         to: outCoords,
         outcome: 'fault'
       });
-      const speedCfg = getSpeedConfig(card.speed);
+      const speedCfg = getSpeedConfig(card.speed, gameState.surface, chosenKey);
       animateBallTo(outCoords, speedCfg.duration, speedCfg.timing, () => {
         spawnBounceMark(outCoords);
+        spawnPersistentBallMark(outCoords, ballStart, chosenKey, gameState.surface);
         playBounce();
         playErrorSound();
         if (gameState.serveAttempt === 1) {
@@ -680,13 +821,13 @@ function executeCpuServe() {
   }
 
   // Shot succeeded
-  onCpuCardPlayed(chosenKey);
-  gameState.spinMomentum = computeNextSpinMomentum(0, chosenKey);
+  onCpuCardPlayed(chosenKey, gameState.cpuRevealedCardIndex);
+  gameState.spinMomentum = computeNextSpinMomentum(0, chosenKey, gameState.surface);
   playServeHit();
   triggerStrokeArc('cpu-entity', 'FOREHAND');
-  const speedCfg = getSpeedConfig(card.speed);
+  const speedCfg = getSpeedConfig(card.speed, gameState.surface, chosenKey);
   setFeed(`CPU: ${card.name} ──► ${targetId.replace('c-ply-', '').toUpperCase()}`, "Incoming serve!");
-  gameState.ballPos = targetId;
+  setBallStatePos(targetId);
 
   const initialPosId = gameState.playerPos;
   const landingCoords = getShotLandingCoords(targetId, chosenKey, true, gameState.spinMomentum);
@@ -716,10 +857,11 @@ function executeCpuServe() {
 
   // Animate serve through service-box bounce to baseline return spot (or past baseline on an Ace)
   animateWinnerBall(ballStart, landingCoords, endCoords, speedCfg.duration, () => {
+    spawnPersistentBallMark(landingCoords, ballStart, chosenKey, gameState.surface);
     playBounce();
   }, () => {
     const servePressureDist = (chosenKey === 'slice_serve' || chosenKey === 't_cannon_serve') ? 1 : 0;
-    resolveShotArrival('1P', serveReturn.cellId, card.speed, 'SERVE', servePressureDist, initialPosId, reach, shotVector, true);
+    resolveShotArrival('1P', serveReturn.cellId, card.speed, 'SERVE', servePressureDist, initialPosId, reach, shotVector, true, chosenKey);
   });
 }
 
@@ -735,7 +877,9 @@ function executeCpuRally() {
 
   updateUI(selectCard);
 
+  const oppSkillMod = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw).opponent.skillMod || 0;
   const nuanceContext = {
+    surface: gameState.surface || 'hard',
     distanceMoved: gameState.distanceMoved,
     incomingSpeed: gameState.lastShotSpeed,
     rallyLength: gameState.rallyLength,
@@ -745,7 +889,8 @@ function executeCpuRally() {
     strokeWing: gameState.cpuStrokeWing || 'FOREHAND',
     isCornerTarget,
     spinMomentum: incomingSpin,
-    momentumPenalty: gameState.cpuMomentumPenalty || null
+    momentumPenalty: gameState.cpuMomentumPenalty || null,
+    skillMod: oppSkillMod
   };
   const dynamicAcc = calculateDynamicAccuracy(validKey, nuanceContext);
 
@@ -754,7 +899,7 @@ function executeCpuRally() {
   const ballStart = getEntityCoords('ball-entity') || gameState.cpuCoords || getCellCenter(gameState.cpuPos);
 
   if (Math.random() > dynamicAcc.accuracy) {
-    onCpuCardPlayed(validKey);
+    onCpuCardPlayed(validKey, gameState.cpuRevealedCardIndex);
     playRallyHit(card.speed === 'fast');
     triggerStrokeArc('cpu-entity', gameState.cpuStrokeWing || 'FOREHAND');
     const errRand = Math.random();
@@ -806,9 +951,10 @@ function executeCpuRally() {
         to: outCoords,
         outcome: 'error'
       });
-      const speedCfg = getSpeedConfig(card.speed);
+      const speedCfg = getSpeedConfig(card.speed, gameState.surface, validKey);
       animateBallTo(outCoords, speedCfg.duration, speedCfg.timing, () => {
         spawnBounceMark(outCoords);
+        spawnPersistentBallMark(outCoords, ballStart, validKey, gameState.surface);
         playBounce();
         playErrorSound();
         setFeed("CPU OUT!", errorType === 'long' ? `CPU ${card.name} long past baseline! Point to 1P.` : `CPU ${card.name} sprayed wide! Point to 1P.`);
@@ -819,13 +965,13 @@ function executeCpuRally() {
   }
 
   // Shot succeeded: update accumulated spin momentum
-  onCpuCardPlayed(validKey);
-  gameState.spinMomentum = computeNextSpinMomentum(incomingSpin, validKey);
+  onCpuCardPlayed(validKey, gameState.cpuRevealedCardIndex);
+  gameState.spinMomentum = computeNextSpinMomentum(incomingSpin, validKey, gameState.surface);
   playRallyHit(card.speed === 'fast');
   triggerStrokeArc('cpu-entity', gameState.cpuStrokeWing || 'FOREHAND');
-  const speedCfg = getSpeedConfig(card.speed);
+  const speedCfg = getSpeedConfig(card.speed, gameState.surface, validKey);
   setFeed(`CPU: ${card.name} ──► ${targetId.replace('c-ply-', '').toUpperCase()}`, `Speed: ${card.speed.toUpperCase()}`);
-  gameState.ballPos = targetId;
+  setBallStatePos(targetId);
 
   // Measure initial distance before in-flight tracking
   const initialPosId = gameState.playerPos;
@@ -834,10 +980,10 @@ function executeCpuRally() {
   const initialDist = Math.abs(tgtCell.col - curCell.col) + Math.abs(tgtCell.depth - curCell.depth);
 
   const landingCoords = getShotLandingCoords(targetId, validKey, false, gameState.spinMomentum);
-  const isSmashSetup = (card.tag === 'RESET' || card.tag === 'DEFENSE' || (curCell && curCell.depth === 0 && card.speed !== 'fast'));
+  const isSmashSetup = (card.tag === 'RESET' || card.tag === 'DEFENSE' || (curCell && curCell.depth === 0 && card.speed !== 'fast' && validKey !== 'control_slice'));
   const strikeCoords = isSmashSetup
     ? landingCoords
-    : getPostBounceCoords(landingCoords, ballStart, targetId, validKey, card.speed, gameState.spinMomentum);
+    : getPostBounceCoords(landingCoords, ballStart, targetId, validKey, card.speed, gameState.spinMomentum, gameState.surface);
   const shotVector = { from: ballStart, to: strikeCoords };
 
   // Trigger player movement toward the post-bounce strike point (or bounce point on smash setups)
@@ -863,25 +1009,27 @@ function executeCpuRally() {
   if (isWinnerShot) {
     const reboundCoords = getReboundCoords(landingCoords, ballStart, 75);
     animateWinnerBall(ballStart, landingCoords, reboundCoords, speedCfg.duration, () => {
+      spawnPersistentBallMark(landingCoords, ballStart, validKey, gameState.surface);
       playBounce();
     }, () => {
-      resolveShotArrival('1P', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true);
+      resolveShotArrival('1P', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true, validKey);
     });
   } else if (isSmashSetup) {
     animateBallTo(landingCoords, speedCfg.duration, speedCfg.timing, () => {
-      resolveShotArrival('1P', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, false);
+      resolveShotArrival('1P', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, false, validKey);
     });
   } else {
     animateWinnerBall(ballStart, landingCoords, strikeCoords, speedCfg.duration, () => {
+      spawnPersistentBallMark(landingCoords, ballStart, validKey, gameState.surface);
       playBounce();
     }, () => {
-      resolveShotArrival('1P', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true);
+      resolveShotArrival('1P', targetId, card.speed, card.tag, initialDist, initialPosId, reach, shotVector, true, validKey);
     });
   }
 }
 
 /* --- ARRIVAL, REACHABILITY & WINNER ENGINE --- */
-function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialDist, initialPosId, reachResult, shotVector, alreadyRebounded = false) {
+function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialDist, initialPosId, reachResult, shotVector, alreadyRebounded = false, incomingCardKey = '') {
   const currentPosId = receiver === 'CPU' ? gameState.cpuPos : gameState.playerPos;
   const rec = COURT_CELLS[initialPosId || currentPosId];
   const tgt = COURT_CELLS[targetId];
@@ -914,10 +1062,10 @@ function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialD
     const defPos = getEntityCoords(defEntity);
     if (defPos) {
       if (receiver === 'CPU') {
-        gameState.cpuCoords = defPos;
+        setCpuCoords(defPos);
         gameState.cpuPos = getNearestCell(defPos, 'opp');
       } else {
-        gameState.playerCoords = defPos;
+        setPlayerCoords(defPos);
         gameState.playerPos = getNearestCell(defPos, 'ply');
       }
     }
@@ -930,7 +1078,9 @@ function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialD
       setFeed("CLEAN WINNER!", `${winner} hit an unreturnable winner${isCornerTarget ? ' into the corner pocket' : ' past the court'}!`);
     }
 
+    const epoch = sessionEpoch;
     setTimeout(() => {
+      if (epoch !== sessionEpoch) return;
       registerPointWin(winner, isServe ? "Ace." : "Unreturnable winner.");
     }, 450);
     return;
@@ -941,10 +1091,14 @@ function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialD
   gameState.lastShotSpeed = shotSpeed;
   gameState.lastShotTag = incomingTag;
   gameState.distanceMoved = dist;
+  if (shotVector && shotVector.to) {
+    setBallStatePos(shotVector.to);
+  }
 
   if (!alreadyRebounded) {
     if (shotVector && shotVector.to) {
       spawnBounceMark(shotVector.to);
+      spawnPersistentBallMark(shotVector.to, shotVector.from, incomingCardKey, gameState.surface);
     }
     playBounce();
   }
@@ -962,19 +1116,23 @@ function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialD
 
   const wasAtNet = Boolean(COURT_CELLS[initialPosId]?.depth === 0);
   const isHighBall = (incomingTag === 'RESET' || incomingTag === 'DEFENSE');
-  const isNetSmashSetup = !isServe && !isScramble && wasAtNet && shotSpeed !== 'fast';
+  const isNetSmashSetup = !isServe && !isScramble && wasAtNet && shotSpeed !== 'fast' && incomingCardKey !== 'control_slice';
   const isOpportunity = !isServe && (isHighBall || isNetSmashSetup);
 
   if (receiver === 'CPU') {
     gameState.cpuPos = resolvedCellId;
     gameState.cpuCondition = isOpportunity ? 'OPPORTUNITY' : (isScramble ? 'SCRAMBLE' : 'IN_POSITION');
-    gameState.cpuStamina = Math.max(1, (isScramble ? 2 : 3) - cornerStaminaPenalty(cornerStaminaTax));
+    gameState.cpuStamina = Math.max(1, (isScramble ? 2 : 3) - cornerStaminaTax);
     drawCpuHand(false);
     const isCpuAtNet = Boolean(COURT_CELLS[gameState.cpuPos]?.depth === 0);
-    if ((isOpportunity || (isCpuAtNet && !isScramble)) && !gameState.cpuHand.includes('smash_winner')) {
-      gameState.cpuHand[1] = 'smash_winner';
+    if (isOpportunity || (isCpuAtNet && !isScramble)) {
+      grantSituationalSmash('CPU');
     }
-    setTimeout(executeCpuRally, 180);
+    const epoch = sessionEpoch;
+    setTimeout(() => {
+      if (epoch !== sessionEpoch) return;
+      executeCpuRally();
+    }, 180);
   } else {
     // 1P Receives
     gameState.playerPos = resolvedCellId;
@@ -994,10 +1152,6 @@ function resolveShotArrival(receiver, targetId, shotSpeed, incomingTag, initialD
   }
 }
 
-function cornerStaminaPenalty(tax) {
-  return tax || 0;
-}
-
 function enterPlayerTurn(state, stamina, distanceMoved, incomingSpeed, incomingTag) {
   console.log('[DEBUG] enterPlayerTurn called:', { state, stamina, distanceMoved, incomingSpeed });
   gameState.turn = '1P';
@@ -1012,15 +1166,62 @@ function enterPlayerTurn(state, stamina, distanceMoved, incomingSpeed, incomingT
 
   // If in opportunity state or positioned at the net (non-scramble), ensure smash_winner is in hand
   const isPlayerAtNet = Boolean(COURT_CELLS[gameState.playerPos]?.depth === 0);
-  if ((state === 'OPPORTUNITY' || (isPlayerAtNet && state !== 'SCRAMBLE')) && !gameState.playerHand.includes('smash_winner')) {
-    gameState.playerHand[1] = 'smash_winner';
+  if (state === 'OPPORTUNITY' || (isPlayerAtNet && state !== 'SCRAMBLE')) {
+    grantSituationalSmash('1P');
   }
 
   updateUI(selectCard);
+  saveGameState();
 }
 
-/* --- SCORING & SET ROTATION --- */
+/* --- TOURNAMENT & MATCH LIFECYCLE --- */
+function resetMatchForRound(roundIndex, { keepPlayerMasterDeck = true } = {}) {
+  gameState.tournamentRound = Math.max(0, Math.min(TOURNAMENT_ROUNDS.length - 1, roundIndex || 0));
+  gameState.surface = getRoundSurface(gameState.tournamentMode, gameState.tournamentRound);
+  applySurfaceTheme(gameState.surface);
+
+  gameState.playerScore = 0;
+  gameState.cpuScore = 0;
+  gameState.playerGames = 0;
+  gameState.cpuGames = 0;
+  gameState.pointsPlayed = 0;
+  gameState.currentServer = 'CPU';
+  gameState.serveAttempt = 1;
+  gameState.turn = 'TRANSIT';
+  gameState.gameTrail = [];
+  gameState.matchShots = [];
+  // In a Grass tournament, turf wear accumulates across rounds (QF fresh -> FINAL worn baselines!)
+  const preserveGrassAcrossRounds = (gameState.tournamentMode === 'grass' && gameState.tournamentRound > 0 && keepPlayerMasterDeck);
+  if (!preserveGrassAcrossRounds) {
+    gameState.grassWear = [];
+  }
+  gameState.matchStats = {
+    playerAces: 0,
+    cpuAces: 0,
+    playerWinners: 0,
+    cpuWinners: 0,
+    playerErrors: 0,
+    cpuErrors: 0,
+    longestRally: 0,
+    totalShots: 0
+  };
+
+  clearSurfaceMarks(!preserveGrassAcrossRounds);
+  if (preserveGrassAcrossRounds) {
+    renderGrassWearLayer(gameState.grassWear, gameState.surface);
+  }
+  if (!keepPlayerMasterDeck) {
+    resetPlayerDecks();
+  }
+  refreshDecksForNewGame();
+}
+
+/* --- SCORING & SET ROTATION (FIRST TO 3 GAMES, NORMAL ADVANTAGE) --- */
 function registerPointWin(winner, reason = "") {
+  const epoch = sessionEpoch;
+  const roundInfo = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw);
+  const oppShort = roundInfo.opponent.shortName;
+
   if (winner === '1P') {
     gameState.playerScore++;
   } else {
@@ -1040,17 +1241,89 @@ function registerPointWin(winner, reason = "") {
       gameState.cpuGames = (gameState.cpuGames || 0) + 1;
     }
 
+    const isMatchWon = (gameState.playerGames >= MATCHES_GAMES_TO_WIN || gameState.cpuGames >= MATCHES_GAMES_TO_WIN);
+
     gameState.turn = 'OVER';
-    setFeed(pWon ? "GAME TO 1P!" : "GAME TO CPU!", `${reason} Preparing deck tweak...`);
+    setFeed(
+      isMatchWon
+        ? (pWon ? `MATCH TO 1P!` : `MATCH TO ${oppShort}!`)
+        : (pWon ? `GAME TO 1P!` : `GAME TO ${oppShort}!`),
+      isMatchWon ? `${reason} (${gameState.playerGames}-${gameState.cpuGames})` : `${reason} Preparing deck tweak...`
+    );
     updateUI();
 
+    if (isMatchWon) {
+      const roundIdx = gameState.tournamentRound || 0;
+      const isChampion = pWon && (roundIdx >= TOURNAMENT_ROUNDS.length - 1);
+
+      if (!Array.isArray(gameState.tournamentHistory)) gameState.tournamentHistory = [];
+      const existingIdx = gameState.tournamentHistory.findIndex(h => h.roundIndex === roundIdx);
+      const record = {
+        roundIndex: roundIdx,
+        roundCode: roundInfo.code,
+        opponentName: roundInfo.opponent.name,
+        surface: gameState.surface,
+        playerGames: gameState.playerGames,
+        cpuGames: gameState.cpuGames,
+        won: pWon
+      };
+      if (existingIdx >= 0) gameState.tournamentHistory[existingIdx] = record;
+      else gameState.tournamentHistory.push(record);
+
+      if (isChampion) {
+        clearSavedGameState();
+      } else {
+        saveGameState();
+      }
+
+      setTimeout(() => {
+        if (epoch !== sessionEpoch) return;
+        openMatchResultModal({
+          pWon,
+          isChampion,
+          reason,
+          onNextRound: () => {
+            openPostGameDraftModal(true, reason, (draftRes) => {
+              sessionEpoch++;
+              resetMatchForRound(roundIdx + 1, { keepPlayerMasterDeck: true });
+              saveGameState();
+              initPoint();
+              if (draftRes && draftRes.swapped) {
+                const addedName = CARD_LIBRARY[draftRes.added]?.name || draftRes.added;
+                const removedName = CARD_LIBRARY[draftRes.removed]?.name || draftRes.removed;
+                setFeed(
+                  `DECK UPDATED: +${addedName.toUpperCase()} (×${draftRes.newCopyCount})`,
+                  `Replaced ${removedName} · ${getTournamentRound(gameState.tournamentRound, gameState.tournamentDraw).code} starting`
+                );
+              }
+            });
+          },
+          onRematch: () => {
+            sessionEpoch++;
+            resetMatchForRound(roundIdx, { keepPlayerMasterDeck: true });
+            saveGameState();
+            initPoint();
+          },
+          onNewTournament: () => {
+            clearSavedGameState();
+            showSplash();
+          }
+        });
+      }, 650);
+      return;
+    }
+
+    saveGameState();
     setTimeout(() => {
+      if (epoch !== sessionEpoch) return;
       openPostGameDraftModal(pWon, reason, (draftRes) => {
         gameState.playerScore = 0;
         gameState.cpuScore = 0;
         gameState.pointsPlayed = 0;
         gameState.currentServer = gameState.currentServer === '1P' ? 'CPU' : '1P';
+        clearSurfaceMarks(false);
         refreshDecksForNewGame();
+        saveGameState();
         initPoint();
         if (draftRes && draftRes.swapped) {
           const addedName = CARD_LIBRARY[draftRes.added]?.name || draftRes.added;
@@ -1065,21 +1338,166 @@ function registerPointWin(winner, reason = "") {
     return;
   }
 
-  setFeed(winner === '1P' ? "POINT TO 1P" : "POINT TO CPU", reason);
+  setFeed(winner === '1P' ? "POINT TO 1P" : `POINT TO ${oppShort}`, reason);
   updateUI();
+  saveGameState();
 
   setTimeout(() => {
+    if (epoch !== sessionEpoch) return;
     initPoint();
   }, 1100);
+}
+
+// Surface helper for live switching via URL (?surface=clay|grass|hard) or console window.surface('clay')
+export function setActiveSurface(surfaceKey) {
+  const key = normalizeSurfaceKey(surfaceKey);
+  gameState.surface = key;
+  applySurfaceTheme(key);
+  clearSurfaceMarks(true);
+  renderGrassWearLayer(gameState.grassWear, key);
+  updateUI(selectCard);
+  console.log(`[DEBUG] Court surface set to: ${key.toUpperCase()}`);
+  return key;
+}
+
+if (typeof window !== 'undefined') {
+  window.surface = setActiveSurface;
+}
+
+function startNewTournament(mode = 'hard') {
+  sessionEpoch++;
+  clearSavedGameState();
+  gameState.tournamentMode = mode === 'tour' ? 'tour' : normalizeSurfaceKey(mode);
+  gameState.tournamentDraw = generateTournamentDraw();
+  gameState.tournamentHistory = [];
+  resetMatchForRound(0, { keepPlayerMasterDeck: false });
+
+  const launchMatch = () => {
+    markTutorialSeen();
+    saveGameState();
+    initPoint();
+  };
+
+  if (!hasSeenTutorial()) {
+    openHowToPlayModal(launchMatch);
+  } else {
+    launchMatch();
+  }
+}
+
+function resumeSavedTournament() {
+  const snapshot = loadSavedSnapshot();
+  if (!snapshot) {
+    startNewTournament(gameState.tournamentMode || 'hard');
+    return;
+  }
+
+  sessionEpoch++;
+  restoreGameStateFromSave(snapshot);
+  applySurfaceTheme(gameState.surface);
+  clearSurfaceMarks(true);
+  renderGrassWearLayer(gameState.grassWear, gameState.surface);
+
+  const isMatchAlreadyOver = (gameState.playerGames >= MATCHES_GAMES_TO_WIN || gameState.cpuGames >= MATCHES_GAMES_TO_WIN);
+  if (isMatchAlreadyOver) {
+    const pWon = gameState.playerGames > gameState.cpuGames;
+    const roundIdx = gameState.tournamentRound || 0;
+    const isChampion = pWon && (roundIdx >= TOURNAMENT_ROUNDS.length - 1);
+    updateUI(selectCard);
+    openMatchResultModal({
+      pWon,
+      isChampion,
+      reason: 'Saved match concluded.',
+      onNextRound: () => {
+        openPostGameDraftModal(true, '', () => {
+          sessionEpoch++;
+          resetMatchForRound(roundIdx + 1, { keepPlayerMasterDeck: true });
+          saveGameState();
+          initPoint();
+        });
+      },
+      onRematch: () => {
+        sessionEpoch++;
+        resetMatchForRound(roundIdx, { keepPlayerMasterDeck: true });
+        saveGameState();
+        initPoint();
+      },
+      onNewTournament: () => {
+        clearSavedGameState();
+        showSplash();
+      }
+    });
+    return;
+  }
+
+  // If saved cleanly on player's turn with a valid hand, resume right in place!
+  if (gameState.turn === '1P' && gameState.playerHand.length > 0) {
+    const pCoords = gameState.playerNormCoords
+      ? normalizedToStageCoords(gameState.playerNormCoords)
+      : getCellCenter(gameState.playerPos);
+    const cCoords = gameState.cpuNormCoords
+      ? normalizedToStageCoords(gameState.cpuNormCoords)
+      : getCellCenter(gameState.cpuPos);
+    const bTarget = gameState.ballNormCoords
+      ? normalizedToStageCoords(gameState.ballNormCoords)
+      : (gameState.ballPos || pCoords);
+
+    setPlayerCoords(pCoords);
+    setCpuCoords(cCoords);
+    setBallStatePos(bTarget);
+    renderEntities(pCoords, cCoords, bTarget, true);
+    setFeed(
+      gameState.playerCondition === 'SERVE' ? `SERVE (1P)` : 'MATCH RESUMED',
+      '',
+      { record: false }
+    );
+    updateUI(selectCard);
+    return;
+  }
+
+  // Otherwise restart cleanly from the current serve
+  initPoint(gameState.serveAttempt === 2);
+}
+
+function showSplash() {
+  sessionEpoch++;
+  clearSelection();
+
+  const urlParams = (typeof window !== 'undefined' && window.location)
+    ? new URLSearchParams(window.location.search)
+    : null;
+  const hasExplicitSurface = Boolean(urlParams && urlParams.get('surface'));
+  const savedSummary = getSavedRunSummary();
+
+  const initialMode = hasExplicitSurface
+    ? getSurfaceFromUrl()
+    : (savedSummary ? savedSummary.tournamentMode : 'hard');
+
+  applySurfaceTheme(getRoundSurface(initialMode, 0));
+
+  openSplashScreen({
+    initialMode,
+    savedSummary,
+    onPreviewSurface: (surfKey) => {
+      applySurfaceTheme(surfKey);
+    },
+    onContinue: () => {
+      resumeSavedTournament();
+    },
+    onNewTournament: (chosenMode) => {
+      startNewTournament(chosenMode);
+    },
+    onHowToPlay: () => {
+      openHowToPlayModal();
+    }
+  });
 }
 
 // Initial boot
 function boot() {
   resetPlayerDecks();
   resetCpuDecks();
-  openHowToPlayModal(() => {
-    initPoint();
-  });
+  showSplash();
 }
 
 if (document.readyState === 'loading') {
@@ -1089,5 +1507,17 @@ if (document.readyState === 'loading') {
 }
 
 window.addEventListener('resize', () => {
-  renderEntities(gameState.playerCoords || gameState.playerPos, gameState.cpuCoords || gameState.cpuPos, gameState.ballPos);
+  if (gameState.playerNormCoords) {
+    gameState.playerCoords = normalizedToStageCoords(gameState.playerNormCoords);
+  }
+  if (gameState.cpuNormCoords) {
+    gameState.cpuCoords = normalizedToStageCoords(gameState.cpuNormCoords);
+  }
+  let ballTarget = gameState.ballPos;
+  if (gameState.ballNormCoords) {
+    ballTarget = normalizedToStageCoords(gameState.ballNormCoords);
+    gameState.ballPos = ballTarget;
+  }
+  renderEntities(gameState.playerCoords || gameState.playerPos, gameState.cpuCoords || gameState.cpuPos, ballTarget, true);
+  renderGrassWearLayer(gameState.grassWear, gameState.surface);
 });

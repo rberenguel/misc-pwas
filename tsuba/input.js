@@ -26,6 +26,7 @@ export class DuelInput {
     this.footId = null;
     this.footOrigin = null;
     this.footStartTime = 0;
+    this.footMaxDist = 0;
     this.footVec = { x: 0, y: 0 }; // x: strafe (-1..1), y: forward (-1..1, +1 = charge)
 
     // Keyboard state
@@ -47,7 +48,8 @@ export class DuelInput {
     }
   }
 
-  _isFootZone(clientY) {
+  _isFootZone(clientY, pointerType) {
+    if (pointerType === 'mouse') return false;
     return clientY >= window.innerHeight * 0.78;
   }
 
@@ -131,11 +133,11 @@ export class DuelInput {
     // Prevent iOS Safari pinch-zoom without hijacking PointerEvents
     document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
-    // Desktop keyboard controls: movement only (WASD / Arrows + Space/Shift to dash)
+    // Desktop keyboard controls: movement (WASD / Arrows + Space/Shift to dash + Tab/Q/E to pivot in 2v1)
     window.addEventListener('keydown', (e) => {
       if (!this.enabled) return;
       const code = e.code;
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'].includes(code)) {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'Tab'].includes(code)) {
         e.preventDefault();
       }
       if ((code === 'Space' || code === 'ShiftLeft' || code === 'ShiftRight') && !this.keys.has(code)) {
@@ -143,6 +145,8 @@ export class DuelInput {
         const fx = mv.x;
         const fy = (mv.x === 0 && mv.y === 0) ? 1 : mv.y;
         this.cb.onDash?.(fx, fy);
+      } else if ((code === 'Tab' || code === 'KeyQ' || code === 'KeyE') && !this.keys.has(code)) {
+        this.cb.onPivot?.();
       }
       this.keys.add(code);
     });
@@ -202,6 +206,9 @@ export class DuelInput {
   _startBlade(e) {
     const now = performance.now();
     this.bladeId = e.pointerId;
+    if (e.pointerType === 'mouse' && this.shell.setPointerCapture) {
+      try { this.shell.setPointerCapture(e.pointerId); } catch (_) {}
+    }
     this.bladeStart = { x: e.clientX, y: e.clientY, t: now };
     this.bladeLast = { x: e.clientX, y: e.clientY, t: now };
     this.bladeSlashed = false;
@@ -323,6 +330,7 @@ export class DuelInput {
     this.footId = e.pointerId;
     this.footOrigin = { x: e.clientX, y: e.clientY };
     this.footStartTime = performance.now();
+    this.footMaxDist = 0;
     this.footVec = { x: 0, y: 0 };
 
     this.stickBase.style.left = `${e.clientX}px`;
@@ -337,6 +345,7 @@ export class DuelInput {
     const dx = e.clientX - this.footOrigin.x;
     const dy = e.clientY - this.footOrigin.y;
     const dist = Math.hypot(dx, dy);
+    if (dist > this.footMaxDist) this.footMaxDist = dist;
     const clamped = Math.min(dist, maxR);
     const angle = Math.atan2(dy, dx);
     const kx = Math.cos(angle) * clamped;
@@ -357,6 +366,9 @@ export class DuelInput {
       if (elapsed < 240 && dist > 26) {
         const len = Math.max(1, dist);
         this.cb.onDash?.(dx / len, -dy / len);
+      } else if (elapsed < 230 && dist <= 18 && this.footMaxDist <= 22) {
+        // Quick tap in footwork pad = Waist-twist Pivot onto the other rival in 2v1!
+        this.cb.onPivot?.();
       }
     }
     this._releaseFoot();
@@ -365,6 +377,7 @@ export class DuelInput {
   _releaseFoot() {
     this.footId = null;
     this.footOrigin = null;
+    this.footMaxDist = 0;
     this.footVec = { x: 0, y: 0 };
     this.stickBase.classList.add('hidden');
   }

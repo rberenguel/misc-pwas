@@ -1,7 +1,9 @@
 /* --- MATCH ARTIFACT & HAWK-EYE CANVAS GENERATOR --- */
 import { gameState } from './state.js';
 import { CARD_LIBRARY } from './cards.js';
-import { getCourtStageCoords } from './court.js';
+import { getCourtStageCoords, drawGrassWearSpots } from './court.js';
+import { getSurfaceConfig } from './surfaces.js';
+import { getTournamentRound } from './opponents.js';
 
 /**
  * Normalizes stage pixel coordinates { x, y } to court coordinates [0..1].
@@ -126,11 +128,14 @@ export function renderMatchArtifactCanvas(options = {}) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
 
-  // Background gradient: dark cyber slate
+  const surface = getSurfaceConfig(gameState.surface);
+  const theme = surface.artifactTheme;
+
+  // Background gradient matched to active court surface
   const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-  bgGrad.addColorStop(0, '#060911');
-  bgGrad.addColorStop(0.5, '#0a0e19');
-  bgGrad.addColorStop(1, '#05070e');
+  bgGrad.addColorStop(0, theme.bgTop);
+  bgGrad.addColorStop(0.5, theme.bgMid);
+  bgGrad.addColorStop(1, theme.bgBot);
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
 
@@ -151,7 +156,7 @@ export function renderMatchArtifactCanvas(options = {}) {
   ctx.strokeRect(18, 18, width - 36, height - 36);
 
   const drawCrosshair = (cx, cy) => {
-    ctx.strokeStyle = '#00f0ff';
+    ctx.strokeStyle = theme.accent;
     ctx.lineWidth = 1.5;
     const len = 8;
     ctx.beginPath();
@@ -166,15 +171,15 @@ export function renderMatchArtifactCanvas(options = {}) {
 
   // --- HEADER SECTION ---
   ctx.font = 'bold 22px monospace';
-  ctx.fillStyle = '#00f0ff';
+  ctx.fillStyle = theme.accent;
   ctx.letterSpacing = '2px';
   ctx.textAlign = 'left';
   ctx.fillText('SPIN', 36, 56);
 
   ctx.font = '12px monospace';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
   ctx.letterSpacing = '1px';
-  ctx.fillText('· MATCH ARTIFACT // HAWK-EYE RECAP', 96, 56);
+  ctx.fillText(`· ${surface.name} COURT // HAWK-EYE RECAP`, 96, 56);
 
   const dateStr = new Date().toISOString().slice(0, 10);
   ctx.textAlign = 'right';
@@ -192,26 +197,26 @@ export function renderMatchArtifactCanvas(options = {}) {
   // Scoreboard bar
   const pGames = gameState.playerGames || 0;
   const cGames = gameState.cpuGames || 0;
-  const pScore = gameState.playerScore || 0;
-  const cScore = gameState.cpuScore || 0;
+  const roundInfo = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw);
+  const oppShort = (roundInfo && roundInfo.opponent && roundInfo.opponent.shortName) || 'CPU';
 
   ctx.textAlign = 'left';
   ctx.font = 'bold 15px monospace';
   ctx.fillStyle = '#ffffff';
   ctx.fillText('1P', 36, 102);
-  ctx.fillStyle = '#00f0ff';
+  ctx.fillStyle = theme.accent;
   ctx.fillText(`GAMES: ${pGames}`, 70, 102);
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('CPU', width - 130, 102);
   ctx.fillStyle = '#fb7185';
   ctx.fillText(`GAMES: ${cGames}`, width - 36, 102);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(oppShort, width - 134, 102);
 
   ctx.textAlign = 'center';
   ctx.font = '11px monospace';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-  ctx.fillText(`TOTAL POINTS: ${gameState.pointsPlayed || 0}`, width / 2, 102);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.fillText(`${roundInfo.code} · POINTS: ${gameState.pointsPlayed || 0}`, width / 2, 102);
 
   // --- TENNIS COURT GEOMETRY ---
   const courtX = 80;
@@ -221,20 +226,36 @@ export function renderMatchArtifactCanvas(options = {}) {
 
   // Court floor
   const courtGrad = ctx.createLinearGradient(0, courtY, 0, courtY + courtH);
-  courtGrad.addColorStop(0, '#0a101d');
-  courtGrad.addColorStop(0.5, '#0f172a');
-  courtGrad.addColorStop(1, '#0a101d');
+  courtGrad.addColorStop(0, theme.courtTop);
+  courtGrad.addColorStop(0.5, theme.courtMid);
+  courtGrad.addColorStop(1, theme.courtBot);
   ctx.fillStyle = courtGrad;
   ctx.fillRect(courtX, courtY, courtW, courtH);
 
+  // Mowed bands + cumulative baseline turf wear on Grass court
+  if (surface.id === 'grass') {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+    for (let y = courtY; y < courtY + courtH; y += 64) {
+      ctx.fillRect(courtX, y, courtW, 32);
+    }
+    if (Array.isArray(gameState.grassWear) && gameState.grassWear.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(courtX - 4, courtY - 18, courtW + 8, courtH + 36);
+      ctx.clip();
+      drawGrassWearSpots(ctx, gameState.grassWear, courtX, courtY, courtW, courtH);
+      ctx.restore();
+    }
+  }
+
   // Court outer line (Baselines & Sidelines)
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = theme.line;
   ctx.lineWidth = 2.5;
   ctx.strokeRect(courtX, courtY, courtW, courtH);
 
   // Doubles Tramlines (10% on each flank)
   const tramlineW = courtW * 0.10;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.strokeStyle = theme.tramline;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(courtX + tramlineW, courtY, courtW - tramlineW * 2, courtH);
 
@@ -243,7 +264,7 @@ export function renderMatchArtifactCanvas(options = {}) {
   const netY = courtY + courtH * 0.50;
   const plyServY = courtY + courtH * 0.75;
 
-  ctx.strokeStyle = '#ffffff';
+  ctx.strokeStyle = theme.line;
   ctx.lineWidth = 2;
   // CPU Service line
   ctx.beginPath();
@@ -296,7 +317,7 @@ export function renderMatchArtifactCanvas(options = {}) {
   ctx.restore();
 
   // Net Line with net posts
-  ctx.strokeStyle = '#38bdf8';
+  ctx.strokeStyle = theme.net;
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(courtX - 10, netY);
@@ -316,21 +337,25 @@ export function renderMatchArtifactCanvas(options = {}) {
 
   // Court End Labels
   ctx.font = 'bold 11px monospace';
-  ctx.fillStyle = 'rgba(251, 113, 133, 0.7)';
+  ctx.fillStyle = 'rgba(251, 113, 133, 0.75)';
   ctx.textAlign = 'center';
-  ctx.fillText('CPU END', courtX + courtW / 2, courtY - 10);
+  ctx.fillText(`${oppShort} END`, courtX + courtW / 2, courtY - 10);
 
-  ctx.fillStyle = 'rgba(0, 240, 255, 0.7)';
+  ctx.fillStyle = theme.accent;
   ctx.fillText('1P END', courtX + courtW / 2, courtY + courtH + 20);
 
   // --- SHOT TRAJECTORIES ---
   const allShots = Array.isArray(gameState.matchShots) ? gameState.matchShots : [];
   const currentTotalGames = (gameState.playerGames || 0) + (gameState.cpuGames || 0);
+  const latestShotGameIndex = allShots.reduce((max, s) => Math.max(max, s.gameIndex || 0), 0);
+  const targetLastGameIndex = (gameState.turn === 'OVER' && currentTotalGames > 0)
+    ? Math.max(0, currentTotalGames - 1)
+    : latestShotGameIndex;
 
   let filteredShots = allShots.filter((s, idx) => {
     if (idx >= maxShotIndex) return false;
     if (filter === 'LAST_GAME') {
-      return s.gameIndex === currentTotalGames;
+      return (s.gameIndex || 0) === targetLastGameIndex;
     }
     if (filter === 'HIGHLIGHTS') {
       return s.outcome === 'winner' || s.outcome === 'ace' || s.outcome === 'fault';
@@ -390,6 +415,21 @@ export function renderMatchArtifactCanvas(options = {}) {
 
     // Bounce marker
     ctx.save();
+    if (surface.persistentBallMarks && shot.bounce && !isError) {
+      // Subtle clay scuff smudge beneath the bounce marker
+      const angle = Math.atan2(bounceY - startY, bounceX - startX);
+      ctx.save();
+      ctx.translate(bounceX, bounceY);
+      ctx.rotate(angle);
+      ctx.fillStyle = 'rgba(28, 4, 2, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(248, 212, 184, 0.32)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
     if (isAce || isWinner) {
       // Glowing starburst / diamond
       ctx.fillStyle = isAce ? '#fde047' : (is1P ? '#00f0ff' : '#fb7185');
@@ -426,7 +466,7 @@ export function renderMatchArtifactCanvas(options = {}) {
   });
 
   // --- FOOTER & MATCH STATS ---
-  const stats = gameState.matchStats || {
+  let stats = gameState.matchStats || {
     playerAces: 0,
     cpuAces: 0,
     playerWinners: 0,
@@ -436,6 +476,38 @@ export function renderMatchArtifactCanvas(options = {}) {
     longestRally: 0,
     totalShots: 0
   };
+
+  if (filter === 'LAST_GAME') {
+    const gameShots = allShots.filter(s => (s.gameIndex || 0) === targetLastGameIndex);
+    const pointCounts = {};
+    stats = {
+      playerAces: 0,
+      cpuAces: 0,
+      playerWinners: 0,
+      cpuWinners: 0,
+      playerErrors: 0,
+      cpuErrors: 0,
+      longestRally: 0,
+      totalShots: gameShots.length
+    };
+    gameShots.forEach(s => {
+      if (s.outcome === 'ace') {
+        if (s.hitter === '1P') stats.playerAces++;
+        else stats.cpuAces++;
+      } else if (s.outcome === 'winner') {
+        if (s.hitter === '1P') stats.playerWinners++;
+        else stats.cpuWinners++;
+      } else if (s.outcome === 'fault' || s.outcome === 'error') {
+        if (s.hitter === '1P') stats.playerErrors++;
+        else stats.cpuErrors++;
+      }
+      if (s.outcome !== 'fault') {
+        const key = `${s.gameIndex || 0}-${s.pointIndex || 0}`;
+        pointCounts[key] = (pointCounts[key] || 0) + 1;
+        if (pointCounts[key] > stats.longestRally) stats.longestRally = pointCounts[key];
+      }
+    });
+  }
 
   const footerY = height - 130;
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
@@ -514,8 +586,12 @@ export function renderMatchArtifactCanvas(options = {}) {
 let currentFilter = 'ALL';
 let animationFrameId = null;
 
-export function openMatchArtifactModal(initialFilter = 'ALL') {
+export function openMatchArtifactModal(initialFilter = 'ALL', onClose = null) {
   currentFilter = initialFilter;
+  if (animationFrameId) {
+    clearTimeout(animationFrameId);
+    animationFrameId = null;
+  }
   const overlay = document.getElementById('modal-overlay');
   const t = document.getElementById('modal-title');
   const b = document.getElementById('modal-body');
@@ -524,7 +600,15 @@ export function openMatchArtifactModal(initialFilter = 'ALL') {
 
   const totalShots = (gameState.matchShots || []).length;
 
+  const stopReplay = () => {
+    if (animationFrameId) {
+      clearTimeout(animationFrameId);
+      animationFrameId = null;
+    }
+  };
+
   const renderModalContent = () => {
+    stopReplay();
     // Generate the static canvas
     const canvas = renderMatchArtifactCanvas({ filter: currentFilter });
     const dataUrl = canvas.toDataURL('image/png');
@@ -607,6 +691,7 @@ export function openMatchArtifactModal(initialFilter = 'ALL') {
   };
 
   function startReplayAnimation() {
+    stopReplay();
     const holder = document.getElementById('artifact-canvas-holder');
     if (!holder) return;
 
@@ -634,6 +719,7 @@ export function openMatchArtifactModal(initialFilter = 'ALL') {
       if (step <= total) {
         animationFrameId = setTimeout(tick, 90);
       } else {
+        animationFrameId = null;
         // Animation finished, restore image & download link
         const finalDataUrl = animCanvas.toDataURL('image/png');
         const downloadLink = document.getElementById('artifact-download-link');
@@ -646,14 +732,23 @@ export function openMatchArtifactModal(initialFilter = 'ALL') {
     tick();
   }
 
+  const handleClose = () => {
+    stopReplay();
+    if (typeof onClose === 'function') {
+      onClose();
+    } else {
+      overlay.style.display = 'none';
+    }
+  };
+
   if (t) t.textContent = 'MATCH ARTIFACT';
   if (closeBtn) {
-    closeBtn.textContent = 'CLOSE';
-    closeBtn.onclick = () => {
-      if (animationFrameId) clearTimeout(animationFrameId);
-      overlay.style.display = 'none';
-    };
+    closeBtn.textContent = typeof onClose === 'function' ? 'BACK' : 'CLOSE';
+    closeBtn.onclick = handleClose;
   }
+  overlay.onclick = (e) => {
+    if (e.target === overlay) handleClose();
+  };
 
   renderModalContent();
   overlay.style.display = 'flex';

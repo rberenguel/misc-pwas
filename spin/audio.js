@@ -7,6 +7,9 @@ export function initAudio() {
   if (!audioCtx) {
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
   }
+  if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) {
+    audioCtx.resume().catch(() => {});
+  }
 }
 
 export function isAudioEnabled() {
@@ -14,14 +17,19 @@ export function isAudioEnabled() {
 }
 
 export function toggleAudio() {
-  initAudio();
   audioEnabled = !audioEnabled;
+  if (audioEnabled) {
+    initAudio();
+  }
   return audioEnabled;
 }
 
 export function playTone(freq, dur, type = "sine", gainLevel = 0.12) {
   if (!audioEnabled || !audioCtx) return;
   try {
+    if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+      audioCtx.resume().catch(() => {});
+    }
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = type;

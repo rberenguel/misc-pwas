@@ -11,7 +11,15 @@ import {
   shuffleDeck
 } from './cards.js';
 
+import { getSurfaceFromUrl } from './surfaces.js';
+import { getTournamentRound, DEFAULT_DRAW } from './opponents.js';
+
 export const gameState = {
+  surface: getSurfaceFromUrl(),
+  tournamentMode: getSurfaceFromUrl(), // 'hard' | 'clay' | 'grass' | 'tour'
+  tournamentRound: 0, // 0 = QF, 1 = SF, 2 = FINAL
+  tournamentDraw: [...DEFAULT_DRAW], // [qfOppId, sfOppId, finalOppId]
+  tournamentHistory: [], // [{ roundCode, opponentName, surface, playerGames, cpuGames, won }]
   playerScore: 0,
   cpuScore: 0,
   playerGames: 0,
@@ -25,11 +33,16 @@ export const gameState = {
   stamina: 3,
   maxStamina: 3,
   selectedCardKey: null,
+  selectedCardIndex: null,
+  justDrawnCardIndex: null,
   playerPos: 'c-ply-dp-l',
   playerCoords: null,
+  playerNormCoords: null,
   cpuPos: 'c-opp-dp-r',
   cpuCoords: null,
+  cpuNormCoords: null,
   ballPos: null,
+  ballNormCoords: null,
 
   // Player Persistent Master Decks (customized after each game)
   playerMasterServeDeck: createDeck(SERVE_DECK_TEMPLATE),
@@ -51,6 +64,7 @@ export const gameState = {
   playerHand: [],
   cpuHand: [],
   cpuRevealedCard: null,
+  cpuRevealedCardIndex: null,
 
   // Nuance context
   rallyLength: 0,
@@ -76,6 +90,7 @@ export const gameState = {
 
   // Match shot vectors & statistics for game artifact generation
   matchShots: [],
+  grassWear: [], // Cumulative Wimbledon-style worn turf patches [{ key, x, y, r, w }]
   matchStats: {
     playerAces: 0,
     cpuAces: 0,
@@ -98,9 +113,13 @@ export function resetPlayerDecks() {
 }
 
 export function resetCpuDecks() {
-  gameState.cpuServeDeck = shuffleDeck(createDeck(SERVE_DECK_TEMPLATE));
+  const round = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw);
+  const opp = round && round.opponent;
+  const serveTpl = (opp && opp.serveDeck) ? opp.serveDeck : SERVE_DECK_TEMPLATE;
+  const rallyTpl = (opp && opp.rallyDeck) ? opp.rallyDeck : RALLY_DECK_TEMPLATE;
+  gameState.cpuServeDeck = shuffleDeck(createDeck(serveTpl));
   gameState.cpuServeDiscard = [];
-  gameState.cpuRallyDeck = shuffleDeck(createDeck(RALLY_DECK_TEMPLATE));
+  gameState.cpuRallyDeck = shuffleDeck(createDeck(rallyTpl));
   gameState.cpuRallyDiscard = [];
 }
 
@@ -284,7 +303,9 @@ export function drawPlayerHand(isServe = false) {
   gameState.discardUsedThisTurn = false;
   gameState.discardMode = false;
   gameState.selectedCardKey = null;
+  gameState.selectedCardIndex = null;
   gameState.justDrawnCardKey = newlyDrawn[0] || null;
+  gameState.justDrawnCardIndex = newlyDrawn.length > 0 ? (1 + keptDrawnCards.length) : null;
 
   console.log('[DEBUG] 1P Hand state:', gameState.playerHand, 'Deck remaining:', targetDeck.length, 'Discard:', targetDiscard.length);
 }
@@ -292,7 +313,7 @@ export function drawPlayerHand(isServe = false) {
 /**
  * Discards one card from player's hand and draws a fresh replacement from the active deck.
  */
-export function discardPlayerCard(cardKey) {
+export function discardPlayerCard(cardKey, handIndex = null) {
   if (gameState.discardUsedThisTurn) {
     console.warn('[Discard] Discard already used this turn');
     return false;
@@ -302,7 +323,12 @@ export function discardPlayerCard(cardKey) {
     return false;
   }
 
-  const idx = gameState.playerHand.indexOf(cardKey);
+  let idx = -1;
+  if (typeof handIndex === 'number' && handIndex >= 0 && handIndex < gameState.playerHand.length && gameState.playerHand[handIndex] === cardKey) {
+    idx = handIndex;
+  } else {
+    idx = gameState.playerHand.indexOf(cardKey);
+  }
   if (idx === -1) return false;
 
   const isServe = gameState.playerCondition === 'SERVE';
@@ -321,9 +347,11 @@ export function discardPlayerCard(cardKey) {
 
   gameState.playerHand[idx] = replacement;
   gameState.justDrawnCardKey = replacement;
+  gameState.justDrawnCardIndex = idx;
   gameState.discardUsedThisTurn = true;
   gameState.discardMode = false;
   gameState.selectedCardKey = null;
+  gameState.selectedCardIndex = null;
 
   console.log('[DEBUG] 1P discarded:', cardKey, 'Drawn replacement:', replacement, 'Remaining deck:', drawDeck.length);
   return { success: true, discarded: cardKey, drawn: replacement };
@@ -332,7 +360,7 @@ export function discardPlayerCard(cardKey) {
 /**
  * Discards a played card into the discard pile upon shot execution.
  */
-export function onPlayerCardPlayed(cardKey) {
+export function onPlayerCardPlayed(cardKey, handIndex = null) {
   const isServe = gameState.playerCondition === 'SERVE';
   const discardPile = isServe ? gameState.playerServeDiscard : gameState.playerRallyDiscard;
 
@@ -340,8 +368,13 @@ export function onPlayerCardPlayed(cardKey) {
     discardPile.push(cardKey);
   }
 
-  // Remove card from hand
-  const idx = gameState.playerHand.indexOf(cardKey);
+  // Remove exact played copy from hand
+  let idx = -1;
+  if (typeof handIndex === 'number' && handIndex >= 0 && handIndex < gameState.playerHand.length && gameState.playerHand[handIndex] === cardKey) {
+    idx = handIndex;
+  } else {
+    idx = gameState.playerHand.indexOf(cardKey);
+  }
   if (idx !== -1 && cardKey !== SAFE_SERVE_CARD && cardKey !== SAFE_RALLY_CARD) {
     gameState.playerHand.splice(idx, 1);
   }
@@ -350,7 +383,7 @@ export function onPlayerCardPlayed(cardKey) {
 /**
  * Discards a played CPU card into the CPU discard pile upon shot execution.
  */
-export function onCpuCardPlayed(cardKey) {
+export function onCpuCardPlayed(cardKey, handIndex = null) {
   const isServe = isServeCard(cardKey);
   const discardPile = isServe ? gameState.cpuServeDiscard : gameState.cpuRallyDiscard;
 
@@ -358,9 +391,35 @@ export function onCpuCardPlayed(cardKey) {
     discardPile.push(cardKey);
   }
 
-  const idx = gameState.cpuHand.indexOf(cardKey);
+  let idx = -1;
+  if (typeof handIndex === 'number' && handIndex >= 0 && handIndex < gameState.cpuHand.length && gameState.cpuHand[handIndex] === cardKey) {
+    idx = handIndex;
+  } else {
+    idx = gameState.cpuHand.indexOf(cardKey);
+  }
   if (idx !== -1 && cardKey !== SAFE_SERVE_CARD && cardKey !== SAFE_RALLY_CARD) {
     gameState.cpuHand.splice(idx, 1);
+  }
+}
+
+/**
+ * Temporarily swaps a situational Overhead Smash into hand slot 1,
+ * returning any displaced rally card back on top of the draw deck so it is never lost.
+ */
+export function grantSituationalSmash(side = '1P') {
+  const is1P = (side === '1P');
+  const hand = is1P ? gameState.playerHand : gameState.cpuHand;
+  const drawDeck = is1P ? gameState.playerRallyDeck : gameState.cpuRallyDeck;
+  if (!Array.isArray(hand) || hand.includes('smash_winner')) return;
+
+  const slot = hand.length > 1 ? 1 : hand.length;
+  const displaced = hand[slot];
+  if (displaced && displaced !== SAFE_SERVE_CARD && displaced !== SAFE_RALLY_CARD && displaced !== 'smash_winner') {
+    drawDeck.push(displaced);
+  }
+  hand[slot] = 'smash_winner';
+  if (is1P && gameState.justDrawnCardIndex === slot) {
+    gameState.justDrawnCardIndex = null;
   }
 }
 
@@ -368,9 +427,13 @@ export function onCpuCardPlayed(cardKey) {
  * Draws or replenishes CPU's hand.
  */
 export function drawCpuHand(isServe = false) {
+  const round = getTournamentRound(gameState.tournamentRound || 0, gameState.tournamentDraw);
+  const opp = round && round.opponent;
   const targetDeck = isServe ? gameState.cpuServeDeck : gameState.cpuRallyDeck;
   const targetDiscard = isServe ? gameState.cpuServeDiscard : gameState.cpuRallyDiscard;
-  const template = isServe ? SERVE_DECK_TEMPLATE : RALLY_DECK_TEMPLATE;
+  const template = isServe
+    ? ((opp && opp.serveDeck) ? opp.serveDeck : SERVE_DECK_TEMPLATE)
+    : ((opp && opp.rallyDeck) ? opp.rallyDeck : RALLY_DECK_TEMPLATE);
   const safeCard = isServe ? SAFE_SERVE_CARD : SAFE_RALLY_CARD;
   const targetDrawnCount = isServe ? 2 : 3;
 

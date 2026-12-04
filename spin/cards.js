@@ -1,4 +1,5 @@
 /* --- CARDS & DECK ENGINE --- */
+import { getSurfaceConfig } from './surfaces.js';
 
 export const CARD_LIBRARY = {
   // SERVE CARDS
@@ -96,14 +97,14 @@ export const CARD_LIBRARY = {
     id: 'control_slice',
     name: 'Low Skid Slice',
     cost: 1,
-    speed: 'slow',
+    speed: 'normal',
     targets: 'deep',
     tag: 'RALLY',
     spin: 'slice',
-    baseAccuracy: 0.88,
+    baseAccuracy: 0.91,
     isSafeOption: false,
     trajectoryPath: 'M 2,13 Q 28,13 44,24 Q 50,23 58,22',
-    desc: 'Low-bouncing defensive ball. Absorbs opponent pace and resets rhythm.'
+    desc: 'Biting low-skid slice. Absorbs opponent pace and forces them to lift from below the net.'
   },
   disguised_drop: {
     id: 'disguised_drop',
@@ -290,9 +291,9 @@ export function renderSpinIcon(spinType = null) {
 
 // PRESET DECK COMPOSITIONS
 export const SERVE_DECK_TEMPLATE = [
-  'safe_kick_serve',
   'flat_serve',
   'flat_serve',
+  'slice_serve',
   'slice_serve',
   't_cannon_serve'
 ];
@@ -337,6 +338,7 @@ export function calculateDynamicAccuracy(cardKey, context = {}) {
   let acc = card.baseAccuracy;
   const modifiers = [];
   const cardIsServe = isServeCard(cardKey);
+  const surface = getSurfaceConfig(context.surface);
 
   // 1. Safe Option Resilience
   if (card.isSafeOption) {
@@ -383,9 +385,15 @@ export function calculateDynamicAccuracy(cardKey, context = {}) {
 
   // 3. Incoming Shot Pressure
   if (context.incomingSpeed === 'fast') {
-    const penalty = card.isSafeOption ? -0.05 : -0.12;
+    let penalty = card.isSafeOption ? -0.05 : -0.12;
+    let label = 'Pace pressure';
+    if (cardKey === 'control_slice' || cardKey === 'emergency_slice') {
+      // Slices absorb incoming pace cleanly instead of spraying
+      penalty = -0.03;
+      label = 'Slice pace absorb';
+    }
     acc += penalty;
-    modifiers.push({ label: 'Pace pressure', delta: penalty });
+    modifiers.push({ label, delta: penalty });
   } else if (context.incomingSpeed === 'slow' && !context.isServe) {
     acc += 0.07;
     modifiers.push({ label: 'Slow floater', delta: +0.07 });
@@ -454,40 +462,69 @@ export function calculateDynamicAccuracy(cardKey, context = {}) {
     modifiers.push({ label: 'Corner pocket risk', delta: cornerPenalty });
   }
 
-  // 9. Accumulated Spin Momentum (Topspin push-back vs. Slice low-skid)
+  // 9. Accumulated Spin Momentum (Topspin push-back vs. Slice low-skid, scaled by court surface)
   const spin = context.spinMomentum || 0;
   if (!context.isServe && spin >= 2) {
-    // Heavy accumulated topspin pushes receiver deep behind the baseline
+    // Heavy accumulated topspin pushes receiver deep behind the baseline (amplified on Clay)
     if (cardKey === 'topspin' || cardKey === 'running_slap' || cardKey === 'inside_out_laser') {
-      const pen = -0.04 * (spin - 1);
+      const pen = -0.04 * (spin - 1) * surface.topspinKickMult;
       acc += pen;
       modifiers.push({ label: `Deep topspin pushback (+${spin})`, delta: pen });
     } else if (cardKey === 'control_slice' || cardKey === 'heavy_looper') {
-      acc += 0.04;
-      modifiers.push({ label: 'Spin absorbs high kick', delta: +0.04 });
+      const bonus = 0.04 * Math.max(1, surface.topspinKickMult * 0.85);
+      acc += bonus;
+      modifiers.push({ label: 'Spin absorbs high kick', delta: +bonus });
     }
-  } else if (!context.isServe && spin <= -2) {
-    // Heavy accumulated slice skids low below net level
+  } else if (!context.isServe && spin <= -1) {
+    // Low-skidding slice stays below net height and forces lifts (amplified on Grass)
     const sliceDepth = Math.abs(spin);
     if (cardKey === 'topspin' || cardKey === 'running_slap' || cardKey === 'inside_out_laser') {
-      const pen = -0.05 * (sliceDepth - 1);
+      const pen = -0.045 * sliceDepth * surface.sliceSkidMult;
       acc += pen;
       modifiers.push({ label: `Low slice skid (-${sliceDepth})`, delta: pen });
+    } else if (cardKey === 'crosscourt_drive') {
+      const pen = -0.025 * sliceDepth * surface.sliceSkidMult;
+      acc += pen;
+      modifiers.push({ label: `Low slice lift (-${sliceDepth})`, delta: pen });
     } else if (cardKey === 'control_slice' || cardKey === 'disguised_drop' || cardKey === 'feather_drop') {
-      acc += 0.04;
-      modifiers.push({ label: 'Knife slice synergy', delta: +0.04 });
+      const bonus = Math.min(0.08, 0.035 * surface.sliceSkidMult);
+      acc += bonus;
+      modifiers.push({ label: 'Knife slice synergy', delta: +bonus });
     }
   }
 
-  // 10. Directional Momentum / Wrong-Footed Inertia
+  // 10. Directional Momentum / Wrong-Footed Inertia (amplified on Clay slides & slick Grass)
   if (!context.isServe && context.momentumPenalty === 'WRONG_FOOTED') {
-    const pen = card.isSafeOption ? -0.03 : -0.06;
+    const pen = (card.isSafeOption ? -0.03 : -0.06) * surface.momentumPenaltyMult;
     acc += pen;
     modifiers.push({ label: 'Wrong-footed (braking)', delta: pen });
   } else if (!context.isServe && context.momentumPenalty === 'WHIPLASH') {
-    const pen = card.isSafeOption ? -0.02 : -0.05;
+    const pen = (card.isSafeOption ? -0.02 : -0.05) * surface.momentumPenaltyMult;
     acc += pen;
     modifiers.push({ label: 'Directional whiplash', delta: pen });
+  }
+
+  // 11. Court Surface Shot Affinity (Clay favors topspin/drops; Grass favors slices/flat serves)
+  if (surface.id !== 'hard') {
+    if ((cardKey === 'topspin' || cardKey === 'heavy_looper' || cardKey === 'kick_twist_serve' || cardKey === 'moonball_lob') && surface.accMods.topspin) {
+      acc += surface.accMods.topspin;
+      modifiers.push({ label: `${surface.name} topspin bite`, delta: surface.accMods.topspin });
+    } else if ((cardKey === 'control_slice' || cardKey === 'slice_serve') && surface.accMods.slice) {
+      acc += surface.accMods.slice;
+      modifiers.push({ label: `${surface.name} slice skid`, delta: surface.accMods.slice });
+    } else if ((cardKey === 'flat_serve' || cardKey === 't_cannon_serve') && surface.accMods.flatServe) {
+      acc += surface.accMods.flatServe;
+      modifiers.push({ label: `${surface.name} flat serve`, delta: surface.accMods.flatServe });
+    } else if ((cardKey === 'disguised_drop' || cardKey === 'feather_drop') && surface.accMods.drop) {
+      acc += surface.accMods.drop;
+      modifiers.push({ label: `${surface.name} drop grip`, delta: surface.accMods.drop });
+    }
+  }
+
+  // 12. Opponent Tier / Qualifier Poise Modifier (subtle stealth-depth scaling across tournament rounds)
+  if (typeof context.skillMod === 'number' && context.skillMod !== 0) {
+    acc += context.skillMod;
+    modifiers.push({ label: 'Player poise', delta: context.skillMod });
   }
 
   // Clamp accuracy to realistic limits
@@ -505,7 +542,8 @@ export function calculateDynamicAccuracy(cardKey, context = {}) {
  * Positive [1..3] = Topspin accumulation (pushes receiver deeper behind baseline).
  * Negative [-3..-1] = Slice accumulation (skids low and draws receiver inside baseline).
  */
-export function computeNextSpinMomentum(currentSpin = 0, cardKey = '') {
+export function computeNextSpinMomentum(currentSpin = 0, cardKey = '', surfaceKey = 'hard') {
+  const surface = getSurfaceConfig(surfaceKey);
   const topspinDeltas = {
     topspin: +2,
     heavy_looper: +2,
@@ -525,10 +563,13 @@ export function computeNextSpinMomentum(currentSpin = 0, cardKey = '') {
 
   let next = currentSpin;
   if (cardKey in topspinDeltas) {
+    const rawDelta = topspinDeltas[cardKey] + (surface.topspinKickMult >= 1.3 && topspinDeltas[cardKey] >= 2 ? 1 : 0);
     // If switching from heavy slice to topspin, partial cancel first
-    next = currentSpin < 0 ? Math.min(3, Math.round(currentSpin * 0.5) + topspinDeltas[cardKey]) : currentSpin + topspinDeltas[cardKey];
+    next = currentSpin < 0 ? Math.min(3, Math.round(currentSpin * 0.5) + rawDelta) : currentSpin + rawDelta;
   } else if (cardKey in sliceDeltas) {
-    next = currentSpin > 0 ? Math.max(-3, Math.round(currentSpin * 0.5) + sliceDeltas[cardKey]) : currentSpin + sliceDeltas[cardKey];
+    const rawDelta = sliceDeltas[cardKey] - (surface.sliceSkidMult >= 1.3 && sliceDeltas[cardKey] <= -2 ? 1 : 0);
+    // Knife slice breaks topspin rhythm decisively
+    next = currentSpin > 0 ? Math.max(-3, Math.round(currentSpin * 0.35) + rawDelta) : currentSpin + rawDelta;
   } else {
     // Flat / neutral shot decays spin momentum by 1 step toward 0
     if (currentSpin > 0) next = currentSpin - 1;

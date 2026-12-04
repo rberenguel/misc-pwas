@@ -131,20 +131,20 @@ export const ARCHETYPES = {
   }
 };
 
-const MIXED_POOL = ['ronin', 'ronin', 'yari', 'odachi', 'niten', 'iaido'];
+const MIXED_POOL = ['ronin', 'ronin', 'odachi', 'niten', 'iaido'];
 
-// Curated 10-wave progression (Waves 1-4 introduce weapons, 5 & 10 are Bosses, 6-9 mix pressure + kunai)
+// Curated 10-wave progression (pure swordsmanship: Ronin -> Niten -> Odachi -> Iaido -> Bosses -> Kunai gauntlets)
 export const VICTORY_WAVE = 10;
 
 const WAVE_DEFS = [
   // Wave 1: Katana fundamentals
-  { wave: 1, kanji: '壱', squad: ['ronin', 'ronin', 'ronin'], stepInDelay: 0.55, kunaiInterval: 0, flankSpread: 1.2 },
-  // Wave 2: Yari spear spacing & close-in puzzle
-  { wave: 2, kanji: '弐', squad: ['ronin', 'yari', 'yari'], stepInDelay: 0.52, kunaiInterval: 0, flankSpread: 1.3 },
+  { wave: 1, kanji: '壱', squad: ['ronin', 'ronin', 'ronin'], maxActive: 1, stepInDelay: 0.55, kunaiInterval: 0, flankSpread: 1.2 },
+  // Wave 2: Niten twin-blade combos
+  { wave: 2, kanji: '弐', squad: ['ronin', 'niten', 'niten'], maxActive: 1, stepInDelay: 0.52, kunaiInterval: 0, flankSpread: 1.3 },
   // Wave 3: Odachi heavy weight & redirection puzzle
-  { wave: 3, kanji: '参', squad: ['ronin', 'odachi', 'odachi'], stepInDelay: 0.50, kunaiInterval: 0, flankSpread: 1.35 },
-  // Wave 4: Niten twin blades + spear mix
-  { wave: 4, kanji: '肆', squad: ['ronin', 'niten', 'yari', 'niten'], stepInDelay: 0.46, kunaiInterval: 0, flankSpread: 1.45 },
+  { wave: 3, kanji: '参', squad: ['ronin', 'odachi', 'odachi'], maxActive: 1, stepInDelay: 0.50, kunaiInterval: 0, flankSpread: 1.35 },
+  // Wave 4: Iaido preview + mixed blades before the Iaido Master boss
+  { wave: 4, kanji: '肆', squad: ['ronin', 'iaido', 'niten', 'odachi'], maxActive: 1, stepInDelay: 0.46, kunaiInterval: 0, flankSpread: 1.45 },
   // Wave 5: Boss — Iaido Master (2 vitals)
   {
     wave: 5,
@@ -152,18 +152,19 @@ const WAVE_DEFS = [
     isBoss: true,
     boss: { id: 'iaido_master', kanji: '居合', archetype: 'iaido', vitals: 2 },
     squad: ['iaido'],
+    maxActive: 1,
     stepInDelay: 0.6,
     kunaiInterval: 0,
     flankSpread: 0
   },
   // Wave 6: Mixed pressure + back-line kunai thrower
-  { wave: 6, kanji: '陸', squad: ['ronin', 'yari', 'odachi', 'ronin'], stepInDelay: 0.42, kunaiInterval: 6.2, flankSpread: 1.65 },
-  // Wave 7: Fast duals & ambush iaido + kunai
-  { wave: 7, kanji: '漆', squad: ['niten', 'iaido', 'yari', 'niten'], stepInDelay: 0.36, kunaiInterval: 5.5, flankSpread: 1.85 },
-  // Wave 8: Heavy flanking gauntlet + kunai
-  { wave: 8, kanji: '捌', squad: ['odachi', 'iaido', 'yari', 'odachi', 'niten'], stepInDelay: 0.34, kunaiInterval: 5.0, flankSpread: 2.1 },
-  // Wave 9: Master school rush + kunai
-  { wave: 9, kanji: '玖', squad: ['iaido', 'niten', 'odachi', 'yari', 'iaido'], stepInDelay: 0.30, kunaiInterval: 4.5, flankSpread: 2.3 },
+  { wave: 6, kanji: '陸', squad: ['ronin', 'niten', 'odachi', 'ronin'], maxActive: 1, stepInDelay: 0.42, kunaiInterval: 6.2, flankSpread: 1.65 },
+  // Wave 7: 2v1 Duo Introduction! Twin & Iaido pressure
+  { wave: 7, kanji: '漆', squad: ['ronin', 'niten', 'iaido', 'niten'], maxActive: 2, stepInDelay: 0.44, kunaiInterval: 6.4, flankSpread: 1.85 },
+  // Wave 8: 2v1 Heavy flanking gauntlet
+  { wave: 8, kanji: '捌', squad: ['odachi', 'ronin', 'iaido', 'odachi', 'niten'], maxActive: 2, stepInDelay: 0.40, kunaiInterval: 5.8, flankSpread: 2.1 },
+  // Wave 9: 2v1 Master school rush
+  { wave: 9, kanji: '玖', squad: ['iaido', 'niten', 'odachi', 'niten', 'iaido'], maxActive: 2, stepInDelay: 0.36, kunaiInterval: 5.2, flankSpread: 2.3 },
   // Wave 10: Boss — Kensei (Sword Saint, 3 vitals, adapts to your last 2 cut lines)
   {
     wave: 10,
@@ -171,6 +172,7 @@ const WAVE_DEFS = [
     isBoss: true,
     boss: { id: 'kensei', kanji: '剣聖', archetype: 'niten', vitals: 3 },
     squad: ['niten'],
+    maxActive: 1,
     stepInDelay: 0.6,
     kunaiInterval: 0,
     flankSpread: 0
@@ -180,7 +182,7 @@ const WAVE_DEFS = [
 function getWaveDefinition(waveNum) {
   if (waveNum <= WAVE_DEFS.length) return WAVE_DEFS[waveNum - 1];
 
-  // Endless waves 11+: recurring Boss every 5 waves (15, 20, 25...), escalating squads + kunai
+  // Endless waves 11+: recurring Boss every 5 waves (15, 20, 25...), 2v1 duo squads on regular waves
   if (waveNum % 5 === 0) {
     const cycle = Math.floor((waveNum - 15) / 5) % 3;
     const bossSpecs = [
@@ -195,6 +197,7 @@ function getWaveDefinition(waveNum) {
       isBoss: true,
       boss,
       squad: [boss.archetype],
+      maxActive: 1,
       stepInDelay: 0.55,
       kunaiInterval: 0,
       flankSpread: 0
@@ -212,14 +215,16 @@ function getWaveDefinition(waveNum) {
     kanji: `波${waveNum}`,
     isBoss: false,
     squad,
-    stepInDelay: Math.max(0.24, 0.30 - (waveNum - 10) * 0.01),
-    kunaiInterval: Math.max(3.1, 4.3 - (waveNum - 10) * 0.14),
+    maxActive: 2,
+    stepInDelay: Math.max(0.28, 0.36 - (waveNum - 10) * 0.01),
+    kunaiInterval: Math.max(3.6, 4.8 - (waveNum - 10) * 0.14),
     flankSpread: 2.4
   };
 }
 
 const ARENA_RADIUS = 6.9;
 const MIN_SEPARATION = 1.38;
+const ENEMY_SEPARATION = 1.48;
 const MAX_FALLEN_BLADES = 72;
 
 // Closest distance from point (px, py) to line segment (x0, y0)-(x1, y1)
@@ -235,11 +240,29 @@ function pointToSegmentDist(px, py, x0, y0, x1, y1) {
 export class CombatEngine {
   constructor(callbacks) {
     this.cb = callbacks;
+    this._duoOverride = null;
     this.reset();
+  }
+
+  _readDuoParam() {
+    try {
+      const search = typeof window !== 'undefined' && window.location ? window.location.search : '';
+      const params = new URLSearchParams(search);
+      const d = params.get('duo') ?? params.get('pair');
+      return d !== null && d !== '0' && d !== 'false';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  setDuoMode(enabled) {
+    this._duoOverride = Boolean(enabled);
+    this.duoMode = this._duoOverride;
   }
 
   reset() {
     clearTimeout(this._endTimer);
+    this.duoMode = this._duoOverride !== null ? this._duoOverride : this._readDuoParam();
     this.active = false;
     this.finished = false;
     this.paused = false;
@@ -250,12 +273,16 @@ export class CombatEngine {
     this.cameraShake = 0;
     this.parryZoom = 0;
     this.deathT = 0;
+    this.deathElapsed = 0;
+    this.spiritT = 0;
     this.deathSide = 1;
     this.kills = 0;
     this.wave = 1;
     this.waveDef = getWaveDefinition(1);
     this.stats = { parries: 0, hits: 0 };
 
+    this.enemies = [];
+    this.enemy = null;
     this.waitingLine = [];
     this.fallenBlades = [];
     this.projectiles = [];
@@ -264,7 +291,20 @@ export class CombatEngine {
     this.waveBreakTimer = 0;
     this.kunaiTimer = 0;
     this.targetSwitchTimer = 0;
+    this.attackCooldownGlobal = 0;
     this._projSeq = 1;
+    this._enemySeq = 1;
+    this.pivotTimer = 0;
+    this._traceSampleTimer = 0;
+    this.runTrace = {
+      arenaRadius: ARENA_RADIUS,
+      playerPath: [{ x: 0, z: 3.3, dash: false }],
+      enemyPaths: [], // array of { isBoss, archetype, points: [{x, z}] }
+      slashes: [],    // { x, z, dirX, dirZ, lethal, isBoss }
+      parries: [],    // { x, z, quality }
+      blood: [],      // { x, z, dirX, dirZ, intensity, isPlayer }
+      deathPos: null
+    };
 
     this.player = {
       x: 0,
@@ -391,14 +431,86 @@ export class CombatEngine {
     // Smooth wave + kill scaling (continues gracefully into Endless Waves 11+)
     const w = this.wave - 1;
     const bossBoost = this.enemy?.isBoss ? 0.06 : 0;
+    const isDuoFight = this._aliveEnemies().length > 1;
     return {
-      windupScale: Math.max(0.76, 1.10 - w * 0.026 - bossBoost),
-      aggression: Math.min(0.98, 0.68 + w * 0.025 + bossBoost),
-      blockChance: Math.min(0.62, 0.34 + w * 0.024 + bossBoost),
-      feintChance: w >= 2 ? Math.min(0.30, (w - 1) * 0.032) : 0,
-      comboChance: Math.min(0.62, 0.22 + w * 0.035),
-      speed: Math.min(3.15, 2.38 + w * 0.065)
+      windupScale: Math.max(0.76, 1.10 - w * 0.026 - bossBoost) * (isDuoFight ? 1.22 : 1.0),
+      aggression: Math.min(0.98, 0.68 + w * 0.025 + bossBoost) * (isDuoFight ? 0.72 : 1.0),
+      blockChance: Math.min(0.62, 0.34 + w * 0.024 + bossBoost) * (isDuoFight ? 0.62 : 1.0),
+      feintChance: (w >= 2 ? Math.min(0.30, (w - 1) * 0.032) : 0) * (isDuoFight ? 0.40 : 1.0),
+      comboChance: Math.min(0.62, 0.22 + w * 0.035) * (isDuoFight ? 0.45 : 1.0),
+      speed: Math.min(3.15, 2.38 + w * 0.065) * (isDuoFight ? 0.84 : 1.0)
     };
+  }
+
+  _desiredActiveCount() {
+    if (!this.waveDef) return 1;
+    if (this.waveDef.isBoss) return 1;
+    if (this.duoMode) return 2;
+    return this.waveDef.maxActive || 1;
+  }
+
+  _distTo(e) {
+    if (!e) return 99;
+    return Math.hypot(this.player.x - e.x, this.player.z - e.z);
+  }
+
+  _aliveEnemies() {
+    return this.enemies.filter((e) => e.state !== 'defeated');
+  }
+
+  _isBlockedByAlly(e) {
+    const p = this.player;
+    const distE = this._distTo(e);
+    for (const ally of this.enemies) {
+      if (ally === e || ally.state === 'defeated') continue;
+      const distA = this._distTo(ally);
+      if (distA >= distE - 0.12) continue;
+      const perp = pointToSegmentDist(ally.x, ally.z, e.x, e.z, p.x, p.z);
+      if (perp < 0.92) return true;
+    }
+    return false;
+  }
+
+  _selectPrimaryTarget() {
+    const alive = this._aliveEnemies();
+    if (alive.length === 0) return;
+
+    // Sticky focus: NEVER yank the player's aim away mid-duel or mid-swing!
+    // Only auto-acquire a new target when the current target has been felled.
+    if (!this.enemy || this.enemy.state === 'defeated' || !alive.includes(this.enemy)) {
+      let best = alive[0];
+      let bestD = this._distTo(best);
+      for (let i = 1; i < alive.length; i++) {
+        const d = this._distTo(alive[i]);
+        if (d < bestD) { best = alive[i]; bestD = d; }
+      }
+      this.enemy = best;
+      this.targetSwitchTimer = 0.45;
+    }
+  }
+
+  // Intentional "waist twist" triggered by tapping the lower footwork zone (or Tab/Q/E)
+  playerPivot() {
+    if (!this.active || this.finished || this.paused) return false;
+    const others = this._aliveEnemies().filter((e) => e !== this.enemy);
+    if (others.length === 0) return false;
+
+    // Prefer an actively winding-up rival if there are multiple; otherwise pick closest partner
+    let next = others.find((e) => e.state === 'windup' || e.state === 'strike') || others[0];
+    if (others.length > 1 && next === others[0]) {
+      let bestD = this._distTo(next);
+      for (let i = 1; i < others.length; i++) {
+        const d = this._distTo(others[i]);
+        if (d < bestD) { next = others[i]; bestD = d; }
+      }
+    }
+
+    this.enemy = next;
+    this.pivotTimer = 0.28;
+    this.targetSwitchTimer = 0;
+    this.distance = this._distTo(this.enemy);
+    this.cb.onPivot?.(next);
+    return true;
   }
 
   _setupWave(waveNum, isInitial = false) {
@@ -406,11 +518,13 @@ export class CombatEngine {
     this.waveDef = getWaveDefinition(waveNum);
     this.projectiles = [];
     this.waitingLine = [];
+    this.enemies = [];
     this.nextWarriorTimer = 0;
+    this.attackCooldownGlobal = 0;
     this.kunaiTimer = this.waveDef.kunaiInterval > 0 ? this.waveDef.kunaiInterval * 0.72 : 0;
 
     const squad = this.waveDef.squad;
-    const firstArch = squad[0] || 'ronin';
+    const activeCount = Math.min(squad.length, this._desiredActiveCount());
 
     // Direction away from player across the courtyard center so new waves approach from across the ring
     let awayX = -this.player.x;
@@ -425,12 +539,30 @@ export class CombatEngine {
     }
     const baseAngle = Math.atan2(awayZ, awayX);
 
-    const ex = isInitial ? 0 : Math.cos(baseAngle) * 3.8;
-    const ez = isInitial ? -2.0 : Math.sin(baseAngle) * 3.8;
-    this._spawnActiveEnemy(ex, ez, firstArch, this.waveDef.boss || null);
+    if (activeCount === 1) {
+      const ex = isInitial ? 0 : Math.cos(baseAngle) * 3.8;
+      const ez = isInitial ? -2.0 : Math.sin(baseAngle) * 3.8;
+      const first = this._createEnemy(ex, ez, squad[0] || 'ronin', this.waveDef.boss || null, 1, false);
+      this.enemies.push(first);
+    } else {
+      // Spawn duo side-by-side in a clean V-formation so both are immediately visible & non-overlapping!
+      const offsets = [-0.48, 0.48];
+      const spawnR = isInitial ? 2.6 : 3.9;
+      for (let i = 0; i < activeCount; i++) {
+        const a = baseAngle + offsets[i];
+        const ex = isInitial ? Math.sin(offsets[i]) * 2.1 : Math.cos(a) * spawnR;
+        const ez = isInitial ? -2.1 : Math.sin(a) * spawnR;
+        const e = this._createEnemy(ex, ez, squad[i] || 'ronin', null, i === 0 ? -1 : 1, true);
+        // Stagger initial attack timers slightly so they open in a crisp 1-2 rhythm
+        e.stateTimer += i * 0.65;
+        e.stateDur = e.stateTimer;
+        this.enemies.push(e);
+      }
+    }
+    this.enemy = this.enemies[0];
 
     // Array remaining warriors in this wave along the courtyard perimeter
-    const rest = squad.slice(1);
+    const rest = squad.slice(activeCount);
     const spread = this.waveDef.flankSpread || 1.3;
     for (let i = 0; i < rest.length; i++) {
       const t = rest.length === 1 ? 0 : (i / (rest.length - 1)) - 0.5;
@@ -459,10 +591,11 @@ export class CombatEngine {
     this.waveBreakTimer = 0.35;
   }
 
-  _spawnActiveEnemy(x, z, archetype = 'ronin', bossSpec = null) {
+  _createEnemy(x, z, archetype = 'ronin', bossSpec = null, flankSide = 1, isDuo = false) {
     const arch = this._getArch(archetype);
     const maxVitals = bossSpec ? bossSpec.vitals : 1;
-    this.enemy = {
+    const e = {
+      id: this._enemySeq++,
       x,
       z,
       vx: 0,
@@ -470,6 +603,7 @@ export class CombatEngine {
       wounds: 0,
       archetype,
       isBoss: Boolean(bossSpec),
+      isDuo: Boolean(isDuo),
       bossId: bossSpec ? bossSpec.id : null,
       bossKanji: bossSpec ? bossSpec.kanji : null,
       maxVitals,
@@ -484,7 +618,8 @@ export class CombatEngine {
       lastAttackAngle: null,
       attackResolved: false,
       comboLeft: 0,
-      strafeDir: Math.random() < 0.5 ? -1 : 1,
+      flankSide: flankSide || (Math.random() < 0.5 ? -1 : 1),
+      strafeDir: flankSide || (Math.random() < 0.5 ? -1 : 1),
       strafeTimer: 1.15,
       feinted: false,
       deflectAngle: 0,
@@ -493,8 +628,27 @@ export class CombatEngine {
       isRiposteAttack: false,
       lastPlayerAngle: null,
       recentPlayerAngles: [],
-      repeatCount: 0
+      repeatCount: 0,
+      _trace: null
     };
+    if (this.runTrace) {
+      e._trace = {
+        isBoss: Boolean(bossSpec),
+        isDuo: Boolean(isDuo),
+        duoSlot: flankSide >= 0 ? 1 : 0,
+        archetype,
+        points: [{ x, z }]
+      };
+      this.runTrace.enemyPaths.push(e._trace);
+    }
+    return e;
+  }
+
+  _spawnActiveEnemy(x, z, archetype = 'ronin', bossSpec = null) {
+    const e = this._createEnemy(x, z, archetype, bossSpec, Math.random() < 0.5 ? -1 : 1);
+    this.enemies = [e];
+    this.enemy = e;
+    return e;
   }
 
   start() {
@@ -706,26 +860,44 @@ export class CombatEngine {
 
   _tryActiveSwipeParry(stroke) {
     const p = this.player;
-    const e = this.enemy;
-    const atk = e.currentAttack;
-    if (!atk || e.attackResolved) return false;
-    if (this.distance > atk.reach + 0.85) return false;
-    // Inside a polearm sweep's close-range dead zone (or already inside before a thrust launched),
-    // the spearhead is past you — let your cut hit the wielder instead!
-    if (atk.minReach && this.distance < atk.minReach) {
-      if (!atk.isThrust || (e.state === 'strike' && (e.strikeStartDist ?? this.distance) < atk.minReach)) {
+    // Check whichever active rival is currently swinging at us (prioritizing primary target)
+    const candidates = [this.enemy, ...this.enemies.filter((o) => o !== this.enemy)];
+    let e = null;
+    let atk = null;
+    let dist = 99;
+    for (const cand of candidates) {
+      if (!cand || cand.state === 'defeated') continue;
+      const ca = cand.currentAttack;
+      if (!ca || cand.attackResolved) continue;
+      const cd = this._distTo(cand);
+      if (cd > ca.reach + 0.85) continue;
+      const inWin =
+        (cand.state === 'windup' && cand.stateT >= 0.45) ||
+        (cand.state === 'strike' && cand.stateT <= 0.80);
+      if (!inWin) continue;
+      e = cand;
+      atk = ca;
+      dist = cd;
+      break;
+    }
+    if (!e || !atk) return false;
+
+    if (atk.minReach && dist < atk.minReach) {
+      if (!atk.isThrust || (e.state === 'strike' && (e.strikeStartDist ?? dist) < atk.minReach)) {
         return false;
       }
     }
 
-    const inParryWindow =
-      (e.state === 'windup' && e.stateT >= 0.45) ||
-      (e.state === 'strike' && e.stateT <= 0.80);
-    if (!inParryWindow) return false;
-
-    // Must actually cross near the combat clash zone (not swiping off in a corner)
-    const zone = this._evaluateHitZone(p.slashGeom);
+    // Must cross near the attacking enemy's screen position (with offscreen fallback for close flank parries)
+    const zone = this._evaluateHitZone(p.slashGeom, e, true);
     if (zone === 'miss') return false;
+
+    // Parrying an incoming blade naturally turns your body into the clash on steel contact!
+    if (this.enemy !== e) {
+      this.enemy = e;
+      this.pivotTimer = 0.28;
+      this.targetSwitchTimer = 0;
+    }
 
     const curv = Math.abs(stroke.curvature || 0);
     const isCurvedRedirect = curv >= 0.45; // e.g., right -> down -> up hooking/scooping the blade
@@ -785,24 +957,24 @@ export class CombatEngine {
 
     // 1. TRUE STAGGER PARRY: clean perpendicular angle, curved redirect, OR strong head-on beat + sharp timing
     if ((cross >= 0.70 || isCurvedRedirect || (oppose >= 0.82 && clashRatio >= 1.08)) && clashRatio >= 0.90 && sharpTiming) {
-      this._triggerPerfectParry();
+      this._triggerPerfectParry(e);
       return true;
     }
 
     // 2. FORCED SIDE GLANCE: oblique angle, lighter momentum, or slightly off timing — blade skids safely aside, NO stagger!
     if (cross >= 0.50 || isCurvedRedirect || (clashRatio + strafeBonus) >= 0.66) {
-      this._triggerSideGlance();
+      this._triggerSideGlance(e);
       return true;
     }
 
     // 3. HEAVY PUSHBACK: head-on clash while overpowered (e.g. retreating / slow swipe into Shomen)
-    this._triggerHeavyPushback();
+    this._triggerHeavyPushback(e);
     return true;
   }
 
-  _triggerSideGlance() {
+  _triggerSideGlance(target = this.enemy) {
     const p = this.player;
-    const e = this.enemy;
+    const e = target || this.enemy;
     const bs = this._bladeStats();
 
     e.attackResolved = true;
@@ -810,6 +982,7 @@ export class CombatEngine {
     e.stateDur = 0.24;
     e.stateTimer = 0.24;
     e.stateT = 0;
+    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.36);
 
     if (bs.zeroParryRecoil) {
       p.action = 'idle';
@@ -828,9 +1001,9 @@ export class CombatEngine {
     this.cb.onCallout?.('流し', 'subtle');
   }
 
-  _triggerHeavyPushback() {
+  _triggerHeavyPushback(target = this.enemy) {
     const p = this.player;
-    const e = this.enemy;
+    const e = target || this.enemy;
     const bs = this._bladeStats();
 
     e.attackResolved = true;
@@ -838,6 +1011,7 @@ export class CombatEngine {
     e.stateDur = 0.18;
     e.stateTimer = 0.18;
     e.stateT = 0;
+    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.42);
 
     // Shove player back a step from the heavy steel clash (resisted by Iron Tsuba or Lead Sandals)
     if (!this._hasPassive('iron_tsuba') && !this._hasPassive('lead_sandals')) {
@@ -858,9 +1032,9 @@ export class CombatEngine {
     this.cb.onCallout?.('鍔迫', 'red');
   }
 
-  _triggerPerfectParry() {
+  _triggerPerfectParry(target = this.enemy) {
     const p = this.player;
-    const e = this.enemy;
+    const e = target || this.enemy;
     const bs = this._bladeStats();
 
     e.attackResolved = true;
@@ -870,6 +1044,7 @@ export class CombatEngine {
     e.stateT = 0;
     e.comboLeft = 0;
     e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
+    this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.50);
 
     if (bs.zeroParryRecoil) {
       p.action = 'idle';
@@ -891,6 +1066,9 @@ export class CombatEngine {
     this.hitStop = 0.058;
     this.cameraShake = 0.56;
     this.parryZoom = 0.9;
+    if (this.runTrace) {
+      this.runTrace.parries.push({ x: (p.x + e.x) * 0.5, z: (p.z + e.z) * 0.5, quality: 'perfect' });
+    }
 
     this.cb.onParry?.('perfect');
     this.cb.onCallout?.('見切り', 'gold');
@@ -902,6 +1080,8 @@ export class CombatEngine {
     this.cameraShake = Math.max(0, this.cameraShake - dt * 4.5);
     this.parryZoom = Math.max(0, this.parryZoom - dt * 5.0);
     this.targetSwitchTimer = Math.max(0, this.targetSwitchTimer - dt);
+    this.pivotTimer = Math.max(0, this.pivotTimer - dt);
+    this.attackCooldownGlobal = Math.max(0, this.attackCooldownGlobal - dt);
 
     if (this.paused) return;
 
@@ -913,7 +1093,9 @@ export class CombatEngine {
     if (!this.finished) {
       this.elapsed += dt;
     } else if (this.player.hp <= 0) {
-      this.deathT = Math.min(1, this.deathT + dt / 1.05);
+      this.deathElapsed += dt;
+      this.deathT = Math.min(1, this.deathElapsed / 1.0);
+      this.spiritT = Math.max(0, Math.min(1, (this.deathElapsed - 1.15) / 2.8));
     }
 
     if (this.waveBreakTimer > 0 && !this.finished) {
@@ -937,9 +1119,21 @@ export class CombatEngine {
           }
         }
         const next = this.waitingLine.splice(bestIdx, 1)[0];
-        this._spawnActiveEnemy(next.x, next.z, next.archetype, null);
-        this.targetSwitchTimer = 0.85;
-        this.cb.onNextWarrior?.(next.archetype, this.enemy);
+        // Prune defeated slots before adding the stepping-in warrior
+        const alive = this._aliveEnemies();
+        const usedSide = alive.length > 0 ? (alive[0].flankSide || 1) : 1;
+        const isDuoWave = this._desiredActiveCount() > 1;
+        const spawned = this._createEnemy(next.x, next.z, next.archetype, null, -usedSide, isDuoWave);
+        this.enemies = [...alive, spawned];
+        if (alive.length === 0) {
+          this.enemy = spawned;
+          this.targetSwitchTimer = 0.85;
+        }
+        // If we still need another fighter for duo mode, queue the next step-in
+        if (this.waitingLine.length > 0 && this.enemies.length < this._desiredActiveCount()) {
+          this.nextWarriorTimer = this.waveDef?.stepInDelay || 0.45;
+        }
+        this.cb.onNextWarrior?.(spawned.archetype, spawned);
       }
     }
 
@@ -956,11 +1150,35 @@ export class CombatEngine {
 
     this._updatePlayerMovement(dt, input.getMoveVector());
     this._updatePlayerAction(dt);
-    this._updateEnemy(dt);
+    for (const e of this.enemies) {
+      this._updateEnemy(e, dt);
+    }
     this._updateProjectiles(dt);
     this._resolveArenaConstraints();
+    this._selectPrimaryTarget();
 
-    this.distance = Math.hypot(p.x - this.enemy.x, p.z - this.enemy.z);
+    this.distance = this._distTo(this.enemy);
+
+    // Lightweight movement telemetry for the end-of-run Sumi-e Scroll export
+    if (!this.finished && this.runTrace) {
+      this._traceSampleTimer += dt;
+      if (this._traceSampleTimer >= 0.075) {
+        this._traceSampleTimer = 0;
+        const pp = this.runTrace.playerPath;
+        const lastP = pp[pp.length - 1];
+        if (!lastP || Math.hypot(p.x - lastP.x, p.z - lastP.z) >= 0.16) {
+          pp.push({ x: p.x, z: p.z, dash: p.dashTimer > 0 });
+        }
+        for (const e of this.enemies) {
+          if (!e || e.state === 'defeated' || !e._trace) continue;
+          const ep = e._trace.points;
+          const lastE = ep[ep.length - 1];
+          if (!lastE || Math.hypot(e.x - lastE.x, e.z - lastE.z) >= 0.18) {
+            ep.push({ x: e.x, z: e.z });
+          }
+        }
+      }
+    }
   }
 
   _updateProjectiles(dt) {
@@ -969,7 +1187,7 @@ export class CombatEngine {
 
     // Periodic back-line kunai throws in Waves 6+ (only while another warrior waits on the rim & duel is active)
     if (!this.finished && this.waveDef && this.waveDef.kunaiInterval > 0 &&
-        this.waitingLine.length > 0 && e.state !== 'defeated' && !e.isBoss && this.waveBreakTimer <= 0) {
+        this.waitingLine.length > 0 && this._aliveEnemies().length > 0 && !e.isBoss && this.waveBreakTimer <= 0) {
       this.kunaiTimer -= dt;
       if (this.kunaiTimer <= 0) {
         this.kunaiTimer = this.waveDef.kunaiInterval * (0.85 + Math.random() * 0.3);
@@ -1195,16 +1413,22 @@ export class CombatEngine {
     }
   }
 
-  // Invisible anatomical hit-zone check relative to rival's center of mass on screen
-  _evaluateHitZone(geom) {
-    if (!geom) return 'vital';
+  // Invisible anatomical hit-zone check against a rival's real projected screen torso
+  _scoreHitZone(geom, target = this.enemy, allowOffscreen = false) {
+    if (!geom) return { zone: 'vital', norm: 0 };
     const w = window.innerWidth;
     const h = window.innerHeight;
     const minDim = Math.min(w, h);
-    // Camera looks directly at (e.x, 1.32, e.z), projecting rival core near screen center
-    const cx = w * 0.5;
-    const cy = h * 0.45;
-    const distScale = Math.max(0.72, Math.min(1.38, 2.15 / Math.max(1.2, this.distance)));
+
+    if (target && target._onScreen === false && !allowOffscreen) {
+      return { zone: 'miss', norm: 99 };
+    }
+
+    const useProjected = target && typeof target._screenX === 'number' && typeof target._screenY === 'number' && target._onScreen !== false;
+    const cx = useProjected ? target._screenX : w * 0.5;
+    const cy = useProjected ? target._screenY : h * 0.45;
+    const dist = target ? this._distTo(target) : this.distance;
+    const distScale = Math.max(0.72, Math.min(1.38, 2.15 / Math.max(1.2, dist)));
     const vitalLimit = this._bladeStats().vitalNorm;
 
     if (geom.type === 'polyline' && geom.points && geom.points.length >= 2) {
@@ -1216,29 +1440,34 @@ export class CombatEngine {
         if (d < best) best = d;
       }
       const norm = best / (minDim * distScale);
-      if (norm <= vitalLimit) return 'vital';
-      if (norm <= 0.30) return 'glance';
-      return 'miss';
+      if (norm <= vitalLimit) return { zone: 'vital', norm };
+      if (norm <= 0.30) return { zone: 'glance', norm };
+      return { zone: 'miss', norm };
     } else if (geom.type === 'segment') {
       const d = pointToSegmentDist(cx, cy, geom.x0, geom.y0, geom.x1, geom.y1);
       const norm = d / (minDim * distScale);
-      if (norm <= vitalLimit) return 'vital';
-      if (norm <= 0.30) return 'glance';
-      return 'miss';
+      if (norm <= vitalLimit) return { zone: 'vital', norm };
+      if (norm <= 0.30) return { zone: 'glance', norm };
+      return { zone: 'miss', norm };
     } else {
       // Point thrust (Tsuki): matches rival torso silhouette cleanly so tapping directly on the enemy lands
       const d = Math.hypot(cx - geom.x, cy - geom.y);
       const norm = d / (minDim * distScale);
-      if (norm <= vitalLimit) return 'vital';
-      if (norm <= 0.28) return 'glance';
-      return 'miss';
+      if (norm <= vitalLimit) return { zone: 'vital', norm };
+      if (norm <= 0.28) return { zone: 'glance', norm };
+      return { zone: 'miss', norm };
     }
   }
 
-  _enemyGuardCovers(p) {
-    const e = this.enemy;
+  _evaluateHitZone(geom, target = this.enemy, allowOffscreen = false) {
+    return this._scoreHitZone(geom, target, allowOffscreen).zone;
+  }
+
+  _enemyGuardCovers(p, target = this.enemy) {
+    const e = target || this.enemy;
+    const dist = this._distTo(e);
     if (p.action === 'thrust') {
-      if (e.stance === 'yari') return this.distance >= 2.05;
+      if (e.stance === 'yari') return dist >= 2.05;
       if (e.stance === 'niten') return true;
       if (e.stance === 'iaido') return false;
       // Approaching or chudan/jodan samurai naturally guard the center line against blind taps
@@ -1246,7 +1475,7 @@ export class CombatEngine {
     }
     const dx = Math.cos(p.slashAngle);
     const dy = Math.sin(p.slashAngle);
-    if (e.stance === 'yari') return this.distance >= 2.05 && Math.abs(dy) < 0.28;
+    if (e.stance === 'yari') return dist >= 2.05 && Math.abs(dy) < 0.28;
     if (e.stance === 'niten') return Math.abs(dy) < 0.42 || Math.abs(dx) > 0.55;
     if (e.stance === 'iaido') return dy < -0.25;
     if (e.stance === 'jodan') return dy > 0.35;
@@ -1257,18 +1486,33 @@ export class CombatEngine {
 
   _resolvePlayerAttackHit() {
     const p = this.player;
-    const e = this.enemy;
-    if (e.state === 'defeated') return;
-
     const bs = this._bladeStats();
     const baseReach = p.action === 'thrust' ? bs.thrustReach : bs.reach;
     const lungeMult = this._hasPassive('glass_edge') ? 0.56 : 0.45;
     const effectiveReach = baseReach + p.lungeBoost * lungeMult;
-    if (this.distance > effectiveReach) return;
 
-    // Check invisible hit area first — wide swipes miss cleanly!
-    const zone = this._evaluateHitZone(p.slashGeom);
-    if (zone === 'miss') return;
+    // Test every alive rival in reach against where your finger actually sliced/tapped on screen!
+    const alive = this._aliveEnemies();
+    let e = null;
+    let zone = 'miss';
+    let bestScore = Infinity;
+    let dist = 99;
+    for (const cand of alive) {
+      const cd = this._distTo(cand);
+      if (cd > effectiveReach) continue;
+      const res = this._scoreHitZone(p.slashGeom, cand, false);
+      if (res.zone === 'miss') continue;
+      // Slight tie-break preference for current focused target if both scores are equal
+      const tieBias = cand === this.enemy ? -0.025 : 0;
+      const score = res.norm + tieBias;
+      if (score < bestScore) {
+        bestScore = score;
+        e = cand;
+        zone = res.zone;
+        dist = cd;
+      }
+    }
+    if (!e || zone === 'miss') return;
 
     const diff = this._difficulty();
     const arch = this._getArch(e.archetype);
@@ -1292,7 +1536,7 @@ export class CombatEngine {
       (!exhausted && !e.isRiposteAttack && e.state === 'windup' && e.stateT < 0.42);
 
     if (!enemyVulnerable) {
-      const covered = this._enemyGuardCovers(p);
+      const covered = this._enemyGuardCovers(p, e);
       let parryProb;
       if (exhausted) {
         // Slashing on empty breath is slow & telegraphed — rivals easily deflect and counter!
@@ -1312,13 +1556,18 @@ export class CombatEngine {
       if (!exhausted && Math.abs(p.slashCurvature || 0) >= 0.45 && p.action === 'slash') parryProb *= 0.52;
 
       // Archetype guard modifier (e.g., Yari spear cannot effectively parry inside its < 2.05m dead zone)
-      const closeDeadZone = arch.minReach && this.distance < arch.minReach + 0.14;
+      const closeDeadZone = arch.minReach && dist < arch.minReach + 0.14;
       const bScale = closeDeadZone ? (arch.blockScaleClose ?? 0.25) : (arch.blockScale ?? 1.0);
       if (!exhausted) parryProb *= bScale;
 
       // Fury Breath: below 50 stamina (but not completely empty!), desperate cuts tear through guards
       if (!exhausted && this._hasPassive('fury_breath') && p.stamina < 50) {
         parryProb *= 0.22;
+      }
+      // In 2v1, individual rivals guard slightly less tightly so decisive cuts can actually thin the pair
+      const isDuoFight = this._aliveEnemies().length > 1;
+      if (!exhausted && isDuoFight) {
+        parryProb *= 0.72;
       }
 
       if (Math.random() < parryProb) {
@@ -1333,7 +1582,8 @@ export class CombatEngine {
         e.deflectAngle = p.action === 'thrust' ? 0.38 : (p.slashAngle + Math.PI * 0.5);
         // Punish endless slash-spam: 3rd consecutive deflect OR any exhausted swing ripostes cleanly!
         const forceRiposte = exhausted || e.deflectStreak >= 3;
-        e.deflectRiposte = !closeDeadZone && (forceRiposte || (cleanRead && Math.random() < (0.32 + diff.aggression * 0.40)));
+        const riposteChance = (0.32 + diff.aggression * 0.40) * (isDuoFight ? 0.52 : 1.0);
+        e.deflectRiposte = !closeDeadZone && (forceRiposte || (cleanRead && Math.random() < riposteChance));
 
         // Getting cleanly deflected jars your wrists slightly
         p.stamina = Math.max(0, p.stamina - 4);
@@ -1370,6 +1620,18 @@ export class CombatEngine {
     const sprayDx = e.x - p.x;
     const sprayDz = e.z - p.z;
     const sprayLen = Math.hypot(sprayDx, sprayDz) || 1;
+    const fwdX = sprayDx / sprayLen;
+    const fwdZ = sprayDz / sprayLen;
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    // Project screen-space slash angle into top-down arena plane for authentic paper slices!
+    const sCos = Math.cos(p.slashAngle);
+    const sSin = Math.sin(p.slashAngle);
+    let cutX = rightX * sCos + fwdX * sSin * 0.55;
+    let cutZ = rightZ * sCos + fwdZ * sSin * 0.55;
+    const cutLen = Math.hypot(cutX, cutZ) || 1;
+    cutX /= cutLen;
+    cutZ /= cutLen;
 
     if (!isVitalStrike) {
       // Side glance — non-lethal shallow cut
@@ -1383,7 +1645,11 @@ export class CombatEngine {
       e.currentAttack = null;
       this.hitStop = 0.032;
       this.cameraShake = 0.26;
-      this.cb.onEnemyHit?.(false, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen, p.slashAngle, false);
+      if (this.runTrace) {
+        this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: false, isBoss: false });
+        this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: 0.45, isPlayer: false });
+      }
+      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id);
       this.cb.onCallout?.('浅手', 'subtle');
       return;
     }
@@ -1401,13 +1667,17 @@ export class CombatEngine {
       e.currentAttack = null;
       e.comboLeft = 0;
       // Knock boss back cleanly so they shift into their next phase rather than getting stun-locked
-      e.vx = (sprayDx / sprayLen) * 4.2;
-      e.vz = (sprayDz / sprayLen) * 4.2;
+      e.vx = fwdX * 4.2;
+      e.vz = fwdZ * 4.2;
 
       p.bladeBlood = Math.min(1, p.bladeBlood + 0.45);
       this.hitStop = 0.07;
       this.cameraShake = 0.65;
-      this.cb.onEnemyHit?.(false, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen, p.slashAngle, true);
+      if (this.runTrace) {
+        this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: true, isBoss: true });
+        this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: 0.95, isPlayer: false });
+      }
+      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, true, e.id);
       this.cb.onCallout?.('破', 'gold');
       return;
     }
@@ -1417,14 +1687,41 @@ export class CombatEngine {
     e.state = 'defeated';
     this.kills += 1;
     p.bladeBlood = Math.min(1, p.bladeBlood + 0.55);
-    // Blood-Drinker: felling a rival stitches back +10 bled maxStamina!
-    if (this._hasPassive('blood_drinker')) {
-      p.maxStamina = Math.min(100, p.maxStamina + 10);
-      p.stamina = Math.min(p.maxStamina, p.stamina + 10);
-    }
+    // Felling a rival restores wound blood (+10% in 2v1 duo, +5% in 1v1; +10% extra with Blood-Drinker)
+    const baseKillHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 10 : 5;
+    const bonusHeal = this._hasPassive('blood_drinker') ? 10 : 0;
+    const killHeal = baseKillHeal + bonusHeal;
+    p.maxStamina = Math.min(100, p.maxStamina + killHeal);
+    p.stamina = Math.min(this._breathCap(), p.stamina + killHeal);
     this.hitStop = isRiposte ? 0.075 : 0.055;
     this.cameraShake = isRiposte ? 0.72 : 0.48;
-    this.cb.onEnemyHit?.(true, e.x, e.z, sprayDx / sprayLen, sprayDz / sprayLen, p.slashAngle, false);
+    if (this.runTrace) {
+      this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: true, isBoss: Boolean(e.isBoss) });
+      this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: e.isBoss ? 1.55 : 1.15, isPlayer: false });
+    }
+    this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id);
+
+    // Wide horizontal cleave can also clip & stagger a second rival standing right inside the arc!
+    if (p.action === 'slash' && Math.abs(Math.cos(p.slashAngle)) > 0.55) {
+      for (const other of this.enemies) {
+        if (other === e || other.state === 'defeated') continue;
+        const odx = other.x - p.x;
+        const odz = other.z - p.z;
+        const od = Math.hypot(odx, odz);
+        if (od <= effectiveReach + 0.15) {
+          const dot = (odx * fwdX + odz * fwdZ) / Math.max(0.01, od);
+          if (dot > 0.65) {
+            other.state = 'stagger';
+            other.stateDur = 0.36;
+            other.stateTimer = 0.36;
+            other.stateT = 0;
+            other.currentAttack = null;
+            other.vx = (odx / Math.max(0.01, od)) * 2.6;
+            other.vz = (odz / Math.max(0.01, od)) * 2.6;
+          }
+        }
+      }
+    }
 
     const yaw = Math.atan2(p.x - e.x, p.z - e.z);
     this.fallenBlades.push({ x: e.x, z: e.z, yaw, archetype: e.archetype });
@@ -1434,9 +1731,19 @@ export class CombatEngine {
 
     this.cb.onCallout?.('斬', 'gold');
 
+    const remainingAlive = this._aliveEnemies();
+    if (remainingAlive.length > 0) {
+      // Pivot cleanly onto the surviving duo partner with a brief zanshin beat so you aren't insta-jumped mid-turn
+      this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.48);
+      this._selectPrimaryTarget();
+    }
+
     if (this.waitingLine.length > 0) {
-      this.nextWarriorTimer = this.waveDef?.stepInDelay || 0.5;
-    } else {
+      if (this.nextWarriorTimer <= 0 && remainingAlive.length < this._desiredActiveCount()) {
+        const baseDelay = this.waveDef?.stepInDelay || 0.5;
+        this.nextWarriorTimer = remainingAlive.length > 0 ? Math.max(0.85, baseDelay) : baseDelay;
+      }
+    } else if (remainingAlive.length === 0) {
       // Wave Cleared!
       this.projectiles = [];
       if (this.wave === VICTORY_WAVE && !this.endlessMode) {
@@ -1469,10 +1776,9 @@ export class CombatEngine {
     }
   }
 
-  _updateEnemy(dt) {
-    const e = this.enemy;
+  _updateEnemy(e, dt) {
     const p = this.player;
-    if (e.state === 'defeated' || this.finished) return;
+    if (!e || e.state === 'defeated' || this.finished) return;
 
     const diff = this._difficulty();
     const arch = this._getArch(e.archetype);
@@ -1484,11 +1790,20 @@ export class CombatEngine {
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
+    const aliveCount = this._aliveEnemies().length;
+    const isFlanker = aliveCount > 1 && e !== this.enemy;
+    const blockedByAlly = aliveCount > 1 && this._isBlockedByAlly(e);
+    const otherAttacking = aliveCount > 1 && this.enemies.some(
+      (o) => o !== e && o.state !== 'defeated' && (o.state === 'windup' || o.state === 'strike')
+    );
+
     if (e.state === 'idle') {
-      e.stateTimer -= dt;
+      // Flanker ticks attack readiness slightly slower and respects Musashi's line-up blocking
+      const timerRate = isFlanker ? 0.68 : 1.0;
+      e.stateTimer -= dt * timerRate;
       e.strafeTimer -= dt;
       if (e.strafeTimer <= 0) {
-        e.strafeDir = Math.random() < 0.5 ? -1 : 1;
+        e.strafeDir = isFlanker ? (e.flankSide || 1) : (Math.random() < 0.5 ? -1 : 1);
         e.strafeTimer = 0.95 + Math.random() * 1.2;
         if (arch.stances.length > 1) {
           e.stance = dist > arch.preferredMax + 0.45
@@ -1504,9 +1819,48 @@ export class CombatEngine {
       const insideDeadZone = arch.minReach > 0 && dist < arch.minReach;
       let moveFwd = 0;
       let strafeMult = 0.55;
+      let strafeSign = e.strafeDir;
 
-      if (insideDeadZone) {
-        // Yari spearman caught inside dead zone slowly backsteps to reclaim spear maai (slower than player charge!)
+      if (blockedByAlly || isFlanker) {
+        // Vector math in player-centric frame so flanker genuinely orbits OUTWARD to player's side (58-88 deg)
+        // Note: right = (-fwdZ, fwdX) is enemy's right (player's LEFT), so -sideSign moves outward away from primary!
+        const primary = this.enemy;
+        const pToPrimX = primary.x - p.x;
+        const pToPrimZ = primary.z - p.z;
+        const pToPrimLen = Math.max(0.01, Math.hypot(pToPrimX, pToPrimZ));
+        const pToMeX = e.x - p.x;
+        const pToMeZ = e.z - p.z;
+        const pToMeLen = Math.max(0.01, Math.hypot(pToMeX, pToMeZ));
+
+        const cross = (pToPrimX * pToMeZ - pToPrimZ * pToMeX) / (pToPrimLen * pToMeLen);
+        const cosAng = (pToPrimX * pToMeX + pToPrimZ * pToMeZ) / (pToPrimLen * pToMeLen);
+        // Keep persistent flankSide when nearly collinear so they don't flip-flop behind an ally
+        const sideSign = Math.abs(cross) > 0.08 ? (cross >= 0 ? 1 : -1) : (e.flankSide || 1);
+        e.flankSide = sideSign;
+
+        if (blockedByAlly) {
+          // Musashi's "line them up": back rival peels cleanly outward to clear a lane around their ally
+          moveFwd = dist > arch.preferredMax + 0.8 ? 0.35 : -0.10;
+          strafeMult = 1.12;
+          strafeSign = -sideSign;
+        } else {
+          const flankDist = arch.preferredMax + 0.25;
+          moveFwd = dist > flankDist + 0.3 ? 0.92 : dist < arch.preferredMin ? -0.42 : 0.14;
+          if (cosAng > 0.48) {
+            // Angle < ~61 deg: orbit briskly outward toward player's flank!
+            strafeMult = 1.02;
+            strafeSign = -sideSign;
+          } else if (cosAng < -0.05) {
+            // Angle > ~93 deg: ease back into readable side-flank pocket (no cheap 180 deg blind-spot backstab)
+            strafeMult = 0.55;
+            strafeSign = sideSign;
+          } else {
+            // Inside 61-93 deg flanking pocket: menace at the periphery and look for an opening
+            strafeMult = 0.28;
+            strafeSign = -sideSign;
+          }
+        }
+      } else if (insideDeadZone) {
         moveFwd = -(arch.retreatScale || 0.62);
         strafeMult = 0.35;
       } else if (e.archetype === 'iaido' && dist <= arch.preferredMax + 0.25 && dist >= arch.preferredMin - 0.15) {
@@ -1521,13 +1875,16 @@ export class CombatEngine {
         moveFwd = hunting ? 0.42 : 0.22;
       }
 
-      const spd = diff.speed * (arch.speedScale || 1.0) * (hunting && !insideDeadZone ? 1.10 : 1.0);
-      e.vx += ((fwdX * moveFwd * spd + rightX * e.strafeDir * spd * strafeMult) - e.vx) * Math.min(1, dt * 6);
-      e.vz += ((fwdZ * moveFwd * spd + rightZ * e.strafeDir * spd * strafeMult) - e.vz) * Math.min(1, dt * 6);
+      const spd = diff.speed * (arch.speedScale || 1.0) * (hunting && !insideDeadZone && !isFlanker ? 1.10 : 1.0);
+      e.vx += ((fwdX * moveFwd * spd + rightX * strafeSign * spd * strafeMult) - e.vx) * Math.min(1, dt * 6);
+      e.vz += ((fwdZ * moveFwd * spd + rightZ * strafeSign * spd * strafeMult) - e.vz) * Math.min(1, dt * 6);
 
-      if (hunting && !insideDeadZone && e.archetype !== 'iaido') e.stateTimer -= dt * 0.35;
-      if (e.stateTimer <= 0 && dist < arch.attackRange && !insideDeadZone) {
-        this._startEnemyAttack();
+      if (hunting && !insideDeadZone && !isFlanker && e.archetype !== 'iaido') e.stateTimer -= dt * 0.35;
+
+      // Coordinated attack token: never launch two frame-identical simultaneous cuts!
+      const canAttack = !otherAttacking && this.attackCooldownGlobal <= 0 && !blockedByAlly && !insideDeadZone;
+      if (e.stateTimer <= 0 && dist < arch.attackRange && canAttack) {
+        this._startEnemyAttack(e);
       }
     } else if (e.state === 'windup') {
       e.stateTimer -= dt;
@@ -1557,16 +1914,7 @@ export class CombatEngine {
         this.cb.onEnemyGlint?.();
       }
 
-      // If you charge straight into a cocked Yari spear thrust, they release immediately to impale your charge!
-      let earlySpearRelease = false;
-      if (e.archetype === 'yari' && e.currentAttack?.isThrust && e.stateT >= 0.35 && dist < 2.45) {
-        const body = this._getPlayerBodyMomentum();
-        if (body.fwd > 1.0 && Math.abs(body.strafe) < 2.2) {
-          earlySpearRelease = true;
-        }
-      }
-
-      if (e.stateTimer <= 0 || earlySpearRelease) {
+      if (e.stateTimer <= 0) {
         e.state = 'strike';
         e.stateDur = e.currentAttack.strike;
         e.stateTimer = e.stateDur;
@@ -1584,27 +1932,23 @@ export class CombatEngine {
       e.vx *= Math.pow(0.18, dt);
       e.vz *= Math.pow(0.18, dt);
 
-      const atk = e.currentAttack;
-      const impaledCharging = Boolean(
-        atk && atk.isThrust && e.stateT >= 0.24 && dist < 2.25 &&
-        (e.strikeStartDist ?? dist) >= (atk.minReach || 0)
-      );
-      if (!e.attackResolved && (e.stateT >= 0.62 || impaledCharging)) {
+      if (!e.attackResolved && e.stateT >= 0.62) {
         e.attackResolved = true;
-        this._resolveEnemyAttackHit();
+        this._resolveEnemyAttackHit(e);
       }
 
       if (e.stateTimer <= 0) {
         const comboRange = e.archetype === 'niten' ? 2.55 : 3.1;
         if (e.comboLeft > 0 && dist < comboRange && !this.finished) {
           e.comboLeft -= 1;
-          this._startEnemyAttack(true);
+          this._startEnemyAttack(e, true);
         } else {
           e.state = 'recover';
-          const rec = arch.recoveryDur || 0.42;
+          const rec = (arch.recoveryDur || 0.42) + (aliveCount > 1 ? 0.10 : 0);
           e.stateDur = rec;
           e.stateTimer = rec;
           e.stateT = 0;
+          this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, aliveCount > 1 ? 0.72 : 0.40);
         }
       }
     } else if (e.state === 'deflect') {
@@ -1614,9 +1958,9 @@ export class CombatEngine {
       e.vz *= Math.pow(0.08, dt);
 
       if (e.stateTimer <= 0) {
-        if (e.deflectRiposte && dist < arch.attackRange && !(arch.minReach && dist < arch.minReach) && !this.finished) {
+        if (e.deflectRiposte && dist < arch.attackRange && !otherAttacking && !this.finished) {
           e.deflectRiposte = false;
-          this._startEnemyAttack(true, true);
+          this._startEnemyAttack(e, true, true);
         } else {
           e.state = 'idle';
           e.deflectStreak = 0;
@@ -1651,8 +1995,8 @@ export class CombatEngine {
     e.z += e.vz * dt;
   }
 
-  _startEnemyAttack(isCombo = false, isRiposte = false) {
-    const e = this.enemy;
+  _startEnemyAttack(target = this.enemy, isCombo = false, isRiposte = false) {
+    const e = target || this.enemy;
     const diff = this._difficulty();
     const arch = this._getArch(e.archetype);
 
@@ -1717,13 +2061,29 @@ export class CombatEngine {
 
     this.hitStop = 0.075;
     this.cameraShake = 0.92;
+    if (this.runTrace) {
+      this.runTrace.blood.push({ x: p.x, z: p.z, dirX, dirZ, intensity: 0.95, isPlayer: true });
+    }
     this.cb.onPlayerHit?.(p.x, p.z, dirX, dirZ, bleed);
 
     if (p.maxStamina <= 0) {
       p.hp = 0;
       this.finished = true;
       this.deathT = 0;
+      this.deathElapsed = 0;
+      this.spiritT = 0;
       this.deathSide = Math.cos(angleForFall) >= 0 ? 1 : -1;
+      if (this.runTrace) {
+        this.runTrace.deathPos = { x: p.x, z: p.z };
+      }
+      const dropYaw = Math.atan2(this.enemy.x - p.x, this.enemy.z - p.z);
+      this.fallenBlades.push({
+        x: p.x,
+        z: p.z,
+        yaw: dropYaw,
+        archetype: p.build?.blade || 'katana',
+        isPlayer: true
+      });
       this.cb.onCallout?.('敗', 'red');
       clearTimeout(this._endTimer);
       this._endTimer = setTimeout(() => {
@@ -1734,22 +2094,14 @@ export class CombatEngine {
     }
   }
 
-  _resolveEnemyAttackHit() {
+  _resolveEnemyAttackHit(target = this.enemy) {
     const p = this.player;
-    const e = this.enemy;
+    const e = target || this.enemy;
     const atk = e.currentAttack;
     if (!atk) return;
 
-    if (this.distance > atk.reach || p.invuln > 0) return;
-    // Close-range dead zone:
-    // - For wide sweeps (!isThrust), stepping inside < minReach dodges past the spearhead cleanly.
-    // - For straight thrusts (isThrust), only safe if you were ALREADY inside before the thrust launched;
-    //   charging face-first into an oncoming spear thrust impales you!
-    if (atk.minReach && this.distance < atk.minReach) {
-      if (!atk.isThrust || (e.strikeStartDist ?? this.distance) < atk.minReach) {
-        return;
-      }
-    }
+    const dist = this._distTo(e);
+    if (dist > atk.reach || p.invuln > 0) return;
 
     if (p.guardActive) {
       const bs = this._bladeStats();
@@ -1762,7 +2114,7 @@ export class CombatEngine {
         const heldMs = performance.now() - p.guardStartTime;
         const perfectMs = this._hasPassive('iron_tsuba') ? 290 : 210;
         if (heldMs <= perfectMs) {
-          this._triggerPerfectParry();
+          this._triggerPerfectParry(e);
           return;
         }
         // Heavy weapons (Odachi) shove back a static held guard and tax stamina (resisted by Iron Tsuba / Lead Sandals)
@@ -1785,8 +2137,9 @@ export class CombatEngine {
       }
     }
 
-    // Death by a thousand cuts: every wound permanently bleeds down maxStamina
-    const bleed = Math.round(22 * (atk.weight || 1.0));
+    // Death by a thousand cuts: every wound permanently bleeds down maxStamina (slightly softer per cut in 2v1)
+    const baseBleed = this._aliveEnemies().length > 1 ? 18 : 22;
+    const bleed = Math.round(baseBleed * (atk.weight || 1.0));
     const hitDx = p.x - e.x;
     const hitDz = p.z - e.z;
     const hitLen = Math.hypot(hitDx, hitDz) || 1;
@@ -1795,22 +2148,46 @@ export class CombatEngine {
 
   _resolveArenaConstraints() {
     const p = this.player;
-    const e = this.enemy;
+    const alive = this._aliveEnemies();
 
-    const dx = p.x - e.x;
-    const dz = p.z - e.z;
-    const d = Math.hypot(dx, dz);
-    if (d < MIN_SEPARATION && d > 0.001 && e.state !== 'defeated') {
-      const push = (MIN_SEPARATION - d) * 0.5;
-      const nx = dx / d;
-      const nz = dz / d;
-      p.x += nx * push;
-      p.z += nz * push;
-      e.x -= nx * push;
-      e.z -= nz * push;
+    // 1. Player vs every alive rival separation
+    for (const e of alive) {
+      const dx = p.x - e.x;
+      const dz = p.z - e.z;
+      const d = Math.hypot(dx, dz);
+      if (d < MIN_SEPARATION && d > 0.001) {
+        const push = (MIN_SEPARATION - d) * 0.5;
+        const nx = dx / d;
+        const nz = dz / d;
+        p.x += nx * push;
+        p.z += nz * push;
+        e.x -= nx * push;
+        e.z -= nz * push;
+      }
     }
 
-    for (const f of [p, e]) {
+    // 2. Enemy vs Enemy solid separation so duo rivals NEVER overlap in 3D space!
+    for (let i = 0; i < alive.length; i++) {
+      for (let j = i + 1; j < alive.length; j++) {
+        const a = alive[i];
+        const b = alive[j];
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const d = Math.hypot(dx, dz);
+        if (d < ENEMY_SEPARATION) {
+          const nx = d > 0.001 ? dx / d : 1;
+          const nz = d > 0.001 ? dz / d : 0;
+          const push = (ENEMY_SEPARATION - d) * 0.5;
+          a.x += nx * push;
+          a.z += nz * push;
+          b.x -= nx * push;
+          b.z -= nz * push;
+        }
+      }
+    }
+
+    // 3. Keep everyone inside the dueling ring
+    for (const f of [p, ...alive]) {
       const r = Math.hypot(f.x, f.z);
       if (r > ARENA_RADIUS) {
         f.x = (f.x / r) * ARENA_RADIUS;

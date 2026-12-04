@@ -1,19 +1,24 @@
 # Next Session Roadmap
 
-## 1. Court Corner Targets
-- **Targetable Corner Zones**:
-  - Add deep court corners (e.g. sharp deuce and ad corner pockets near the baseline / sideline intersection) as explicit selectable target points.
-- **Risk vs Reward Dynamic**:
-  - **Higher Execution Risk**: The landing distribution randomness operates over a significantly smaller target box; hitting accuracy threshold is stricter, making mishits (sailing long or pulling wide) more frequent.
-  - **Defensive Punishment Reward**: Counted as being +1 effective distance unit further away from the defending player relative to normal baseline cells.
-  - **Defensive Cost**: Defenders require additional stamina expenditure or suffer elevated reaching / error penalties to return balls struck cleanly into the corners.
+## Design Principles
+- **Stealth Depth**: Keep the interface clean, icon-first, and seemingly simple while hiding deep tennis simulation underneath. Feedback should be physical and visual (marks, slides, inertia, ball flight) rather than HUD meters.
+- **Icon-Only Hand Cards**: Keep player hand cards minimal and immediately legible on mobile without text clutter.
 
-## 2. Post-Game Deck Drafting & Optimization ("Deck Fixing")
-- **Post-Game Reward Draft Phase**:
-  - After concluding each game (service / return cycle completion), trigger a drafting modal presenting a choice of 3 cards to add to the deck:
-    - 2 options from cards already in the deck / card pool (reinforcements).
-    - 1 option offering a brand new or upgraded shot (e.g. higher-pace flat drive, acute angled drop, aggressive kick serve).
-- **Deck Pruning**:
-  - Offer the player the option to drop / trim 1 card from their active deck to keep the draw pile streamlined.
-- **Shot Specialization & Synergy Mechanic**:
-  - The more copies of a specific shot archetype retained in the deck, the higher the mastery and precision bonus when executing that shot (e.g. progressive accuracy bonus or reduced stamina fatigue for practiced stroke patterns).
+## 1. Match Structure (First to 3, Normal Advantage)
+- First to 3 games wins a match, with standard Deuce / Advantage tennis scoring inside each game.
+- Match conclusion summary with Match Artifact recap and progression into the next tournament round (or rematch).
+
+## 2. Surfaces & Physics (`?surface=hard|clay|grass`)
+- URL parameter selection (`?surface=clay`, etc.) to test and play each surface directly.
+- **Gameplay effects**:
+  - **Hard**: Balanced baseline speed, bounce, and spin.
+  - **Clay** (deep terracotta red): Slower ball flight, stronger topspin kickback, longer rallies, player sprint acceleration / slide deceleration with visible **skid marks** and persistent **ball bounce marks**.
+  - **Grass**: Faster low-skidding flight, dangerous flat serves and low slices.
+- **Slice Rebalance**: Make slices genuinely dangerous and worth keeping in the deck (low bounce skid, better neutral/defensive disruption, and stronger synergy on grass/fast points rather than getting trimmed for drops).
+
+## 3. Tournament Mode & Persistent Deck
+- Multi-round tournament bracket against distinct opponent archetypes with custom decks and AI behavior.
+- Carry the player's customized Serve & Rally master decks across matches in a tournament run.
+
+## 4. Pick-Up-and-Play Persistence (`localStorage`)
+- Auto-save active match/tournament state (score, decks, hands, surface, shot trail/artifact) so closing and reopening the PWA resumes seamlessly.

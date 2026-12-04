@@ -42,6 +42,7 @@
       </div>
       <div id="boss-vitals" class="boss-vitals hidden" aria-hidden="true"></div>
       <div class="hud-actions">
+        <button id="btn-fullscreen" class="icon-btn desktop-only" aria-label="Toggle Fullscreen" title="Fullscreen">⛶</button>
         <button id="btn-mute" class="icon-btn" aria-label="Toggle Sound" title="Sound">🔊</button>
         <button id="btn-menu" class="icon-btn" aria-label="Menu" title="Menu">☰</button>
       </div>
@@ -81,27 +82,83 @@
       <div class="menu-card">
         <div class="crest">鍔</div>
         <h1>TSUBA</h1>
-        <div id="app-version" class="version-badge"></div>
+        <p class="tagline">One clean cut kills. Parry to survive.</p>
 
-        <button id="btn-start" class="primary-btn">DRAW</button>
-
-        <div class="controls-guide">
-          <div class="guide-item">
-            <strong>Blade (Upper)</strong>
-            <span>Swipe to cut · Cross-swipe to parry · Hold to guard · Tap to thrust</span>
+        <div class="how-grid" aria-label="How to Fight">
+          <div class="how-tile">
+            <svg class="how-icon" viewBox="0 0 28 28" aria-hidden="true">
+              <path d="M5 22 Q13 13 23 5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+              <path d="M18 5 L23.5 4.5 L22.5 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <div class="how-text">
+              <strong>Cut</strong>
+              <span class="touch-only">Swipe across · Tap thrust</span>
+              <span class="desktop-only">Drag across · Click thrust</span>
+            </div>
           </div>
-          <div class="guide-item">
-            <strong>Footwork (Lower)</strong>
-            <span>Drag to move · Flick to charge or evade (Keys: Arrows / WASD + Space)</span>
+
+          <div class="how-tile">
+            <svg class="how-icon" viewBox="0 0 28 28" aria-hidden="true">
+              <path d="M6 21 L21 7" fill="none" stroke="rgba(242,236,225,0.45)" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M7 7 L21 21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+              <path d="M14 9 L15.2 12.8 L19 14 L15.2 15.2 L14 19 L12.8 15.2 L9 14 L12.8 12.8 Z" fill="#ffe5a3" />
+            </svg>
+            <div class="how-text">
+              <strong>Parry</strong>
+              <span>Cross their incoming cut</span>
+            </div>
+          </div>
+
+          <div class="how-tile">
+            <svg class="how-icon" viewBox="0 0 28 28" aria-hidden="true">
+              <path d="M14 5 L14 23" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              <path d="M9.5 18 L18.5 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              <circle cx="14" cy="11.5" r="7.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.5 2.5" opacity="0.6" />
+            </svg>
+            <div class="how-text">
+              <strong>Guard</strong>
+              <span class="touch-only">Hold upper screen</span>
+              <span class="desktop-only">Hold right-click</span>
+            </div>
+          </div>
+
+          <div class="how-tile">
+            <svg class="how-icon" viewBox="0 0 28 28" aria-hidden="true">
+              <circle cx="14" cy="14" r="3" fill="currentColor" opacity="0.85" />
+              <path d="M14 5 L14 9 M14 19 L14 23 M5 14 L9 14 M19 14 L23 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+            <div class="how-text">
+              <strong>Footwork</strong>
+              <span class="touch-only">Drag low · Flick dash · Tap turn</span>
+              <span class="desktop-only">WASD · Space dash · Tab turn</span>
+            </div>
           </div>
         </div>
 
-        <div class="changelog">
-          <div class="changelog-head">What’s New</div>
+        <div class="mode-toggle" role="radiogroup" aria-label="Duel Mode">
+          <button id="btn-mode-solo" class="mode-opt active" type="button" role="radio" aria-checked="true">
+            <span class="mode-kanji">一騎</span>
+            <span>1v1</span>
+          </button>
+          <button id="btn-mode-duo" class="mode-opt" type="button" role="radio" aria-checked="false">
+            <span class="mode-kanji">二対一</span>
+            <span>2v1</span>
+          </button>
+        </div>
+
+        <button id="btn-start" class="primary-btn">DRAW</button>
+
+        <button id="btn-changelog-toggle" class="version-toggle" type="button" aria-expanded="false">
+          <span id="app-version"></span>
+          <span class="version-sep">·</span>
+          <span>What’s new</span>
+        </button>
+
+        <div id="changelog-drawer" class="changelog hidden">
           <ul>
-            <li>Tap-to-thrust (Tsuki) now out-reaches slashes (~2.92m) with fairer tap aim</li>
-            <li>Tiredness (ash bar) is separate from Blood Loss (red bar); Rest clears it</li>
-            <li>Tuned stamina, ripostes &amp; Yari anti-charge thrusts</li>
+            <li>Felling rivals recovers wound blood (+10% in 2v1 duo, +5% in 1v1)</li>
+            <li>Title screen 1v1 / 2v1 mode toggle, desktop fullscreen &amp; pause menu</li>
+            <li>Sticky 2v1 focus, pine-jade scroll ink &amp; drawn stat icons</li>
           </ul>
         </div>
       </div>
@@ -160,7 +217,10 @@
           </div>
         </div>
         <button id="btn-endless" class="primary-btn">ENDLESS</button>
-        <button id="btn-victory-again" class="secondary-btn">AGAIN</button>
+        <div class="action-row">
+          <button id="btn-victory-scroll" class="secondary-btn" type="button">SCROLL · 画</button>
+          <button id="btn-victory-again" class="secondary-btn" type="button">AGAIN</button>
+        </div>
       </div>
     </div>
 
@@ -199,6 +259,18 @@
           </div>
         </div>
         <button id="btn-rematch" class="primary-btn">AGAIN</button>
+        <button id="btn-result-scroll" class="secondary-btn" type="button">SCROLL · 画</button>
+      </div>
+    </div>
+
+    <!-- Sumi-e Run Artifact PNG Preview & Save Modal -->
+    <div id="scroll-overlay" class="overlay hidden">
+      <div class="scroll-modal">
+        <img id="scroll-preview" alt="TSUBA Sumi-e Duel Scroll" />
+        <div class="scroll-actions">
+          <button id="btn-scroll-save" class="primary-btn" type="button">SAVE PNG</button>
+          <button id="btn-scroll-close" class="secondary-btn" type="button">CLOSE</button>
+        </div>
       </div>
     </div>
   </div>
