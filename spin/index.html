@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Spin">
   <title>Spin</title>
   <link rel="icon" type="image/png" href="./icon.png">
   <link rel="manifest" href="./manifest.json">
@@ -105,6 +108,20 @@
   </div>
 
   <div id="splash-overlay" aria-label="Spin Start Screen"></div>
+
+  <!-- iOS Require Install Gate (shown only in non-standalone iOS Safari) -->
+  <div id="install-overlay" class="install-overlay" aria-label="Install Spin">
+    <div class="install-card">
+      <img src="./icon.png" alt="Spin" class="install-icon">
+      <h1 class="install-title">SPIN</h1>
+      <p class="install-copy">Install to your Home Screen for full-screen portrait play without browser scroll.</p>
+      <div class="install-steps">
+        <div><strong>1.</strong> Tap the Share button <span>⎋</span> in Safari</div>
+        <div><strong>2.</strong> Choose <strong>Add to Home Screen</strong></div>
+        <div><strong>3.</strong> Launch <strong>Spin</strong> from your Home Screen</div>
+      </div>
+    </div>
+  </div>
 </div>
 
   <div id="update-banner">

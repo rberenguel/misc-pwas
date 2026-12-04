@@ -1,4 +1,4 @@
-const CACHE = 'spin-v0.1.47';
+const CACHE = 'spin-v0.1.48';
 const PRECACHE = [
   './',
   './index.html',

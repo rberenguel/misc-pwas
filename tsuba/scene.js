@@ -1841,8 +1841,8 @@ export class DuelScene {
     let desiredYaw = Math.atan2(dxLook, dzLook);
     const desiredPitch = Math.atan2(1.32 - 1.56, horizDist);
 
-    // Soft dual-framing in 2v1: gently lean ~24% toward the second rival when both are in front
-    // so both blades stay readable on a portrait screen without stealing your aim!
+    // Soft dual-framing in 2v1: gently lean toward the second rival, strictly capped to <= 28%
+    // of the real horizontal half-FOV so your locked rival NEVER drifts out of sword alignment!
     const aliveList = Array.isArray(state.enemies)
       ? state.enemies.filter((en) => en && en.state !== 'defeated')
       : [];
@@ -1855,9 +1855,13 @@ export class DuelScene {
         while (sep > Math.PI) sep -= Math.PI * 2;
         while (sep < -Math.PI) sep += Math.PI * 2;
         const absSep = Math.abs(sep);
-        if (absSep < 1.45) {
-          const weight = 0.24 * Math.max(0, 1 - Math.max(0, absSep - 0.95) / 0.50);
-          desiredYaw += sep * weight;
+        if (absSep < 1.35) {
+          const vHalfRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
+          const hHalfRad = Math.atan(Math.tan(vHalfRad) * this.camera.aspect);
+          const maxLean = hHalfRad * 0.28;
+          const fade = Math.max(0, 1 - Math.max(0, absSep - 0.85) / 0.50);
+          const lean = Math.min(absSep * 0.18, maxLean) * fade;
+          desiredYaw += Math.sign(sep) * lean;
         }
       }
     }
@@ -1872,8 +1876,9 @@ export class DuelScene {
       while (dYaw > Math.PI) dYaw -= Math.PI * 2;
       while (dYaw < -Math.PI) dYaw += Math.PI * 2;
 
-      // Crisp waist-twist speed on manual footwork tap pivot; cinematic acquire between waves
-      const turnSpeed = state.pivotTimer > 0 ? 12.5 : state.targetSwitchTimer > 0 ? 3.8 : 9.5;
+      // Tight tracking during active movement/circling so sword never lags behind the rival;
+      // crisp turn on manual pivot, smooth acquire on wave transitions.
+      const turnSpeed = state.pivotTimer > 0 ? 15.0 : state.targetSwitchTimer > 0 ? 4.5 : 24.0;
       const alpha = 1 - Math.exp(-turnSpeed * dt);
       this.lookYaw += dYaw * alpha;
       this.lookPitch += (desiredPitch - this.lookPitch) * alpha;
@@ -1965,7 +1970,7 @@ export class DuelScene {
     }
 
     // Project every alive rival's real 3D torso to 2D screen coordinates for direct screen-space slashing
-    this.camera.updateMatrixWorld();
+    this.camera.updateMatrixWorld(true);
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const activeEnemies = Array.isArray(state.enemies) && state.enemies.length > 0

@@ -559,6 +559,8 @@ function showResult() {
 }
 
 let lastScrollCanvas = null;
+let lastScrollBlob = null;
+let lastScrollFile = null;
 
 function openRunScroll() {
   if (!scrollOverlay || !scrollPreviewEl) return;
@@ -566,36 +568,69 @@ function openRunScroll() {
     ? FIVE_RINGS_QUOTES[lastQuoteIdx]
     : FIVE_RINGS_QUOTES[Math.floor(Math.random() * FIVE_RINGS_QUOTES.length)];
   lastScrollCanvas = renderRunScroll(combat, quote);
+  lastScrollBlob = null;
+  lastScrollFile = null;
   scrollPreviewEl.src = lastScrollCanvas.toDataURL('image/png');
   scrollOverlay.classList.remove('hidden');
+
+  // Pre-build PNG blob/File immediately while user views the scroll so tapping Save invokes
+  // iOS navigator.share() synchronously within the tap gesture (avoids iOS NotAllowedError & blob fallback!)
+  lastScrollCanvas.toBlob((blob) => {
+    if (!blob) return;
+    lastScrollBlob = blob;
+    try {
+      // Minimal File without forcing a custom filename or share title (extra title/text causes iOS to bundle a .txt file!)
+      lastScrollFile = new File([blob], 'tsuba.png', { type: 'image/png' });
+    } catch (_) {
+      lastScrollFile = null;
+    }
+  }, 'image/png');
 }
 
 async function saveRunScroll() {
   if (!lastScrollCanvas) return;
-  const filename = `tsuba-wave${combat.wave || 1}-${combat.kills || 0}felled.png`;
-  const blob = await new Promise((resolve) => lastScrollCanvas.toBlob(resolve, 'image/png'));
-  if (!blob) return;
 
-  // Prefer native iOS Share Sheet ("Save Image" directly to Photos in standalone PWA!)
-  try {
-    const file = new File([blob], filename, { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      await navigator.share({ files: [file], title: 'TSUBA Duel Scroll' });
-      return;
+  // Prefer native System Share Sheet synchronously (pure { files: [file] } — no title/text so iOS saves a clean image only!)
+  if (lastScrollFile && typeof navigator.share === 'function') {
+    const canShareFiles = !navigator.canShare || navigator.canShare({ files: [lastScrollFile] });
+    if (canShareFiles) {
+      try {
+        await navigator.share({ files: [lastScrollFile] });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
     }
-  } catch (err) {
-    if (err && err.name === 'AbortError') return;
   }
 
-  // Fallback direct PNG download on desktop
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  // Fallback if blob wasn't ready yet on ultra-fast tap
+  const blob = lastScrollBlob || await new Promise((resolve) => lastScrollCanvas.toBlob(resolve, 'image/png'));
+  if (!blob) return;
+
+  if (typeof navigator.share === 'function') {
+    try {
+      const file = new File([blob], 'tsuba.png', { type: 'image/png' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+  }
+
+  // Desktop fallback: direct PNG download (never force a filename download on iOS/mobile)
+  if (!scene.isMobile) {
+    const filename = `tsuba-wave${combat.wave || 1}-${combat.kills || 0}felled.png`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
 }
 
 btnStart?.addEventListener('click', () => {

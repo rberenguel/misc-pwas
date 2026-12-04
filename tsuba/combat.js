@@ -888,9 +888,10 @@ export class CombatEngine {
       }
     }
 
-    // Must cross near the attacking enemy's screen position (with offscreen fallback for close flank parries)
-    const zone = this._evaluateHitZone(p.slashGeom, e, true);
-    if (zone === 'miss') return false;
+    // Must cross near either the attacking rival's screen torso OR screen center so fast strafing never drops a valid parry
+    const hitEnemy = this._scoreHitZone(p.slashGeom, e, true);
+    const hitCenter = this._scoreHitZone(p.slashGeom, null, true);
+    if (hitEnemy.norm > 0.44 && hitCenter.norm > 0.40) return false;
 
     // Parrying an incoming blade naturally turns your body into the clash on steel contact!
     if (this.enemy !== e) {
@@ -928,9 +929,11 @@ export class CombatEngine {
     if (!atk.isThrust) {
       const ex = Math.cos(atk.angle);
       const ey = Math.sin(atk.angle);
-      // Vector from enemy cut origin toward screen center vs where our stroke started
-      const startRelX = (stroke.x0 - w * 0.5) / Math.min(w, h);
-      const startRelY = (stroke.y0 - h * 0.42) / Math.min(w, h);
+      const refX = (typeof e._screenX === 'number' && e._onScreen !== false) ? e._screenX : w * 0.5;
+      const refY = (typeof e._screenY === 'number' && e._onScreen !== false) ? e._screenY : h * 0.42;
+      // Vector from enemy cut origin toward rival center vs where our stroke started
+      const startRelX = (stroke.x0 - refX) / Math.min(w, h);
+      const startRelY = (stroke.y0 - refY) / Math.min(w, h);
       const alongEnemy = startRelX * ex + startRelY * ey;
       // Starting on the incoming half (alongEnemy < 0.15) intercepts earlier with stronger leverage
       approachBonus = alongEnemy < 0.15 ? 1.08 : 0.84;
@@ -1425,8 +1428,11 @@ export class CombatEngine {
     }
 
     const useProjected = target && typeof target._screenX === 'number' && typeof target._screenY === 'number' && target._onScreen !== false;
-    const cx = useProjected ? target._screenX : w * 0.5;
-    const cy = useProjected ? target._screenY : h * 0.45;
+    const rawCx = useProjected ? target._screenX : w * 0.5;
+    const rawCy = useProjected ? target._screenY : h * 0.45;
+    // Clamp projected center slightly when allowOffscreen (locked target / parry) so momentary edge drift never drops hits
+    const cx = allowOffscreen ? Math.max(w * 0.14, Math.min(w * 0.86, rawCx)) : rawCx;
+    const cy = allowOffscreen ? Math.max(h * 0.18, Math.min(h * 0.72, rawCy)) : rawCy;
     const dist = target ? this._distTo(target) : this.distance;
     const distScale = Math.max(0.72, Math.min(1.38, 2.15 / Math.max(1.2, dist)));
     const vitalLimit = this._bladeStats().vitalNorm;
@@ -1500,7 +1506,8 @@ export class CombatEngine {
     for (const cand of alive) {
       const cd = this._distTo(cand);
       if (cd > effectiveReach) continue;
-      const res = this._scoreHitZone(p.slashGeom, cand, false);
+      // Locked target stays hittable even during rapid close-range strafing; unfocused partner must be visibly on screen
+      const res = this._scoreHitZone(p.slashGeom, cand, cand === this.enemy);
       if (res.zone === 'miss') continue;
       // Slight tie-break preference for current focused target if both scores are equal
       const tieBias = cand === this.enemy ? -0.025 : 0;

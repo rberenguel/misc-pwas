@@ -1493,10 +1493,24 @@ function showSplash() {
   });
 }
 
+// iOS Require Install gate (forces standalone Home Screen launch on iPhone/iPad Safari)
+function checkIosInstallGate() {
+  const ua = navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone = window.navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  const installOverlay = document.getElementById('install-overlay');
+  if (isIos && !isStandalone && installOverlay) {
+    installOverlay.style.display = 'flex';
+    return true;
+  }
+  return false;
+}
+
 // Initial boot
 function boot() {
   resetPlayerDecks();
   resetCpuDecks();
+  if (checkIosInstallGate()) return;
   showSplash();
 }
 
