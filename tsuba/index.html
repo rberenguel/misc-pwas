@@ -148,6 +148,15 @@
 
         <button id="btn-start" class="primary-btn">DRAW</button>
 
+        <!-- Shown automatically only on WebXR-capable headsets (e.g. Meta Quest Browser) -->
+        <div id="vr-controls" class="vr-controls hidden">
+          <button id="btn-enter-vr" class="secondary-btn vr-btn" type="button">ENTER VR · 仮想</button>
+          <div class="hand-toggle" role="radiogroup" aria-label="Sword Hand">
+            <button id="btn-hand-right" class="hand-opt active" type="button" role="radio" aria-checked="true">Right Hand</button>
+            <button id="btn-hand-left" class="hand-opt" type="button" role="radio" aria-checked="false">Left Hand</button>
+          </div>
+        </div>
+
         <button id="btn-changelog-toggle" class="version-toggle" type="button" aria-expanded="false">
           <span id="app-version"></span>
           <span class="version-sep">·</span>
@@ -156,9 +165,9 @@
 
         <div id="changelog-drawer" class="changelog hidden">
           <ul>
-            <li>Felling rivals recovers wound blood (+10% in 2v1 duo, +5% in 1v1)</li>
-            <li>Title screen 1v1 / 2v1 mode toggle, desktop fullscreen &amp; pause menu</li>
-            <li>Sticky 2v1 focus, pine-jade scroll ink &amp; drawn stat icons</li>
+            <li>Meta Quest WebXR VR mode: 6DoF katana cutting &amp; parrying, haptics &amp; slashable 3D cards</li>
+            <li>Left/Right dominant-hand toggle, smooth locomotion &amp; 360° roomscale turning</li>
+            <li>Wound-blood recovery on kills, 1v1/2v1 toggle &amp; Xuan-paper Sumi-e Scroll PNG</li>
           </ul>
         </div>
       </div>

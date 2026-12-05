@@ -241,6 +241,8 @@ export class CombatEngine {
   constructor(callbacks) {
     this.cb = callbacks;
     this._duoOverride = null;
+    this.xrMode = false;
+    this.xrHeadYaw = Math.PI;
     this.reset();
   }
 
@@ -811,11 +813,17 @@ export class CombatEngine {
       p.queuedSlash = null;
     }
 
-    const toEnemyX = this.enemy.x - p.x;
-    const toEnemyZ = this.enemy.z - p.z;
-    const dist = Math.max(0.01, Math.hypot(toEnemyX, toEnemyZ));
-    const fwdX = toEnemyX / dist;
-    const fwdZ = toEnemyZ / dist;
+    let fwdX, fwdZ;
+    if (this.xrMode) {
+      fwdX = Math.sin(this.xrHeadYaw);
+      fwdZ = Math.cos(this.xrHeadYaw);
+    } else {
+      const toEnemyX = this.enemy.x - p.x;
+      const toEnemyZ = this.enemy.z - p.z;
+      const dist = Math.max(0.01, Math.hypot(toEnemyX, toEnemyZ));
+      fwdX = toEnemyX / dist;
+      fwdZ = toEnemyZ / dist;
+    }
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
@@ -975,7 +983,7 @@ export class CombatEngine {
     return true;
   }
 
-  _triggerSideGlance(target = this.enemy) {
+  _triggerSideGlance(target = this.enemy, clashPoint = null) {
     const p = this.player;
     const e = target || this.enemy;
     const bs = this._bladeStats();
@@ -987,7 +995,7 @@ export class CombatEngine {
     e.stateT = 0;
     this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.36);
 
-    if (bs.zeroParryRecoil) {
+    if (bs.zeroParryRecoil || this.xrMode) {
       p.action = 'idle';
       p.actionT = 0;
     } else {
@@ -1000,11 +1008,11 @@ export class CombatEngine {
     this.stats.parries += 1;
     this.hitStop = 0.036;
     this.cameraShake = 0.34;
-    this.cb.onParry?.('glance');
+    this.cb.onParry?.('glance', clashPoint);
     this.cb.onCallout?.('流し', 'subtle');
   }
 
-  _triggerHeavyPushback(target = this.enemy) {
+  _triggerHeavyPushback(target = this.enemy, clashPoint = null) {
     const p = this.player;
     const e = target || this.enemy;
     const bs = this._bladeStats();
@@ -1016,11 +1024,11 @@ export class CombatEngine {
     e.stateT = 0;
     this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.42);
 
-    // Shove player back a step from the heavy steel clash (resisted by Iron Tsuba or Lead Sandals)
-    if (!this._hasPassive('iron_tsuba') && !this._hasPassive('lead_sandals')) {
+    // Shove player back a step from the heavy steel clash (resisted by Iron Tsuba, Lead Sandals, or reduced in VR comfort)
+    if (!this._hasPassive('iron_tsuba') && !this._hasPassive('lead_sandals') && !this.xrMode) {
       this._impulsePlayerForward(-2.8);
     }
-    if (bs.zeroParryRecoil) {
+    if (bs.zeroParryRecoil || this.xrMode) {
       p.action = 'idle';
       p.actionT = 0;
     } else {
@@ -1031,11 +1039,11 @@ export class CombatEngine {
 
     this.hitStop = 0.05;
     this.cameraShake = 0.62;
-    this.cb.onParry?.('heavy');
+    this.cb.onParry?.('heavy', clashPoint);
     this.cb.onCallout?.('鍔迫', 'red');
   }
 
-  _triggerPerfectParry(target = this.enemy) {
+  _triggerPerfectParry(target = this.enemy, clashPoint = null) {
     const p = this.player;
     const e = target || this.enemy;
     const bs = this._bladeStats();
@@ -1049,7 +1057,7 @@ export class CombatEngine {
     e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
     this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.50);
 
-    if (bs.zeroParryRecoil) {
+    if (bs.zeroParryRecoil || this.xrMode) {
       p.action = 'idle';
       p.actionT = 0;
     } else {
@@ -1073,8 +1081,106 @@ export class CombatEngine {
       this.runTrace.parries.push({ x: (p.x + e.x) * 0.5, z: (p.z + e.z) * 0.5, quality: 'perfect' });
     }
 
-    this.cb.onParry?.('perfect');
+    this.cb.onParry?.('perfect', clashPoint);
     this.cb.onCallout?.('見切り', 'gold');
+  }
+
+  // --- WebXR 6DoF Physical Blade Entry Points ---
+  xrDeflectKunai(pr) {
+    if (!pr || pr.deflected || this.finished) return false;
+    const p = this.player;
+    const side = Math.random() < 0.5 ? 1 : -1;
+    const speed = Math.hypot(pr.vx, pr.vz) || 9;
+    const nx = pr.vx / speed;
+    const nz = pr.vz / speed;
+    pr.vx = (-nx * 0.55 - nz * side * 0.85) * speed * 1.15;
+    pr.vz = (-nz * 0.55 + nx * side * 0.85) * speed * 1.15;
+    pr.vy = 2.6;
+    pr.deflected = true;
+    pr.life = 0.48;
+
+    const kunaiBreath = this._hasPassive('iron_tsuba') ? 10 : 4;
+    p.stamina = Math.min(this._breathCap(), p.stamina + kunaiBreath);
+    this.stats.parries += 1;
+    this.hitStop = 0.024;
+    this.cb.onKunaiDeflect?.(pr.x, pr.y, pr.z);
+    this.cb.onCallout?.('弾', 'gold');
+    return true;
+  }
+
+  xrBladeParry(target, { angle = 0, power = 1.0, clashPoint = null } = {}) {
+    if (!this.active || this.finished || this.paused || !target || target.state === 'defeated') return false;
+    const atk = target.currentAttack;
+    if (!atk || target.attackResolved) return false;
+
+    const p = this.player;
+    p.slashAngle = angle;
+
+    let cross, oppose, dot;
+    if (atk.isThrust) {
+      cross = Math.abs(Math.cos(angle));
+      oppose = 0;
+      dot = 0;
+      if (cross < 0.40) return false;
+    } else {
+      const diff = angle - atk.angle;
+      dot = Math.cos(diff);
+      cross = Math.abs(Math.sin(diff));
+      oppose = Math.max(0, -dot);
+      if (dot > 0.55) return false;
+      if (cross < 0.40 && oppose < 0.60) return false;
+    }
+
+    const bs = this._bladeStats();
+    const body = this._getPlayerBodyMomentum();
+    const fwdMomentum = Math.max(-0.25, Math.min(0.40, body.fwd * 0.09)) + p.lungeBoost * 0.25;
+    const playerMomentum = (power * (0.76 + cross * 0.38 + oppose * 0.16) + fwdMomentum) * bs.parryLeverage;
+    const enemyMomentum = (atk.weight || 1.0) * (target.state === 'strike' ? 1.08 : 0.92);
+    const clashRatio = playerMomentum / enemyMomentum;
+
+    const sharpTiming =
+      (target.state === 'windup' && target.stateT >= 0.55) ||
+      (target.state === 'strike' && target.stateT <= 0.72);
+
+    if ((cross >= 0.58 || (oppose >= 0.75 && clashRatio >= 1.0)) && clashRatio >= 0.82 && sharpTiming) {
+      this._triggerPerfectParry(target, clashPoint);
+      return true;
+    }
+    if (cross >= 0.42 || clashRatio >= 0.62) {
+      this._triggerSideGlance(target, clashPoint);
+      return true;
+    }
+    this._triggerHeavyPushback(target, clashPoint);
+    return true;
+  }
+
+  xrBladeHit(target, { slashAngle = 0, power = 1.0, isThrust = false, zone = 'vital', hitPoint = null } = {}) {
+    if (!this.active || this.finished || this.paused || !target || target.state === 'defeated') return;
+    const p = this.player;
+    const bs = this._bladeStats();
+    const emptyLungs = p.stamina < 10;
+    const costMult = bs.staminaCostMult * (this._hasPassive('chipped_edge') ? 1.18 : 1.0);
+    const cost = (8 + power * 8.5) * costMult;
+    p.stamina = Math.max(0, p.stamina - cost);
+    p.exhaustedSwing = emptyLungs;
+    if (emptyLungs) this._addFatigue(1.2 * bs.staminaCostMult);
+    if (bs.selfBleedOnSwing > 0) {
+      p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
+      p.stamina = Math.min(p.stamina, this._breathCap());
+    }
+    p.staminaRegenDelay = 0.62 * (this._hasPassive('fury_breath') ? 2.0 : 1.0);
+    p.slashAngle = slashAngle;
+    p.slashPower = power;
+    p.slashCurvature = 0;
+
+    const prevAction = p.action;
+    p.action = isThrust ? 'thrust' : 'slash';
+    const dist = this._distTo(target);
+    const effectiveReach = (isThrust ? bs.thrustReach : bs.reach) + 0.35;
+    this._resolveHitAgainstTarget(target, zone, dist, effectiveReach, hitPoint);
+    if (p.action === 'slash' || p.action === 'thrust') {
+      p.action = prevAction === 'parryRecoil' ? 'idle' : prevAction;
+    }
   }
 
   update(dt, input) {
@@ -1293,11 +1399,18 @@ export class CombatEngine {
       p.vx *= Math.pow(0.22, dt);
       p.vz *= Math.pow(0.22, dt);
     } else {
-      const toEnemyX = this.enemy.x - p.x;
-      const toEnemyZ = this.enemy.z - p.z;
-      const d = Math.max(0.01, Math.hypot(toEnemyX, toEnemyZ));
-      const fwdX = toEnemyX / d;
-      const fwdZ = toEnemyZ / d;
+      let fwdX, fwdZ;
+      if (this.xrMode) {
+        // In WebXR, stick movement follows real headset yaw so 360-degree turning in place works naturally!
+        fwdX = Math.sin(this.xrHeadYaw);
+        fwdZ = Math.cos(this.xrHeadYaw);
+      } else {
+        const toEnemyX = this.enemy.x - p.x;
+        const toEnemyZ = this.enemy.z - p.z;
+        const d = Math.max(0.01, Math.hypot(toEnemyX, toEnemyZ));
+        fwdX = toEnemyX / d;
+        fwdZ = toEnemyZ / d;
+      }
       const rightX = -fwdZ;
       const rightZ = fwdX;
 
@@ -1520,7 +1633,12 @@ export class CombatEngine {
       }
     }
     if (!e || zone === 'miss') return;
+    this._resolveHitAgainstTarget(e, zone, dist, effectiveReach, null);
+  }
 
+  _resolveHitAgainstTarget(e, zone, dist, effectiveReach, hitPoint = null) {
+    const p = this.player;
+    const bs = this._bladeStats();
     const diff = this._difficulty();
     const arch = this._getArch(e.archetype);
     const isRepeat = e.lastPlayerAngle !== null && Math.cos(p.slashAngle - e.lastPlayerAngle) > 0.78;
@@ -1606,7 +1724,7 @@ export class CombatEngine {
 
         this.hitStop = 0.05;
         this.cameraShake = exhausted ? 0.52 : 0.36;
-        this.cb.onParry?.(exhausted ? 'heavy' : cleanRead);
+        this.cb.onParry?.(exhausted ? 'heavy' : cleanRead, hitPoint);
         return;
       }
     }
@@ -1656,7 +1774,7 @@ export class CombatEngine {
         this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: false, isBoss: false });
         this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: 0.45, isPlayer: false });
       }
-      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id);
+      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
       this.cb.onCallout?.('浅手', 'subtle');
       return;
     }
@@ -1684,7 +1802,7 @@ export class CombatEngine {
         this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: true, isBoss: true });
         this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: 0.95, isPlayer: false });
       }
-      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, true, e.id);
+      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, true, e.id, hitPoint);
       this.cb.onCallout?.('破', 'gold');
       return;
     }
@@ -1706,7 +1824,7 @@ export class CombatEngine {
       this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: true, isBoss: Boolean(e.isBoss) });
       this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: e.isBoss ? 1.55 : 1.15, isPlayer: false });
     }
-    this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id);
+    this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
 
     // Wide horizontal cleave can also clip & stagger a second rival standing right inside the arc!
     if (p.action === 'slash' && Math.abs(Math.cos(p.slashAngle)) > 0.55) {

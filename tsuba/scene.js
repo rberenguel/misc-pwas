@@ -777,7 +777,7 @@ function updateSmokeBody(smoke, dt, time) {
   smoke.geo.attributes.color.needsUpdate = true;
 }
 
-export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false) {
+export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false, isXR = false) {
   const vis = getArchetypeVisual(archetype);
   const accentColor = isBoss ? 0xf2c05a : (vis.accentColor || style.accentColor || 0xd4a44a);
   const wrapColor = vis.wrapColor || style.armorColor || 0x1b2232;
@@ -795,11 +795,12 @@ export function buildSamuraiRig(style = {}, archetype = 'ronin', isBoss = false)
   shadowDisc.position.y = 0.015;
   root.add(shadowDisc);
 
-  // Living, shape-shifting sumi-e smoke swirl (taller & richer aura for Master Bosses)
+  // Living, shape-shifting sumi-e smoke swirl (leaner count in stereo VR for locked Quest 2 72Hz)
   const bossTint = isBoss
     ? [Math.min(0.45, vis.smokeTint[0] + 0.10), Math.min(0.32, vis.smokeTint[1] + 0.03), Math.max(0.08, vis.smokeTint[2] - 0.04)]
     : vis.smokeTint;
-  const smoke = buildSmokeBody(isBoss ? 148 : 112, false, bossTint);
+  const puffCount = isXR ? (isBoss ? 116 : 84) : (isBoss ? 148 : 112);
+  const smoke = buildSmokeBody(puffCount, false, bossTint);
   if (isBoss) {
     smoke.points.scale.set(1.12, 1.10, 1.12);
     smoke.mat.size = 0.54;
@@ -869,11 +870,15 @@ export class DuelScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
     this.renderer.localClippingEnabled = true;
+    this.renderer.xr.enabled = true;
+    this.renderer.xr.setReferenceSpaceType('local-floor');
 
     this.slicedRemains = [];
     this._frameCount = 0;
     this._tmpPBase = new THREE.Vector3();
     this._tmpPTip = new THREE.Vector3();
+    this._tmpOBase = new THREE.Vector3();
+    this._tmpOTip = new THREE.Vector3();
     this._tmpEBase = new THREE.Vector3();
     this._tmpETip = new THREE.Vector3();
     this._tmpTrans = new THREE.Vector3();
@@ -883,14 +888,45 @@ export class DuelScene {
     this.scene.background = new THREE.Color(0x0d101b);
     this.scene.fog = new THREE.FogExp2(0x131522, 0.048);
 
+    // XR Rig parents camera + Quest controllers (stays at world origin in 2D mode)
+    this.xrRig = new THREE.Group();
+    this.scene.add(this.xrRig);
+
     // Portrait-friendly FOV
     this.baseFov = window.innerHeight > window.innerWidth ? 60 : 50;
     this.camera = new THREE.PerspectiveCamera(this.baseFov, window.innerWidth / window.innerHeight, 0.08, 90);
-    this.scene.add(this.camera);
+    this.xrRig.add(this.camera);
+
+    // WebXR controllers & natural katana grip mounts (Quest 2 Touch controllers)
+    this.xrController0 = this.renderer.xr.getController(0);
+    this.xrController1 = this.renderer.xr.getController(1);
+    this.xrGrip0 = this.renderer.xr.getControllerGrip(0);
+    this.xrGrip1 = this.renderer.xr.getControllerGrip(1);
+    this.xrRig.add(this.xrController0, this.xrController1, this.xrGrip0, this.xrGrip1);
+    this._xrHandByIdx = [null, null];
+    this.xrController0.addEventListener('connected', (ev) => {
+      this._xrHandByIdx[0] = ev.data?.handedness || null;
+    });
+    this.xrController1.addEventListener('connected', (ev) => {
+      this._xrHandByIdx[1] = ev.data?.handedness || null;
+    });
+
+    // Natural forward-pitched katana grip (-42 deg pitch) so Quest Touch feels like a real tsuka!
+    this.xrSwordMount = new THREE.Group();
+    this.xrSwordMount.position.set(0, 0.015, -0.035);
+    this.xrSwordMount.rotation.set(-0.74, 0, 0);
+    this.xrOffhandMount = new THREE.Group();
+    this.xrOffhandMount.position.set(0, 0.015, -0.035);
+    this.xrOffhandMount.rotation.set(-0.74, 0, 0);
+    this.xrDominantHand = 'right';
+    this.xrInput = null;
+    this.xrUi = null;
 
     this.sparks = new SparkSystem(this.scene);
     this.playerRibbon = new SlashRibbon(this.scene, 0xfff3d4, 14);
+    this.playerOffhandRibbon = new SlashRibbon(this.scene, 0xfff3d4, 14);
     this.enemyRigMap = new Map();
+    this._xrBladeSegPool = [];
 
     this.lanternHalos = [];
     this.bambooMesh = null;
@@ -909,7 +945,105 @@ export class DuelScene {
     window.addEventListener('resize', () => this.resize());
   }
 
+  isXRPresenting() {
+    return Boolean(this.renderer?.xr?.isPresenting);
+  }
+
+  syncXRControllerHandedness(dominantHand = this.xrDominantHand) {
+    this.xrDominantHand = dominantHand === 'left' ? 'left' : 'right';
+    const grips = [this.xrGrip0, this.xrGrip1];
+    let swordIdx = this._xrHandByIdx.indexOf(this.xrDominantHand);
+    if (swordIdx === -1) swordIdx = this.xrDominantHand === 'right' ? 1 : 0;
+    const offIdx = swordIdx === 0 ? 1 : 0;
+
+    grips[swordIdx].add(this.xrSwordMount);
+    grips[offIdx].add(this.xrOffhandMount);
+    if (this.xrUi) {
+      this.xrUi.attachWristTo(grips[offIdx]);
+    }
+  }
+
+  setXRPresenting(flag) {
+    if (flag) {
+      this.xrRig.position.set(0, 0, 0);
+      this.xrRig.rotation.set(0, 0, 0);
+      this.syncXRControllerHandedness(this.xrDominantHand);
+      this._mountPlayerBladesForCurrentMode();
+      this.playerRibbon.clear();
+      this.playerOffhandRibbon.clear();
+    } else {
+      this.xrRig.position.set(0, 0, 0);
+      this.xrRig.rotation.set(0, 0, 0);
+      this.cameraInitialized = false;
+      this._mountPlayerBladesForCurrentMode();
+      this.playerRibbon.clear();
+      this.playerOffhandRibbon.clear();
+      this.resize();
+    }
+  }
+
+  _mountPlayerBladesForCurrentMode() {
+    const inXR = this.isXRPresenting();
+    if (this.playerKatana) {
+      if (inXR) {
+        this.xrSwordMount.add(this.playerKatana.group);
+        this.playerKatana.group.position.set(0, 0.14, 0);
+        this.playerKatana.group.rotation.set(0, 0, 0);
+        this.playerWeaponAnchor.visible = false;
+      } else {
+        this.playerWeaponAnchor.add(this.playerKatana.group);
+        this.playerKatana.group.position.set(0, 0, 0);
+        this.playerWeaponAnchor.position.set(0.26, -0.34, -0.68);
+        this.playerWeaponAnchor.visible = true;
+      }
+    }
+    if (this.playerOffhandWeapon) {
+      if (inXR) {
+        this.xrOffhandMount.add(this.playerOffhandWeapon.group);
+        this.playerOffhandWeapon.group.position.set(0, 0.10, 0);
+        this.playerOffhandWeapon.group.rotation.set(0, 0, 0);
+        this.playerOffhandAnchor.visible = false;
+      } else {
+        this.playerOffhandAnchor.add(this.playerOffhandWeapon.group);
+        this.playerOffhandWeapon.group.position.set(0, 0, 0);
+        this.playerOffhandAnchor.visible = this.playerBladeId === 'niten';
+      }
+    }
+  }
+
+  getActiveEnemyBladeSegments(state) {
+    const out = [];
+    const list = Array.isArray(state.enemies) && state.enemies.length > 0
+      ? state.enemies
+      : (state.enemy ? [state.enemy] : []);
+    let poolIdx = 0;
+    const allocSlot = () => {
+      if (!this._xrBladeSegPool[poolIdx]) {
+        this._xrBladeSegPool[poolIdx] = { enemy: null, base: new THREE.Vector3(), tip: new THREE.Vector3() };
+      }
+      return this._xrBladeSegPool[poolIdx++];
+    };
+
+    for (const en of list) {
+      if (!en || en.state === 'defeated') continue;
+      const entry = this.enemyRigMap.get(en.id ?? 0);
+      if (!entry) continue;
+      const weap = (en.currentAttack?.offhand && entry.rig.offhandWeapon)
+        ? entry.rig.offhandWeapon
+        : entry.rig.katana;
+      if (weap?.baseAnchor && weap?.tipAnchor) {
+        const slot = allocSlot();
+        slot.enemy = en;
+        weap.baseAnchor.getWorldPosition(slot.base);
+        weap.tipAnchor.getWorldPosition(slot.tip);
+        out.push(slot);
+      }
+    }
+    return out;
+  }
+
   resize() {
+    if (this.isXRPresenting()) return;
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.baseFov = h > w ? 60 : 50;
@@ -1189,19 +1323,26 @@ export class DuelScene {
 
   setPlayerBlade(bladeId = 'katana') {
     this.playerBladeId = bladeId;
-    while (this.playerWeaponAnchor.children.length > 0) {
-      const ch = this.playerWeaponAnchor.children[0];
-      this.playerWeaponAnchor.remove(ch);
-      disposeObject3D(ch);
+    for (const host of [this.playerWeaponAnchor, this.xrSwordMount]) {
+      if (!host) continue;
+      while (host.children.length > 0) {
+        const ch = host.children[0];
+        host.remove(ch);
+        disposeObject3D(ch);
+      }
     }
-    while (this.playerOffhandAnchor.children.length > 0) {
-      const ch = this.playerOffhandAnchor.children[0];
-      this.playerOffhandAnchor.remove(ch);
-      disposeObject3D(ch);
+    for (const host of [this.playerOffhandAnchor, this.xrOffhandMount]) {
+      if (!host) continue;
+      while (host.children.length > 0) {
+        const ch = host.children[0];
+        host.remove(ch);
+        disposeObject3D(ch);
+      }
     }
     this.playerOffhandAnchor.visible = false;
     this.playerOffhandWeapon = null;
     if (this.playerRibbon) this.playerRibbon.clear();
+    if (this.playerOffhandRibbon) this.playerOffhandRibbon.clear();
 
     if (bladeId === 'nodachi') {
       this.playerKatana = buildOdachi({
@@ -1240,15 +1381,11 @@ export class DuelScene {
           wrapColor: 0x161922
         });
         off.group.scale.setScalar(0.88);
-        this.playerOffhandAnchor.add(off.group);
         this.playerOffhandWeapon = off;
-        this.playerOffhandAnchor.visible = true;
       }
     }
 
-    this.playerWeaponAnchor.add(this.playerKatana.group);
-    this.playerWeaponAnchor.position.set(0.26, -0.34, -0.68);
-    this.playerWeaponAnchor.visible = true;
+    this._mountPlayerBladesForCurrentMode();
   }
 
   _clearEnemyRigs() {
@@ -1276,7 +1413,7 @@ export class DuelScene {
       const key = en.id ?? 0;
       aliveIds.add(key);
       if (!this.enemyRigMap.has(key)) {
-        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss));
+        const rig = buildSamuraiRig(this.currentStyle || {}, en.archetype || 'ronin', Boolean(en.isBoss), this.isXRPresenting());
         rig.root.position.set(en.x, 0, en.z);
         this.scene.add(rig.root);
         const ribbon = new SlashRibbon(this.scene, 0xff9b7a, 14);
@@ -1441,10 +1578,11 @@ export class DuelScene {
     // Pixel-exact surgical slice through the swirling smoke using opposing WebGL clipping planes!
     // Even soft smoke puffs are sliced razor-straight along your exact cut line as if solid.
     const rig = (enemyId != null && this.enemyRigMap?.get(enemyId)?.rig) || this.enemyRig;
+    const activeCam = this.isXRPresenting() ? this.renderer.xr.getCamera() : this.camera;
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
     const camFwd = new THREE.Vector3();
-    this.camera.matrixWorld.extractBasis(camRight, camUp, camFwd);
+    activeCam.matrixWorld.extractBasis(camRight, camUp, camFwd);
     camFwd.negate();
 
     const dx = Math.cos(slashAngle);
@@ -1827,168 +1965,185 @@ export class DuelScene {
     }
     this.petals.geometry.attributes.position.needsUpdate = true;
 
-    // Update camera position & smoothly spin gaze toward active rival (no instant teleport snap!)
+    // Update camera position (or comfort-safe XR Rig in WebXR!)
     const p = state.player;
     const e = state.enemy;
-    const moveMag = Math.hypot(p.vx, p.vz);
-    const bob = state.finished ? 0 : Math.sin(this.time * 10.5) * Math.min(moveMag, 3.5) * 0.014;
-    const shakeX = (Math.random() - 0.5) * state.cameraShake * 0.12;
-    const shakeY = (Math.random() - 0.5) * state.cameraShake * 0.12;
-
-    const dxLook = e.x - p.x;
-    const dzLook = e.z - p.z;
-    const horizDist = Math.max(0.01, Math.hypot(dxLook, dzLook));
-    let desiredYaw = Math.atan2(dxLook, dzLook);
-    const desiredPitch = Math.atan2(1.32 - 1.56, horizDist);
-
-    // Soft dual-framing in 2v1: gently lean toward the second rival, strictly capped to <= 28%
-    // of the real horizontal half-FOV so your locked rival NEVER drifts out of sword alignment!
-    const aliveList = Array.isArray(state.enemies)
-      ? state.enemies.filter((en) => en && en.state !== 'defeated')
-      : [];
-    const hasDuo = aliveList.length > 1;
-    if (hasDuo && !state.finished) {
-      const other = aliveList.find((en) => en !== e);
-      if (other) {
-        const otherYaw = Math.atan2(other.x - p.x, other.z - p.z);
-        let sep = otherYaw - desiredYaw;
-        while (sep > Math.PI) sep -= Math.PI * 2;
-        while (sep < -Math.PI) sep += Math.PI * 2;
-        const absSep = Math.abs(sep);
-        if (absSep < 1.35) {
-          const vHalfRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
-          const hHalfRad = Math.atan(Math.tan(vHalfRad) * this.camera.aspect);
-          const maxLean = hHalfRad * 0.28;
-          const fade = Math.max(0, 1 - Math.max(0, absSep - 0.85) / 0.50);
-          const lean = Math.min(absSep * 0.18, maxLean) * fade;
-          desiredYaw += Math.sign(sep) * lean;
-        }
-      }
-    }
-
-    if (!this.cameraInitialized) {
-      this.lookYaw = desiredYaw;
-      this.lookPitch = desiredPitch;
-      this.cameraInitialized = true;
-    } else {
-      // Shortest angular delta so the camera spins smoothly around to the next opponent
-      let dYaw = desiredYaw - this.lookYaw;
-      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-
-      // Tight tracking during active movement/circling so sword never lags behind the rival;
-      // crisp turn on manual pivot, smooth acquire on wave transitions.
-      const turnSpeed = state.pivotTimer > 0 ? 15.0 : state.targetSwitchTimer > 0 ? 4.5 : 24.0;
-      const alpha = 1 - Math.exp(-turnSpeed * dt);
-      this.lookYaw += dYaw * alpha;
-      this.lookPitch += (desiredPitch - this.lookPitch) * alpha;
-    }
-
-    const lookDirX = Math.sin(this.lookYaw) * Math.cos(this.lookPitch);
-    const lookDirY = Math.sin(this.lookPitch);
-    const lookDirZ = Math.cos(this.lookYaw) * Math.cos(this.lookPitch);
-
-    if (state.finished && p.hp <= 0) {
-      // Phase 1: Collapse viewport to the gravel as if really slain (gravity drop + side roll + thud settle)
-      const t = Math.min(1, state.deathT || 0);
-      let fall;
-      if (t < 0.76) {
-        const u = t / 0.76;
-        fall = u * u * (2.2 - 1.2 * u);
-      } else {
-        const u = (t - 0.76) / 0.24;
-        fall = 1.0 - Math.sin(u * Math.PI) * 0.045;
-      }
-      const side = state.deathSide || 1;
-      const floorX = p.x + shakeX + side * fall * 0.24;
-      const floorY = 1.56 * (1 - fall) + 0.16 * fall + shakeY;
-      const floorZ = p.z;
-      const floorLookX = floorX + lookDirX * 3;
-      const floorLookY = floorY + (lookDirY + fall * 0.18) * 3;
-      const floorLookZ = floorZ + lookDirZ * 3;
-
-      // Phase 2: Spirit floats gently upward above the courtyard to look down over all the bloodspill & fallen blades
-      const spRaw = Math.max(0, Math.min(1, state.spiritT || 0));
-      const s = spRaw * spRaw * (3 - 2 * spRaw); // smooth cubic ease-in-out
-
-      if (s > 0.001) {
-        // Ease fog slightly so the crimson pools & planted weapons read vividly from above
-        this.scene.fog.density = 0.048 - s * 0.022;
-
-        // Center the slow spirit orbit cleanly over the blood-soaked courtyard
-        const focusX = p.x * 0.28;
-        const focusZ = p.z * 0.28;
-        const driftTime = Math.max(0, (state.deathElapsed || 0) - 1.15);
-        const orbitAngle = this.lookYaw + Math.PI + driftTime * 0.09;
-        const orbitRad = 4.2;
-
-        const aerialX = focusX + Math.sin(orbitAngle) * orbitRad;
-        const aerialY = 9.8;
-        const aerialZ = focusZ + Math.cos(orbitAngle) * orbitRad;
-
-        const camX = floorX + (aerialX - floorX) * s;
-        const camY = floorY + (aerialY - floorY) * s;
-        const camZ = floorZ + (aerialZ - floorZ) * s;
-
-        const lx = floorLookX + (focusX - floorLookX) * s;
-        const ly = floorLookY + (0.04 - floorLookY) * s;
-        const lz = floorLookZ + (focusZ - floorLookZ) * s;
-
-        this.camera.position.set(camX, camY, camZ);
-        this.camera.lookAt(lx, ly, lz);
-        this.camera.rotateZ(side * fall * 1.18 * (1 - s));
-      } else {
-        this.scene.fog.density = 0.048;
-        this.camera.position.set(floorX, floorY, floorZ);
-        this.camera.lookAt(floorLookX, floorLookY, floorLookZ);
-        this.camera.rotateZ(side * fall * 1.18);
-      }
-    } else {
-      this.scene.fog.density = 0.048;
-      // Subtle whole-body torso torque & dip when driving a katana cut
-      let bodyDip = 0;
-      let bodyRoll = 0;
-      if (p.action === 'slash') {
-        const drive = Math.sin(Math.max(0, (p.actionT - 0.18) / 0.82) * Math.PI);
-        bodyDip = -drive * 0.048;
-        bodyRoll = -Math.cos(p.slashAngle) * drive * 0.055;
-      }
-      const camX = p.x + shakeX;
-      const camY = 1.56 + bob + bodyDip + shakeY;
-      const camZ = p.z;
-      this.camera.position.set(camX, camY, camZ);
-      this.camera.lookAt(camX + lookDirX * 3, camY + lookDirY * 3, camZ + lookDirZ * 3);
-      if (bodyRoll !== 0) this.camera.rotateZ(bodyRoll);
-    }
-
-    // Dynamic FOV kick on charge/lunge + subtle +5.5 deg width in 2v1 so both rivals breathe in portrait view
-    const duoFovBoost = hasDuo && !state.finished ? 5.5 : 0;
-    const targetFov = this.baseFov + duoFovBoost + p.lungeBoost * 8.0 - state.parryZoom * 5.0;
-    if (Math.abs(targetFov - this.camera.fov) > 0.02) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
-      this.camera.updateProjectionMatrix();
-    }
-
-    // Project every alive rival's real 3D torso to 2D screen coordinates for direct screen-space slashing
-    this.camera.updateMatrixWorld(true);
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const inXR = this.isXRPresenting();
     const activeEnemies = Array.isArray(state.enemies) && state.enemies.length > 0
       ? state.enemies
       : (state.enemy ? [state.enemy] : []);
-    for (const en of activeEnemies) {
-      if (!en || en.state === 'defeated') continue;
-      this._tmpProj.set(en.x, 1.24, en.z).project(this.camera);
-      const sx = (this._tmpProj.x * 0.5 + 0.5) * vw;
-      const sy = (-this._tmpProj.y * 0.5 + 0.5) * vh;
-      en._screenX = sx;
-      en._screenY = sy;
-      en._onScreen = this._tmpProj.z > -1 && this._tmpProj.z < 1 &&
-        sx >= -48 && sx <= vw + 48 && sy >= -48 && sy <= vh + 48;
-    }
 
-    // Update First-Person Player Katana
-    this._updatePlayerKatana(dt, state);
+    if (inXR) {
+      // Comfort-safe WebXR rig: ZERO camera shake, ZERO FOV kicks, ZERO death head-roll!
+      // Align rig so real physical headset position matches (p.x, p.z) in courtyard world space.
+      const rigYaw = this.xrRig.rotation.y;
+      const cosR = Math.cos(rigYaw);
+      const sinR = Math.sin(rigYaw);
+      const lx = this.camera.position.x;
+      const lz = this.camera.position.z;
+      const worldHeadOffX = lx * cosR + lz * sinR;
+      const worldHeadOffZ = -lx * sinR + lz * cosR;
+      this.xrRig.position.set(p.x - worldHeadOffX, 0, p.z - worldHeadOffZ);
+      this.scene.fog.density = state.finished ? 0.032 : 0.048;
+      this.lookYaw = state.xrHeadYaw ?? this.lookYaw;
+    } else {
+      const moveMag = Math.hypot(p.vx, p.vz);
+      const bob = state.finished ? 0 : Math.sin(this.time * 10.5) * Math.min(moveMag, 3.5) * 0.014;
+      const shakeX = (Math.random() - 0.5) * state.cameraShake * 0.12;
+      const shakeY = (Math.random() - 0.5) * state.cameraShake * 0.12;
+
+      const dxLook = e.x - p.x;
+      const dzLook = e.z - p.z;
+      const horizDist = Math.max(0.01, Math.hypot(dxLook, dzLook));
+      let desiredYaw = Math.atan2(dxLook, dzLook);
+      const desiredPitch = Math.atan2(1.32 - 1.56, horizDist);
+
+      // Soft dual-framing in 2v1: gently lean toward the second rival, strictly capped to <= 28%
+      // of the real horizontal half-FOV so your locked rival NEVER drifts out of sword alignment!
+      const aliveList = Array.isArray(state.enemies)
+        ? state.enemies.filter((en) => en && en.state !== 'defeated')
+        : [];
+      const hasDuo = aliveList.length > 1;
+      if (hasDuo && !state.finished) {
+        const other = aliveList.find((en) => en !== e);
+        if (other) {
+          const otherYaw = Math.atan2(other.x - p.x, other.z - p.z);
+          let sep = otherYaw - desiredYaw;
+          while (sep > Math.PI) sep -= Math.PI * 2;
+          while (sep < -Math.PI) sep += Math.PI * 2;
+          const absSep = Math.abs(sep);
+          if (absSep < 1.35) {
+            const vHalfRad = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
+            const hHalfRad = Math.atan(Math.tan(vHalfRad) * this.camera.aspect);
+            const maxLean = hHalfRad * 0.28;
+            const fade = Math.max(0, 1 - Math.max(0, absSep - 0.85) / 0.50);
+            const lean = Math.min(absSep * 0.18, maxLean) * fade;
+            desiredYaw += Math.sign(sep) * lean;
+          }
+        }
+      }
+
+      if (!this.cameraInitialized) {
+        this.lookYaw = desiredYaw;
+        this.lookPitch = desiredPitch;
+        this.cameraInitialized = true;
+      } else {
+        // Shortest angular delta so the camera spins smoothly around to the next opponent
+        let dYaw = desiredYaw - this.lookYaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+
+        // Tight tracking during active movement/circling so sword never lags behind the rival;
+        // crisp turn on manual pivot, smooth acquire on wave transitions.
+        const turnSpeed = state.pivotTimer > 0 ? 15.0 : state.targetSwitchTimer > 0 ? 4.5 : 24.0;
+        const alpha = 1 - Math.exp(-turnSpeed * dt);
+        this.lookYaw += dYaw * alpha;
+        this.lookPitch += (desiredPitch - this.lookPitch) * alpha;
+      }
+
+      const lookDirX = Math.sin(this.lookYaw) * Math.cos(this.lookPitch);
+      const lookDirY = Math.sin(this.lookPitch);
+      const lookDirZ = Math.cos(this.lookYaw) * Math.cos(this.lookPitch);
+
+      if (state.finished && p.hp <= 0) {
+        // Phase 1: Collapse viewport to the gravel as if really slain (gravity drop + side roll + thud settle)
+        const t = Math.min(1, state.deathT || 0);
+        let fall;
+        if (t < 0.76) {
+          const u = t / 0.76;
+          fall = u * u * (2.2 - 1.2 * u);
+        } else {
+          const u = (t - 0.76) / 0.24;
+          fall = 1.0 - Math.sin(u * Math.PI) * 0.045;
+        }
+        const side = state.deathSide || 1;
+        const floorX = p.x + shakeX + side * fall * 0.24;
+        const floorY = 1.56 * (1 - fall) + 0.16 * fall + shakeY;
+        const floorZ = p.z;
+        const floorLookX = floorX + lookDirX * 3;
+        const floorLookY = floorY + (lookDirY + fall * 0.18) * 3;
+        const floorLookZ = floorZ + lookDirZ * 3;
+
+        // Phase 2: Spirit floats gently upward above the courtyard to look down over all the bloodspill & fallen blades
+        const spRaw = Math.max(0, Math.min(1, state.spiritT || 0));
+        const s = spRaw * spRaw * (3 - 2 * spRaw); // smooth cubic ease-in-out
+
+        if (s > 0.001) {
+          // Ease fog slightly so the crimson pools & planted weapons read vividly from above
+          this.scene.fog.density = 0.048 - s * 0.022;
+
+          // Center the slow spirit orbit cleanly over the blood-soaked courtyard
+          const focusX = p.x * 0.28;
+          const focusZ = p.z * 0.28;
+          const driftTime = Math.max(0, (state.deathElapsed || 0) - 1.15);
+          const orbitAngle = this.lookYaw + Math.PI + driftTime * 0.09;
+          const orbitRad = 4.2;
+
+          const aerialX = focusX + Math.sin(orbitAngle) * orbitRad;
+          const aerialY = 9.8;
+          const aerialZ = focusZ + Math.cos(orbitAngle) * orbitRad;
+
+          const camX = floorX + (aerialX - floorX) * s;
+          const camY = floorY + (aerialY - floorY) * s;
+          const camZ = floorZ + (aerialZ - floorZ) * s;
+
+          const lx = floorLookX + (focusX - floorLookX) * s;
+          const ly = floorLookY + (0.04 - floorLookY) * s;
+          const lz = floorLookZ + (focusZ - floorLookZ) * s;
+
+          this.camera.position.set(camX, camY, camZ);
+          this.camera.lookAt(lx, ly, lz);
+          this.camera.rotateZ(side * fall * 1.18 * (1 - s));
+        } else {
+          this.scene.fog.density = 0.048;
+          this.camera.position.set(floorX, floorY, floorZ);
+          this.camera.lookAt(floorLookX, floorLookY, floorLookZ);
+          this.camera.rotateZ(side * fall * 1.18);
+        }
+      } else {
+        this.scene.fog.density = 0.048;
+        // Subtle whole-body torso torque & dip when driving a katana cut
+        let bodyDip = 0;
+        let bodyRoll = 0;
+        if (p.action === 'slash') {
+          const drive = Math.sin(Math.max(0, (p.actionT - 0.18) / 0.82) * Math.PI);
+          bodyDip = -drive * 0.048;
+          bodyRoll = -Math.cos(p.slashAngle) * drive * 0.055;
+        }
+        const camX = p.x + shakeX;
+        const camY = 1.56 + bob + bodyDip + shakeY;
+        const camZ = p.z;
+        this.camera.position.set(camX, camY, camZ);
+        this.camera.lookAt(camX + lookDirX * 3, camY + lookDirY * 3, camZ + lookDirZ * 3);
+        if (bodyRoll !== 0) this.camera.rotateZ(bodyRoll);
+      }
+
+      // Dynamic FOV kick on charge/lunge + subtle +5.5 deg width in 2v1 so both rivals breathe in portrait view
+      const duoFovBoost = hasDuo && !state.finished ? 5.5 : 0;
+      const targetFov = this.baseFov + duoFovBoost + p.lungeBoost * 8.0 - state.parryZoom * 5.0;
+      if (Math.abs(targetFov - this.camera.fov) > 0.02) {
+        this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 12);
+        this.camera.updateProjectionMatrix();
+      }
+
+      // Project every alive rival's real 3D torso to 2D screen coordinates for direct screen-space slashing
+      this.camera.updateMatrixWorld(true);
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      for (const en of activeEnemies) {
+        if (!en || en.state === 'defeated') continue;
+        this._tmpProj.set(en.x, 1.24, en.z).project(this.camera);
+        const sx = (this._tmpProj.x * 0.5 + 0.5) * vw;
+        const sy = (-this._tmpProj.y * 0.5 + 0.5) * vh;
+        en._screenX = sx;
+        en._screenY = sy;
+        en._onScreen = this._tmpProj.z > -1 && this._tmpProj.z < 1 &&
+          sx >= -48 && sx <= vw + 48 && sy >= -48 && sy <= vh + 48;
+      }
+
+      // Update First-Person Player Katana (in XR, the real Quest controller drives the katana directly)
+      this._updatePlayerKatana(dt, state);
+    }
 
     // Sync & update all active Rival Samurai Rigs (1v1 or 2v1 duo), Waiting Line, Projectiles & Sliced Remains
     this._syncActiveEnemyRigs(state);
@@ -2007,8 +2162,19 @@ export class DuelScene {
     // Update Slash Ribbons (reuse pre-allocated vectors to avoid per-frame GC)
     this.playerKatana.baseAnchor.getWorldPosition(this._tmpPBase);
     this.playerKatana.tipAnchor.getWorldPosition(this._tmpPTip);
-    const pSlashing = p.action === 'slash' && p.actionT >= (p.chamberFrac || 0.2) && p.actionT < 0.94;
+    const pSlashing = inXR
+      ? Boolean(this.xrInput?.blades?.primary?.swinging)
+      : (p.action === 'slash' && p.actionT >= (p.chamberFrac || 0.2) && p.actionT < 0.94);
     this.playerRibbon.sample(this._tmpPBase, this._tmpPTip, pSlashing, p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
+
+    if (inXR && this.playerBladeId === 'niten' && this.playerOffhandWeapon) {
+      this.playerOffhandWeapon.baseAnchor.getWorldPosition(this._tmpOBase);
+      this.playerOffhandWeapon.tipAnchor.getWorldPosition(this._tmpOTip);
+      const oSlashing = Boolean(this.xrInput?.blades?.offhand?.swinging);
+      this.playerOffhandRibbon.sample(this._tmpOBase, this._tmpOTip, oSlashing, 0xeaf4ff);
+    } else if (this.playerOffhandRibbon) {
+      this.playerOffhandRibbon.clear();
+    }
 
     for (const en of activeEnemies) {
       if (!en || en.state === 'defeated') continue;

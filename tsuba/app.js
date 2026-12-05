@@ -4,6 +4,8 @@ import { CombatEngine } from './combat.js';
 import { SoundEngine } from './audio.js';
 import { getUpgradeById } from './upgrades.js';
 import { renderRunScroll } from './scroll.js';
+import { XRInputManager } from './xr-input.js';
+import { XRUiManager } from './xr-ui.js';
 
 const shellEl = document.getElementById('game-shell');
 const sceneCanvas = document.getElementById('scene-canvas');
@@ -207,6 +209,7 @@ const combat = new CombatEngine({
   onDash() {
     sound.playDash();
     vibrate(14);
+    if (scene.isXRPresenting()) xrInput.pulsePreset('dash');
   },
   onPivot() {
     sound.playStep(0.75);
@@ -215,12 +218,17 @@ const combat = new CombatEngine({
   onStep(intensity) {
     sound.playStep(intensity);
   },
-  onParry(quality) {
+  onParry(quality, clashPoint = null) {
     const isPerfect = quality === 'perfect' || quality === true;
     const isHeavy = quality === 'heavy';
+    const isGlance = quality === 'glance';
     sound.playParry(quality);
-    const pt = scene.getClashPoint(combat);
+    const pt = clashPoint || scene.getClashPoint(combat);
     scene.sparks.burst(pt, isPerfect ? 46 : isHeavy ? 32 : 20, isPerfect ? 'parry' : 'block');
+    if (scene.isXRPresenting()) {
+      xrInput.pulsePreset(isPerfect ? 'parry-perfect' : isHeavy ? 'parry-heavy' : isGlance ? 'parry-glance' : 'deflect');
+      return;
+    }
     addClashFlash(
       window.innerWidth * 0.5,
       window.innerHeight * 0.42,
@@ -260,32 +268,53 @@ const combat = new CombatEngine({
   onKunaiDeflect(x, y, z) {
     sound.playParry('glance');
     scene.sparks.burst({ x, y, z }, 26, 'parry');
+    if (scene.isXRPresenting()) {
+      xrInput.pulsePreset('kunai');
+      return;
+    }
     addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.44, 72, '#fff5cc');
     flashVignette('parry');
     vibrate(18);
   },
-  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null) {
+  onEnemyHit(isLethal, x, z, dirX, dirZ, slashAngle = 0.5, isBossVitalBreak = false, enemyId = null, hitPoint = null) {
     sound.playCut(isLethal || isBossVitalBreak);
-    const pt = scene.getClashPoint(combat);
+    const pt = hitPoint || scene.getClashPoint(combat);
     scene.sparks.burst(pt, isLethal ? 28 : isBossVitalBreak ? 20 : 7, 'blood');
     scene.addBloodSplatter(x, z, dirX, dirZ, isLethal ? 1.25 : isBossVitalBreak ? 0.95 : 0.42);
     if (isLethal) {
       const yaw = Math.atan2(combat.player.x - x, combat.player.z - z);
       scene.spawnSlicedMantle(x, z, yaw, slashAngle, enemyId);
-      addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 110, '#ff9d7a');
-      vibrate([26, 18, 30]);
-      showFiveRingsQuote();
+      if (scene.isXRPresenting()) {
+        xrInput.pulsePreset('cut-lethal');
+      } else {
+        addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 110, '#ff9d7a');
+        vibrate([26, 18, 30]);
+        showFiveRingsQuote();
+      }
     } else if (isBossVitalBreak) {
       scene.addGlanceScar(slashAngle, true, enemyId);
-      addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 92, '#ffd68a');
-      vibrate([24, 14, 24]);
+      if (scene.isXRPresenting()) {
+        xrInput.pulsePreset('cut-lethal');
+      } else {
+        addClashFlash(window.innerWidth * 0.5, window.innerHeight * 0.42, 92, '#ffd68a');
+        vibrate([24, 14, 24]);
+      }
     } else {
       scene.addGlanceScar(slashAngle, false, enemyId);
-      vibrate(16);
+      if (scene.isXRPresenting()) {
+        xrInput.pulsePreset('cut-glance');
+      } else {
+        vibrate(16);
+      }
     }
   },
   onOfferChoices(cards, clearedWave) {
-    showOfferOverlay(cards, clearedWave);
+    if (scene.isXRPresenting()) {
+      const tired = (combat.player.fatigue || 0) >= 2;
+      xrUi.showOffer(cards, clearedWave, tired);
+    } else {
+      showOfferOverlay(cards, clearedWave);
+    }
   },
   onBuildChange(build, upgrade) {
     if (upgrade && upgrade.slot === 'blade' && upgrade.bladeId) {
@@ -295,7 +324,11 @@ const combat = new CombatEngine({
   },
   onVictory() {
     sound.playTaiko();
-    showVictory();
+    if (scene.isXRPresenting()) {
+      xrUi.showEndSlate(combat, true);
+    } else {
+      showVictory();
+    }
     input.setEnabled(false);
   },
   onPlayerHit(x, z, dirX, dirZ) {
@@ -305,18 +338,63 @@ const combat = new CombatEngine({
       sound.playCut(true);
     }
     scene.addBloodSplatter(x, z, dirX, dirZ, 0.95);
+    if (scene.isXRPresenting()) {
+      xrUi.flashHit();
+      xrInput.pulsePreset('player-hit');
+      return;
+    }
     flashVignette('hit');
     vibrate([45, 25, 45]);
   },
   onCallout(jp, tone) {
-    showCallout(jp, tone);
+    if (scene.isXRPresenting()) {
+      xrUi.showCallout(jp, tone);
+    } else {
+      showCallout(jp, tone);
+    }
   },
   onDuelEnd() {
     sound.playTaiko();
-    showResult();
+    if (scene.isXRPresenting()) {
+      xrUi.showEndSlate(combat, false);
+    } else {
+      showResult();
+    }
     input.setEnabled(false);
   }
 });
+
+// WebXR 6DoF Input & Diegetic 3D UI (idle & zero-cost unless in immersive-vr session)
+let activeXrSession = null;
+let pendingExitToScroll = false;
+
+const xrInput = new XRInputManager(scene, combat, {
+  onSwingWhoosh(power) {
+    sound.playWhoosh(power, false);
+  }
+});
+const xrUi = new XRUiManager(scene, {
+  onSelectOffer(cardId) {
+    sound.playGlint();
+    combat.applyUpgrade(cardId);
+  },
+  onPassOffer() {
+    combat.skipUpgrade();
+  },
+  onRematch() {
+    startXRDuel();
+  },
+  onEndless() {
+    combat.continueEndless();
+    sound.playTaiko();
+  },
+  onExitToScroll() {
+    pendingExitToScroll = true;
+    activeXrSession?.end().catch(() => {});
+  }
+});
+scene.xrInput = xrInput;
+scene.xrUi = xrUi;
 
 const input = new DuelInput(shellEl, {
   onSlash(slash) {
@@ -1033,11 +1111,111 @@ if ('serviceWorker' in navigator) {
 
 btnUpdateReload?.addEventListener('click', () => window.location.reload());
 
+// --- WebXR Session Boot & Handedness Toggle (Meta Quest Browser) ---
+const vrControlsEl = document.getElementById('vr-controls');
+const btnEnterVr = document.getElementById('btn-enter-vr');
+const btnHandRight = document.getElementById('btn-hand-right');
+const btnHandLeft = document.getElementById('btn-hand-left');
+
+function setDominantHandUi(hand) {
+  const isLeft = hand === 'left';
+  xrInput.setDominantHand(isLeft ? 'left' : 'right');
+  if (btnHandRight) {
+    btnHandRight.classList.toggle('active', !isLeft);
+    btnHandRight.setAttribute('aria-checked', String(!isLeft));
+  }
+  if (btnHandLeft) {
+    btnHandLeft.classList.toggle('active', isLeft);
+    btnHandLeft.setAttribute('aria-checked', String(isLeft));
+  }
+}
+
+btnHandRight?.addEventListener('click', () => setDominantHandUi('right'));
+btnHandLeft?.addEventListener('click', () => setDominantHandUi('left'));
+
+function startXRDuel() {
+  xrUi.clearOffer();
+  xrUi.clearEndSlate();
+  xrInput.resetSessionTracking();
+  combat.xrMode = true;
+  combat.reset();
+  scene.setPlayerBlade('katana');
+  scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
+  scene.syncXRControllerHandedness(xrInput.dominantHand);
+  combat.start();
+  sound.playTaiko();
+}
+
+async function enterVRSession() {
+  if (!navigator.xr || activeXrSession) return;
+  sound.unlock();
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor']
+    });
+    activeXrSession = session;
+    pendingExitToScroll = false;
+    input.setEnabled(false);
+    menuOverlay.classList.add('hidden');
+    resultOverlay.classList.add('hidden');
+    if (victoryOverlay) victoryOverlay.classList.add('hidden');
+    if (offerOverlay) offerOverlay.classList.add('hidden');
+    if (scrollOverlay) scrollOverlay.classList.add('hidden');
+    hudTop.classList.add('hidden');
+    hudPlayer.classList.add('hidden');
+    footworkZone.classList.add('hidden');
+    if (buildGlyphsEl) buildGlyphsEl.classList.add('hidden');
+
+    session.addEventListener('end', () => {
+      activeXrSession = null;
+      combat.xrMode = false;
+      scene.setXRPresenting(false);
+      xrUi.setVisible(false);
+      xrInput.resetSessionTracking();
+      if (pendingExitToScroll) {
+        pendingExitToScroll = false;
+        showResult();
+        openRunScroll();
+      } else {
+        showMenu();
+      }
+    });
+
+    await scene.renderer.xr.setSession(session);
+    scene.setXRPresenting(true);
+    xrUi.setVisible(true);
+    startXRDuel();
+  } catch (_) {
+    activeXrSession = null;
+  }
+}
+
+btnEnterVr?.addEventListener('click', enterVRSession);
+
+if (navigator.xr && typeof navigator.xr.isSessionSupported === 'function') {
+  navigator.xr.isSessionSupported('immersive-vr')
+    .then((supported) => {
+      if (supported && vrControlsEl) vrControlsEl.classList.remove('hidden');
+    })
+    .catch(() => {});
+}
+
 let lastTime = performance.now();
 function loop(now) {
-  requestAnimationFrame(loop);
+  const tNow = typeof now === 'number' ? now : performance.now();
+
+  if (scene.isXRPresenting()) {
+    const dt = Math.min(0.05, Math.max(0.004, (tNow - lastTime) / 1000));
+    lastTime = tNow;
+    xrInput.update(dt);
+    combat.update(dt, xrInput);
+    scene.updateVisuals(dt, combat);
+    xrUi.update(dt, combat, xrInput);
+    return;
+  }
+
   if (document.hidden) {
-    lastTime = now;
+    lastTime = tNow;
     return;
   }
 
@@ -1045,15 +1223,15 @@ function loop(now) {
   const isSettledOrbit = combat.finished && (combat.spiritT || 0) >= 1;
   const idleOverlay = !combat.active || combat.paused;
   const minInterval = idleOverlay ? 125 : isSettledOrbit ? 66 : 15.4;
-  if (now - lastTime < minInterval) return;
+  if (tNow - lastTime < minInterval) return;
 
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
-  lastTime = now;
+  const dt = Math.min(0.05, (tNow - lastTime) / 1000);
+  lastTime = tNow;
 
   combat.update(dt, input);
   scene.updateVisuals(dt, combat);
   updateHud(dt);
-  drawFxOverlay(dt, now);
+  drawFxOverlay(dt, tNow);
 }
 
-requestAnimationFrame(loop);
+scene.renderer.setAnimationLoop(loop);

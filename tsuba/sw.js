@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tsuba-0.6.11';
+const CACHE_NAME = 'tsuba-0.7.0';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,8 @@ const ASSETS = [
   './app.js',
   './scene.js',
   './input.js',
+  './xr-input.js',
+  './xr-ui.js',
   './combat.js',
   './upgrades.js',
   './scroll.js',
