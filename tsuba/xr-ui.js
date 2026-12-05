@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { pointToSegment3DDist } from './xr-input.js';
 
 function disposeGroup(group) {
   if (!group) return;
@@ -88,9 +87,9 @@ function makeOfudaTexture(card) {
   }
 
   // Footer hint
-  ctx.fillStyle = 'rgba(54, 42, 30, 0.56)';
+  ctx.fillStyle = 'rgba(54, 42, 30, 0.62)';
   ctx.font = '600 16px -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.fillText('SLASH TO CLAIM', 160, 412);
+  ctx.fillText('POINT + TRIGGER', 160, 412);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -204,12 +203,38 @@ export class XRUiManager {
     this.scene.camera.add(this._vigMesh);
     this._vigFlash = 0;
 
-    // 4. Interactive slashable 3D containers (between-wave ofuda cards & Fallen/Victory slate)
+    // 4. Interactive pointer-ray 3D UI containers (between-wave ofuda cards & Fallen/Victory slate)
     this.offerGroup = null;
-    this.offerItems = []; // { mesh, center: Vector3, radius, action: fn }
+    this.offerItems = []; // { mesh, action: fn }
     this.endGroup = null;
     this.endItems = [];
     this._interactCooldown = 0;
+
+    // Sleek golden pointer ray + reticle dot (visible ONLY when a card/menu is open!)
+    const rayGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0, -2.4)
+    ]);
+    this.pointerLine = new THREE.Line(
+      rayGeo,
+      new THREE.LineBasicMaterial({ color: 0xf4d898, transparent: true, opacity: 0.78 })
+    );
+    this.pointerLine.visible = false;
+
+    this.pointerDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.014, 12, 12),
+      new THREE.MeshBasicMaterial({ color: 0xffecc0, depthTest: false })
+    );
+    this.pointerDot.renderOrder = 15;
+    this.pointerDot.visible = false;
+    this.root.add(this.pointerDot);
+
+    this._pointerCtrl = null;
+    this._raycaster = new THREE.Raycaster();
+    this._rayOrigin = new THREE.Vector3();
+    this._rayDir = new THREE.Vector3();
+    this._rayQuat = new THREE.Quaternion();
+    this._hoveredMesh = null;
 
     this._tmpHeadPos = new THREE.Vector3();
     this._tmpHeadDir = new THREE.Vector3();
@@ -257,6 +282,14 @@ export class XRUiManager {
     if (!controllerGroup) return;
     if (this.wristMesh.parent !== controllerGroup) {
       controllerGroup.add(this.wristMesh);
+    }
+  }
+
+  attachPointerTo(controllerRay) {
+    if (!controllerRay) return;
+    this._pointerCtrl = controllerRay;
+    if (this.pointerLine.parent !== controllerRay) {
+      controllerRay.add(this.pointerLine);
     }
   }
 
@@ -309,11 +342,11 @@ export class XRUiManager {
     if (!this.scene.isXRPresenting()) return;
 
     const g = new THREE.Group();
-    this._placeInFrontOfHead(g, 1.08, -0.06);
+    this._placeInFrontOfHead(g, 1.32, -0.04);
     this.root.add(g);
     this.offerGroup = g;
     this.offerItems = [];
-    this._interactCooldown = 0.45; // brief guard so the lethal kill follow-through doesn't instantly slice a card!
+    this._interactCooldown = 0.40;
 
     const spacing = 0.48;
     for (let i = 0; i < cards.length; i++) {
@@ -325,17 +358,16 @@ export class XRUiManager {
       );
       const offsetX = cards.length === 1 ? 0 : (i - (cards.length - 1) * 0.5) * spacing;
       mesh.position.set(offsetX, 0.08, 0);
-      mesh.rotation.y = -offsetX * 0.25;
+      mesh.rotation.y = -offsetX * 0.22;
       g.add(mesh);
       this.offerItems.push({
         mesh,
-        radius: 0.26,
         action: () => this.cb.onSelectOffer?.(card.id)
       });
     }
 
     // Lower REST / PASS slip
-    const passTex = makePlaqueTexture(tired ? 'REST · 息' : 'PASS · 退', tired ? 'Slash to clear tiredness' : 'Slash to skip', 'muted');
+    const passTex = makePlaqueTexture(tired ? 'REST · 息' : 'PASS · 退', tired ? 'Trigger to clear tiredness' : 'Trigger to skip', 'muted');
     const passMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.42, 0.14),
       new THREE.MeshBasicMaterial({ map: passTex, transparent: true, side: THREE.DoubleSide })
@@ -344,7 +376,6 @@ export class XRUiManager {
     g.add(passMesh);
     this.offerItems.push({
       mesh: passMesh,
-      radius: 0.18,
       action: () => this.cb.onPassOffer?.()
     });
   }
@@ -356,6 +387,9 @@ export class XRUiManager {
       this.offerGroup = null;
     }
     this.offerItems = [];
+    this._hoveredMesh = null;
+    this.pointerLine.visible = false;
+    this.pointerDot.visible = false;
   }
 
   showEndSlate(combat, isVictory = false) {
@@ -363,11 +397,11 @@ export class XRUiManager {
     if (!this.scene.isXRPresenting()) return;
 
     const g = new THREE.Group();
-    this._placeInFrontOfHead(g, 1.18, -0.04);
+    this._placeInFrontOfHead(g, 1.35, -0.02);
     this.root.add(g);
     this.endGroup = g;
     this.endItems = [];
-    this._interactCooldown = 0.55;
+    this._interactCooldown = 0.50;
 
     const heading = isVictory ? '勝  VICTORY' : '敗  FALLEN';
     const sub = isVictory ? 'Wave 10 · Kensei Felled' : `Wave ${combat.wave || 1}`;
@@ -382,13 +416,12 @@ export class XRUiManager {
     const primaryLabel = isVictory ? 'ENDLESS' : 'AGAIN';
     const primaryMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(0.38, 0.14),
-      new THREE.MeshBasicMaterial({ map: makePlaqueTexture(primaryLabel, 'Slash to fight', 'gold'), transparent: true, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ map: makePlaqueTexture(primaryLabel, 'Trigger to fight', 'gold'), transparent: true, side: THREE.DoubleSide })
     );
     primaryMesh.position.set(-0.22, -0.10, 0.03);
     g.add(primaryMesh);
     this.endItems.push({
       mesh: primaryMesh,
-      radius: 0.18,
       action: () => (isVictory ? this.cb.onEndless?.() : this.cb.onRematch?.())
     });
 
@@ -400,7 +433,6 @@ export class XRUiManager {
     g.add(scrollMesh);
     this.endItems.push({
       mesh: scrollMesh,
-      radius: 0.18,
       action: () => this.cb.onExitToScroll?.()
     });
   }
@@ -412,6 +444,9 @@ export class XRUiManager {
       this.endGroup = null;
     }
     this.endItems = [];
+    this._hoveredMesh = null;
+    this.pointerLine.visible = false;
+    this.pointerDot.visible = false;
   }
 
   _updateWristGauge(combat) {
@@ -463,16 +498,46 @@ export class XRUiManager {
     this._wristTex.needsUpdate = true;
   }
 
-  _checkSlashableItems(items, blade, triggerPressed) {
-    if (!items || items.length === 0 || !blade || !blade.init) return false;
-    const isSlashing = blade.speed >= 1.05;
-    if (!isSlashing && !triggerPressed) return false;
+  _updatePointerSelection(items, triggerPressed, dt) {
+    if (!items || items.length === 0 || !this._pointerCtrl) {
+      this.pointerLine.visible = false;
+      this.pointerDot.visible = false;
+      this._hoveredMesh = null;
+      return false;
+    }
 
-    for (const item of items) {
-      item.mesh.getWorldPosition(this._tmpCenter);
-      const dist = pointToSegment3DDist(this._tmpCenter, blade.base, blade.tip);
-      if (dist <= item.radius) {
-        item.action();
+    this.pointerLine.visible = true;
+    this._pointerCtrl.getWorldPosition(this._rayOrigin);
+    this._pointerCtrl.getWorldQuaternion(this._rayQuat);
+    this._rayDir.set(0, 0, -1).applyQuaternion(this._rayQuat).normalize();
+    this._raycaster.set(this._rayOrigin, this._rayDir);
+    this._raycaster.near = 0.05;
+    this._raycaster.far = 3.5;
+
+    const meshes = items.map((it) => it.mesh);
+    const hits = this._raycaster.intersectObjects(meshes, false);
+    const hit = hits.length > 0 ? hits[0] : null;
+    this._hoveredMesh = hit ? hit.object : null;
+
+    if (hit) {
+      this.pointerDot.visible = true;
+      this.pointerDot.position.copy(hit.point).addScaledVector(this._rayDir, -0.01);
+    } else {
+      this.pointerDot.visible = false;
+    }
+
+    // Crisp hover highlight scale on pointed card/plaque
+    const scaleRate = Math.min(1, dt * 16);
+    for (const it of items) {
+      const targetS = it.mesh === this._hoveredMesh ? 1.07 : 1.0;
+      const s = it.mesh.scale.x + (targetS - it.mesh.scale.x) * scaleRate;
+      it.mesh.scale.setScalar(s);
+    }
+
+    if (triggerPressed && this._hoveredMesh && this._interactCooldown <= 0) {
+      const chosen = items.find((it) => it.mesh === this._hoveredMesh);
+      if (chosen) {
+        chosen.action();
         return true;
       }
     }
@@ -501,25 +566,33 @@ export class XRUiManager {
     const baseVig = bloodLoss > 0.25 ? (bloodLoss - 0.25) * 0.5 : 0;
     this._vigMesh.material.opacity = Math.min(0.85, Math.max(baseVig, this._vigFlash));
 
-    // 4. Gently float interactive 3D cards & check katana slash selection
+    // 4. Gently float cards & handle pointer-ray + trigger selection (ZERO accidental sword slices!)
     const t = this.scene.time || 0;
     if (this.offerGroup) {
       for (let i = 0; i < this.offerItems.length; i++) {
         const it = this.offerItems[i];
-        it.mesh.position.y += Math.sin(t * 2.6 + i * 1.4) * dt * 0.012;
+        it.mesh.position.y += Math.sin(t * 2.6 + i * 1.4) * dt * 0.008;
       }
     }
 
-    if (this._interactCooldown <= 0 && xrInput) {
-      const blade = xrInput.getPrimaryBladeState();
+    const activeItems = this.offerItems.length > 0
+      ? this.offerItems
+      : this.endItems.length > 0
+        ? this.endItems
+        : null;
+
+    if (activeItems && xrInput) {
       const trig = xrInput.consumeSwordTriggerPress();
-      if (this.offerItems.length > 0 && this._checkSlashableItems(this.offerItems, blade, trig)) {
-        xrInput.pulsePreset('card');
-        this.clearOffer();
-      } else if (this.endItems.length > 0 && this._checkSlashableItems(this.endItems, blade, trig)) {
-        xrInput.pulsePreset('card');
-        this.clearEndSlate();
+      const picked = this._updatePointerSelection(activeItems, trig, dt);
+      if (picked) {
+        xrInput.pulsePreset('card', 'sword');
+        if (this.offerItems.length > 0) this.clearOffer();
+        else this.clearEndSlate();
       }
+    } else {
+      this.pointerLine.visible = false;
+      this.pointerDot.visible = false;
+      if (xrInput) xrInput.consumeSwordTriggerPress();
     }
   }
 }

@@ -911,13 +911,28 @@ export class DuelScene {
       this._xrHandByIdx[1] = ev.data?.handedness || null;
     });
 
-    // Natural forward-pitched katana grip (-42 deg pitch) so Quest Touch feels like a real tsuka!
+    // Natural Quest 2 Touch katana grip:
+    // -Y=-PI/2 aligns the katana's curved cutting edge (-X local) straight FORWARD (-Z along knuckles)
+    // -X=-1.02 rad (-58 deg) pitches the blade forward & slightly up like a real ergonomic tsuka hold!
     this.xrSwordMount = new THREE.Group();
-    this.xrSwordMount.position.set(0, 0.015, -0.035);
-    this.xrSwordMount.rotation.set(-0.74, 0, 0);
+    this.xrSwordMount.position.set(0, 0.01, -0.02);
+    this.xrSwordMount.rotation.set(-1.02, -Math.PI * 0.5, 0);
     this.xrOffhandMount = new THREE.Group();
-    this.xrOffhandMount.position.set(0, 0.015, -0.035);
-    this.xrOffhandMount.rotation.set(-0.74, 0, 0);
+    this.xrOffhandMount.position.set(0, 0.01, -0.02);
+    this.xrOffhandMount.rotation.set(-1.02, -Math.PI * 0.5, 0);
+
+    // World-space physical steel hosts that follow the controller mounts with weapon-weighted inertia
+    this.xrPhysicalSword = new THREE.Group();
+    this.xrPhysicalSword.visible = false;
+    this.xrPhysicalOffhand = new THREE.Group();
+    this.xrPhysicalOffhand.visible = false;
+    this.scene.add(this.xrPhysicalSword, this.xrPhysicalOffhand);
+    this._xrPhysInit = false;
+    this._xrTargetPos = new THREE.Vector3();
+    this._xrTargetQuat = new THREE.Quaternion();
+    this._xrRecoilQuat = new THREE.Quaternion();
+    this._xrRecoilTimer = 0;
+
     this.xrDominantHand = 'right';
     this.xrInput = null;
     this.xrUi = null;
@@ -949,6 +964,13 @@ export class DuelScene {
     return Boolean(this.renderer?.xr?.isPresenting);
   }
 
+  getXRSwordController() {
+    const ctrls = [this.xrController0, this.xrController1];
+    let swordIdx = this._xrHandByIdx.indexOf(this.xrDominantHand);
+    if (swordIdx === -1) swordIdx = this.xrDominantHand === 'right' ? 1 : 0;
+    return ctrls[swordIdx];
+  }
+
   syncXRControllerHandedness(dominantHand = this.xrDominantHand) {
     this.xrDominantHand = dominantHand === 'left' ? 'left' : 'right';
     const grips = [this.xrGrip0, this.xrGrip1];
@@ -960,10 +982,65 @@ export class DuelScene {
     grips[offIdx].add(this.xrOffhandMount);
     if (this.xrUi) {
       this.xrUi.attachWristTo(grips[offIdx]);
+      this.xrUi.attachPointerTo(this.getXRSwordController());
     }
   }
 
+  triggerXRSwordRecoil(strength = 0.28) {
+    if (!this.isXRPresenting()) return;
+    // Brief physical bounce-back around local spine axis when steel clashes off a guard
+    this._xrRecoilQuat.setFromEuler(new THREE.Euler(0, 0, -strength));
+    this.xrPhysicalSword.quaternion.multiply(this._xrRecoilQuat);
+    this._xrRecoilTimer = 0.14;
+  }
+
+  _updateXRPhysicalBlades(dt) {
+    this.xrRig.updateMatrixWorld(true);
+    this._xrRecoilTimer = Math.max(0, this._xrRecoilTimer - dt);
+
+    const bladeId = this.playerBladeId || 'katana';
+    const posRate = bladeId === 'wakizashi' ? 30 : bladeId === 'nodachi' ? 15 : 22;
+    const maxAng = bladeId === 'wakizashi' ? 14.5 : bladeId === 'nodachi' ? 6.8 : 10.2;
+    const rotRate = bladeId === 'wakizashi' ? 24 : bladeId === 'nodachi' ? 10 : 16;
+
+    const stepPhysical = (mount, phys, isOffhand) => {
+      mount.getWorldPosition(this._xrTargetPos);
+      mount.getWorldQuaternion(this._xrTargetQuat);
+      if (!this._xrPhysInit) {
+        phys.position.copy(this._xrTargetPos);
+        phys.quaternion.copy(this._xrTargetQuat);
+        return;
+      }
+      const pAlpha = 1 - Math.exp(-(isOffhand ? 28 : posRate) * dt);
+      phys.position.lerp(this._xrTargetPos, pAlpha);
+      // Never stretch more than 20cm away from your real physical fist
+      const drift = phys.position.distanceTo(this._xrTargetPos);
+      if (drift > 0.20) {
+        phys.position.sub(this._xrTargetPos).multiplyScalar(0.20 / drift).add(this._xrTargetPos);
+      }
+
+      // Capped angular velocity gives authentic steel mass (stops weightless 30ms wrist-wiggles!)
+      const cap = (isOffhand ? 14.0 : maxAng) * (this._xrRecoilTimer > 0 && !isOffhand ? 0.55 : 1.0);
+      const rAlpha = 1 - Math.exp(-(isOffhand ? 22 : rotRate) * dt);
+      const angleToTarget = phys.quaternion.angleTo(this._xrTargetQuat);
+      const maxStep = cap * dt;
+      if (angleToTarget > 1e-4) {
+        const t = Math.min(rAlpha, maxStep / angleToTarget);
+        phys.quaternion.slerp(this._xrTargetQuat, Math.min(1, t));
+      }
+    };
+
+    stepPhysical(this.xrSwordMount, this.xrPhysicalSword, false);
+    if (this.playerOffhandWeapon) {
+      stepPhysical(this.xrOffhandMount, this.xrPhysicalOffhand, true);
+    }
+    this._xrPhysInit = true;
+    this.xrPhysicalSword.updateMatrixWorld(true);
+    if (this.playerOffhandWeapon) this.xrPhysicalOffhand.updateMatrixWorld(true);
+  }
+
   setXRPresenting(flag) {
+    this._xrPhysInit = false;
     if (flag) {
       this.xrRig.position.set(0, 0, 0);
       this.xrRig.rotation.set(0, 0, 0);
@@ -984,10 +1061,12 @@ export class DuelScene {
 
   _mountPlayerBladesForCurrentMode() {
     const inXR = this.isXRPresenting();
+    this.xrPhysicalSword.visible = inXR;
+    this.xrPhysicalOffhand.visible = inXR && this.playerBladeId === 'niten';
     if (this.playerKatana) {
       if (inXR) {
-        this.xrSwordMount.add(this.playerKatana.group);
-        this.playerKatana.group.position.set(0, 0.14, 0);
+        this.xrPhysicalSword.add(this.playerKatana.group);
+        this.playerKatana.group.position.set(0, 0.16, 0);
         this.playerKatana.group.rotation.set(0, 0, 0);
         this.playerWeaponAnchor.visible = false;
       } else {
@@ -999,8 +1078,8 @@ export class DuelScene {
     }
     if (this.playerOffhandWeapon) {
       if (inXR) {
-        this.xrOffhandMount.add(this.playerOffhandWeapon.group);
-        this.playerOffhandWeapon.group.position.set(0, 0.10, 0);
+        this.xrPhysicalOffhand.add(this.playerOffhandWeapon.group);
+        this.playerOffhandWeapon.group.position.set(0, 0.12, 0);
         this.playerOffhandWeapon.group.rotation.set(0, 0, 0);
         this.playerOffhandAnchor.visible = false;
       } else {
@@ -1323,7 +1402,7 @@ export class DuelScene {
 
   setPlayerBlade(bladeId = 'katana') {
     this.playerBladeId = bladeId;
-    for (const host of [this.playerWeaponAnchor, this.xrSwordMount]) {
+    for (const host of [this.playerWeaponAnchor, this.xrSwordMount, this.xrPhysicalSword]) {
       if (!host) continue;
       while (host.children.length > 0) {
         const ch = host.children[0];
@@ -1331,7 +1410,7 @@ export class DuelScene {
         disposeObject3D(ch);
       }
     }
-    for (const host of [this.playerOffhandAnchor, this.xrOffhandMount]) {
+    for (const host of [this.playerOffhandAnchor, this.xrOffhandMount, this.xrPhysicalOffhand]) {
       if (!host) continue;
       while (host.children.length > 0) {
         const ch = host.children[0];
@@ -1986,6 +2065,7 @@ export class DuelScene {
       this.xrRig.position.set(p.x - worldHeadOffX, 0, p.z - worldHeadOffZ);
       this.scene.fog.density = state.finished ? 0.032 : 0.048;
       this.lookYaw = state.xrHeadYaw ?? this.lookYaw;
+      this._updateXRPhysicalBlades(dt);
     } else {
       const moveMag = Math.hypot(p.vx, p.vz);
       const bob = state.finished ? 0 : Math.sin(this.time * 10.5) * Math.min(moveMag, 3.5) * 0.014;

@@ -226,6 +226,7 @@ const combat = new CombatEngine({
     const pt = clashPoint || scene.getClashPoint(combat);
     scene.sparks.burst(pt, isPerfect ? 46 : isHeavy ? 32 : 20, isPerfect ? 'parry' : 'block');
     if (scene.isXRPresenting()) {
+      scene.triggerXRSwordRecoil(isHeavy ? 0.38 : isPerfect ? 0.22 : 0.28);
       xrInput.pulsePreset(isPerfect ? 'parry-perfect' : isHeavy ? 'parry-heavy' : isGlance ? 'parry-glance' : 'deflect');
       return;
     }

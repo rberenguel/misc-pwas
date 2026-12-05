@@ -64,7 +64,7 @@ export class XRInputManager {
     this.cb = callbacks;
 
     this.dominantHand = 'right'; // 'right' | 'left'
-    this.sources = { left: null, right: null };
+    this.lastClashHand = 'sword'; // 'sword' | 'offhand'
     this.moveVec = { x: 0, y: 0 };
 
     // Exposed properties matching DuelInput contract so combat.update() works cleanly
@@ -94,7 +94,6 @@ export class XRInputManager {
     this._camRight = new THREE.Vector3();
     this._camUp = new THREE.Vector3();
     this._camFwd = new THREE.Vector3();
-    this._headWorldDir = new THREE.Vector3();
     this._headLocalPos = new THREE.Vector3();
     this._torsoBot = new THREE.Vector3();
     this._torsoTop = new THREE.Vector3();
@@ -102,6 +101,8 @@ export class XRInputManager {
     this._kunaiPos = new THREE.Vector3();
     this._tmpVel = new THREE.Vector3();
     this._tmpBladeDir = new THREE.Vector3();
+    this._tmpEdgeDir = new THREE.Vector3();
+    this._tmpWeapQuat = new THREE.Quaternion();
 
     this._bindControllers();
   }
@@ -114,6 +115,8 @@ export class XRInputManager {
       prevTip: new THREE.Vector3(),
       vel: new THREE.Vector3(),
       smoothVel: new THREE.Vector3(),
+      prevDir: new THREE.Vector3(),
+      arcLen: 0,
       speed: 0,
       swinging: false,
       whooshCooldown: 0,
@@ -126,20 +129,20 @@ export class XRInputManager {
     const controllers = [this.scene.xrController0, this.scene.xrController1];
     for (const ctrl of controllers) {
       if (!ctrl) continue;
-      ctrl.addEventListener('connected', (ev) => {
-        const src = ev.data;
-        if (src && (src.handedness === 'left' || src.handedness === 'right')) {
-          this.sources[src.handedness] = src;
-        }
+      ctrl.addEventListener('connected', () => {
         this.scene.syncXRControllerHandedness(this.dominantHand);
       });
-      ctrl.addEventListener('disconnected', (ev) => {
-        const src = ev.data;
-        if (src && (src.handedness === 'left' || src.handedness === 'right')) {
-          if (this.sources[src.handedness] === src) this.sources[src.handedness] = null;
-        }
-      });
     }
+  }
+
+  // Always read live XRInputSource directly from the active session by exact handedness!
+  _getLiveSource(handedness) {
+    const session = this.scene.renderer?.xr?.getSession?.();
+    if (!session || !session.inputSources) return null;
+    for (const src of session.inputSources) {
+      if (src && src.handedness === handedness && src.gamepad) return src;
+    }
+    return null;
   }
 
   setDominantHand(hand) {
@@ -152,11 +155,15 @@ export class XRInputManager {
     this.moveVec.x = 0;
     this.moveVec.y = 0;
     this.guardActive = false;
+    this.lastClashHand = 'sword';
     this._snapLatched = false;
     this._dashPressed = false;
+    this._triggerPressed.left = false;
+    this._triggerPressed.right = false;
     for (const tr of [this.blades.primary, this.blades.offhand]) {
       tr.init = false;
       tr.speed = 0;
+      tr.arcLen = 0;
       tr.swinging = false;
       tr.hitCooldowns.clear();
       tr.parryCooldown = 0;
@@ -168,7 +175,7 @@ export class XRInputManager {
     return this.moveVec;
   }
 
-  // Trigger Quest 2 controller haptic impulse on sword, offhand, or both controllers
+  // Trigger Quest 2 controller haptic impulse on the EXACT hand requested ('sword', 'offhand', or 'both')
   pulse(target = 'sword', intensity = 0.75, durationMs = 45) {
     const swordSide = this.dominantHand;
     const offSide = swordSide === 'right' ? 'left' : 'right';
@@ -179,70 +186,65 @@ export class XRInputManager {
         : [swordSide];
 
     for (const side of sides) {
-      const src = this.sources[side];
+      const src = this._getLiveSource(side);
       const gp = src && src.gamepad;
       if (!gp) continue;
+      const amp = Math.max(0, Math.min(1, intensity));
       try {
         if (gp.hapticActuators && gp.hapticActuators.length > 0 && gp.hapticActuators[0].pulse) {
-          gp.hapticActuators[0].pulse(Math.max(0, Math.min(1, intensity)), durationMs);
+          gp.hapticActuators[0].pulse(amp, durationMs);
         } else if (gp.vibrationActuator && gp.vibrationActuator.playEffect) {
           gp.vibrationActuator.playEffect('dual-rumble', {
             duration: durationMs,
-            strongMagnitude: Math.max(0, Math.min(1, intensity)),
-            weakMagnitude: Math.max(0, Math.min(1, intensity * 0.75))
+            strongMagnitude: amp,
+            weakMagnitude: amp * 0.75
           });
         }
       } catch (_) {}
     }
   }
 
-  pulsePreset(kind) {
+  pulsePreset(kind, handOverride = null) {
+    const h = handOverride || this.lastClashHand || 'sword';
     switch (kind) {
       case 'parry-perfect':
-        this.pulse('sword', 0.96, 60);
-        this.pulse('offhand', 0.32, 28);
+        this.pulse(h, 0.98, 65);
         break;
       case 'parry-heavy':
-        this.pulse('sword', 1.0, 125);
-        this.pulse('offhand', 0.65, 90);
+        this.pulse(h, 1.0, 130);
         break;
       case 'parry-glance':
-        this.pulse('sword', 0.62, 38);
+        this.pulse(h, 0.65, 42);
         break;
       case 'deflect':
-        this.pulse('sword', 0.72, 48);
+        this.pulse(h, 0.78, 52);
         break;
       case 'cut-lethal':
-        this.pulse('sword', 0.85, 44);
+        this.pulse(h, 0.88, 48);
         break;
       case 'cut-glance':
-        this.pulse('sword', 0.44, 26);
+        this.pulse(h, 0.45, 28);
         break;
       case 'kunai':
-        this.pulse('sword', 0.70, 30);
+        this.pulse(h, 0.72, 32);
         break;
       case 'card':
-        this.pulse('sword', 0.56, 32);
+        this.pulse('sword', 0.48, 26);
         break;
       case 'player-hit':
         this.pulse('both', 0.95, 165);
         break;
       case 'dash':
-        this.pulse('offhand', 0.32, 26);
+        this.pulse('offhand', 0.30, 24);
         break;
       default:
-        this.pulse('sword', 0.5, 30);
+        this.pulse(h, 0.5, 30);
     }
   }
 
-  // Expose live primary blade segment & velocity for slashable 3D UI cards
-  getPrimaryBladeState() {
-    return this.blades.primary;
-  }
-
-  // Returns true on rising edge of sword-hand trigger (accessible backup for clicking 3D VR cards)
+  // Returns true on rising edge of sword-hand index trigger (used for pointer-ray clicking 3D VR cards/menus)
   consumeSwordTriggerPress() {
-    const src = this.sources[this.dominantHand];
+    const src = this._getLiveSource(this.dominantHand);
     const pressed = Boolean(src?.gamepad?.buttons?.[0]?.pressed);
     const rising = pressed && !this._triggerPressed[this.dominantHand];
     this._triggerPressed[this.dominantHand] = pressed;
@@ -257,7 +259,7 @@ export class XRInputManager {
     const xrCam = this.scene.renderer.xr.getCamera();
     xrCam.updateMatrixWorld(true);
     xrCam.matrixWorld.extractBasis(this._camRight, this._camUp, this._camFwd);
-    this._camFwd.negate(); // camera forward points along -Z
+    this._camFwd.negate();
 
     const headYaw = Math.atan2(this._camFwd.x, this._camFwd.z);
     this.combat.xrHeadYaw = headYaw;
@@ -288,11 +290,11 @@ export class XRInputManager {
       this._prevHeadLocalZ = this._headLocalPos.z;
     }
 
-    // 3. Read Quest controller thumbsticks & buttons
+    // 3. Read live Quest controller thumbsticks & buttons
     const swordSide = this.dominantHand;
     const moveSide = swordSide === 'right' ? 'left' : 'right';
-    const moveGp = this.sources[moveSide]?.gamepad;
-    const swordGp = this.sources[swordSide]?.gamepad;
+    const moveGp = this._getLiveSource(moveSide)?.gamepad;
+    const swordGp = this._getLiveSource(swordSide)?.gamepad;
 
     if (moveGp && moveGp.axes) {
       const rawX = moveGp.axes.length >= 4 ? moveGp.axes[2] : (moveGp.axes[0] || 0);
@@ -333,7 +335,7 @@ export class XRInputManager {
       }
     }
 
-    // 4. Track primary katana (and Twin Blades off-hand wakizashi if equipped)
+    // 4. Track physical-inertia primary katana (and Twin Blades off-hand wakizashi if equipped)
     this._updateBladeTracker(this.blades.primary, this.scene.playerKatana, safeDt, true);
     if (this.scene.playerBladeId === 'niten' && this.scene.playerOffhandWeapon) {
       this._updateBladeTracker(this.blades.offhand, this.scene.playerOffhandWeapon, safeDt, false);
@@ -353,16 +355,35 @@ export class XRInputManager {
       tr.prevTip.copy(tr.tip);
       tr.vel.set(0, 0, 0);
       tr.smoothVel.set(0, 0, 0);
+      tr.prevDir.set(0, 0, 0);
+      tr.arcLen = 0;
       tr.speed = 0;
       tr.init = true;
       return;
     }
 
+    const stepDist = tr.tip.distanceTo(tr.prevTip);
     tr.vel.subVectors(tr.tip, tr.prevTip).divideScalar(dt);
     tr.prevTip.copy(tr.tip);
-    tr.smoothVel.lerp(tr.vel, Math.min(1, dt * 28));
+    tr.smoothVel.lerp(tr.vel, Math.min(1, dt * 24));
     tr.speed = tr.smoothVel.length();
-    tr.swinging = tr.speed > 1.85;
+
+    // Accumulate continuous committed arc length in one direction (kills tiny wrist-flick/head-poke cheese!)
+    if (tr.speed >= 1.15) {
+      this._tmpVel.copy(tr.smoothVel).divideScalar(tr.speed);
+      if (tr.prevDir.lengthSq() > 0.5 && this._tmpVel.dot(tr.prevDir) < 0.25) {
+        // Reversed swing direction -> start fresh arc
+        tr.arcLen = stepDist;
+      } else {
+        tr.arcLen = Math.min(2.4, tr.arcLen + stepDist);
+      }
+      tr.prevDir.copy(this._tmpVel);
+    } else {
+      tr.arcLen = Math.max(0, tr.arcLen - dt * 2.2);
+      if (tr.arcLen <= 0.01) tr.prevDir.set(0, 0, 0);
+    }
+
+    tr.swinging = tr.speed > 2.0 && tr.arcLen > 0.16;
     tr.whooshCooldown = Math.max(0, tr.whooshCooldown - dt);
     tr.parryCooldown = Math.max(0, tr.parryCooldown - dt);
 
@@ -372,11 +393,11 @@ export class XRInputManager {
       else tr.hitCooldowns.set(id, next);
     }
 
-    // Audible blade whoosh on brisk physical swings
+    // Audible blade whoosh on committed physical swings
     if (this.combat.active && !this.combat.paused && !this.combat.finished &&
-        tr.speed > 3.1 && tr.whooshCooldown <= 0) {
-      tr.whooshCooldown = 0.28;
-      this.cb.onSwingWhoosh?.(Math.min(1.4, tr.speed / 4.2));
+        tr.speed > 2.9 && tr.arcLen > 0.24 && tr.whooshCooldown <= 0) {
+      tr.whooshCooldown = 0.30;
+      this.cb.onSwingWhoosh?.(Math.min(1.4, tr.speed / 4.0));
     }
 
     // Combat interactions only while actively dueling
@@ -385,13 +406,12 @@ export class XRInputManager {
       return;
     }
 
-    // Blade axis direction
+    const handKey = isPrimary ? 'sword' : 'offhand';
     this._tmpBladeDir.subVectors(tr.tip, tr.base).normalize();
 
     // 4a. Automatic physical held-guard from real wrist orientation (zero button needed!)
     if (isPrimary) {
       const steady = tr.speed < 1.35;
-      // Check if blade is raised in front of player (above waist height ~0.82m)
       const bladeMidY = (tr.base.y + tr.tip.y) * 0.5;
       const raised = bladeMidY > 0.80;
       if (steady && raised) {
@@ -399,7 +419,6 @@ export class XRInputManager {
           this.guardStartTime = performance.now();
         }
         this.guardActive = true;
-        // Project blade orientation onto player's visual plane -> exact guardBladeAngle for combat.js!
         const bx = this._tmpBladeDir.dot(this._camRight);
         const by = -this._tmpBladeDir.dot(this._camUp);
         const bladeScreenAngle = Math.atan2(by, bx);
@@ -416,14 +435,15 @@ export class XRInputManager {
         this._kunaiPos.set(pr.x, pr.y, pr.z);
         const dKunai = pointToSegment3DDist(this._kunaiPos, tr.base, tr.tip);
         if (dKunai < 0.44) {
+          this.lastClashHand = handKey;
           this.combat.xrDeflectKunai(pr);
-          this.pulsePreset('kunai');
+          this.pulsePreset('kunai', handKey);
         }
       }
     }
 
     // 4c. Real 3D blade-to-blade parry against attacking rivals!
-    if (tr.parryCooldown <= 0 && tr.speed >= 1.35) {
+    if (tr.parryCooldown <= 0 && tr.speed >= 1.35 && tr.arcLen >= 0.14) {
       const enemyBlades = this.scene.getActiveEnemyBladeSegments(this.combat);
       for (const eb of enemyBlades) {
         const en = eb.enemy;
@@ -438,39 +458,50 @@ export class XRInputManager {
           const sx = tr.smoothVel.dot(this._camRight);
           const sy = -tr.smoothVel.dot(this._camUp);
           const angle = Math.atan2(sy, sx);
-          const power = Math.min(1.5, Math.max(0.55, tr.speed * 0.30));
+          const power = Math.min(1.5, Math.max(0.55, tr.speed * 0.32));
           const clashPt = this._clashMid.clone();
+          this.lastClashHand = handKey;
           const didParry = this.combat.xrBladeParry(en, { angle, power, clashPoint: clashPt });
           if (didParry) {
-            tr.parryCooldown = 0.24;
-            tr.hitCooldowns.set(en.id, 0.24);
+            tr.parryCooldown = 0.26;
+            tr.hitCooldowns.set(en.id, 0.26);
+            tr.arcLen = 0;
             return;
           }
         }
       }
     }
 
-    // 4d. Real 3D blade-vs-enemy torso cutting & thrusting!
+    // 4d. Committed 3D cutting & thrusting (requires real swing arc + sharp cutting-edge alignment!)
     const velNorm = this._tmpVel.copy(tr.smoothVel).divideScalar(Math.max(0.001, tr.speed));
     const thrustAlign = this._tmpBladeDir.dot(velNorm);
-    const isThrust = thrustAlign > 0.72 && tr.speed >= 1.55;
-    const canCut = isThrust || tr.speed >= 2.05;
-    if (!canCut) return;
+    const isThrust = thrustAlign > 0.78 && tr.speed >= 1.85 && tr.arcLen >= 0.28;
+
+    // Blade cutting edge is local -X on buildKatana/buildOdachi/buildWakizashi
+    weapon.group.getWorldQuaternion(this._tmpWeapQuat);
+    this._tmpEdgeDir.set(-1, 0, 0).applyQuaternion(this._tmpWeapQuat).normalize();
+    const edgeAlign = Math.abs(this._tmpEdgeDir.dot(velNorm));
+    const isCommittedCut = tr.speed >= 2.20 && tr.arcLen >= 0.42 && edgeAlign >= 0.46;
+
+    if (!isThrust && !isCommittedCut) return;
 
     for (const en of this.combat.enemies) {
       if (!en || en.state === 'defeated') continue;
       if (tr.hitCooldowns.has(en.id)) continue;
 
-      this._torsoBot.set(en.x, 0.35, en.z);
-      this._torsoTop.set(en.x, 1.72, en.z);
+      // Core torso/shoulder/neck cylinder (stops lazy over-the-guard head-pokes)
+      this._torsoBot.set(en.x, 0.42, en.z);
+      this._torsoTop.set(en.x, 1.50, en.z);
       const hitDist = segmentToSegmentDist(tr.base, tr.tip, this._torsoBot, this._torsoTop, this._clashMid);
-      if (hitDist <= 0.56) {
+      if (hitDist <= 0.50) {
         const sx = tr.smoothVel.dot(this._camRight);
         const sy = -tr.smoothVel.dot(this._camUp);
         const slashAngle = isThrust ? Math.PI * 0.5 : Math.atan2(sy, sx);
         const power = Math.min(1.48, Math.max(0.55, tr.speed * 0.28));
-        const zone = hitDist <= 0.38 ? 'vital' : 'glance';
-        tr.hitCooldowns.set(en.id, 0.28);
+        const zone = hitDist <= 0.34 ? 'vital' : 'glance';
+        tr.hitCooldowns.set(en.id, 0.32);
+        tr.arcLen = 0;
+        this.lastClashHand = handKey;
         this.combat.xrBladeHit(en, {
           slashAngle,
           power,
