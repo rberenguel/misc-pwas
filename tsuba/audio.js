@@ -131,30 +131,8 @@ export class SoundEngine {
     return list[Math.floor(Math.random() * list.length)];
   }
 
-  playWhoosh(power = 1.0, isEnemy = false) {
-    if (!this._ready()) return;
-    const t = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    const baseFreq = isEnemy ? 480 : 600;
-    filter.frequency.setValueAtTime(baseFreq * 0.65, t);
-    filter.frequency.exponentialRampToValueAtTime(baseFreq * (1.65 + power * 0.65), t + 0.09);
-    filter.frequency.exponentialRampToValueAtTime(240, t + 0.28);
-    filter.Q.value = 3.0;
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(0.20 * Math.min(1.3, power), t + 0.055);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.29);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.ctx.destination);
-    src.start(t);
-    src.stop(t + 0.30);
+  playWhoosh(_power = 1.0, _isEnemy = false) {
+    // Removed synthetic white-noise slash whoosh
   }
 
   // quality: 'perfect' (crisp ringing clang) | 'glance' (light scrape/deflect) | 'heavy' (low overpowered clang)
@@ -194,31 +172,11 @@ export class SoundEngine {
 
   playCut(heavy = false) {
     if (!this._ready()) return;
-    const t = this.ctx.currentTime;
-
-    // Crisp razor blade slice
-    const slice = this.ctx.createBufferSource();
-    slice.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(heavy ? 2800 : 2400, t);
-    bp.frequency.exponentialRampToValueAtTime(620, t + 0.12);
-    bp.Q.value = 1.2;
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.001, t);
-    ng.gain.linearRampToValueAtTime(heavy ? 0.28 : 0.18, t + 0.012);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
-    slice.connect(bp);
-    bp.connect(ng);
-    ng.connect(this.ctx.destination);
-    slice.start(t);
-    slice.stop(t + 0.14);
-
-    // Pair with a real combat grunt sample
+    // Real combat grunt sample (no synthetic white-noise hiss)
     const grunt = this._pick(this.samples.grunts);
     if (grunt) {
       this._playBuffer(grunt, {
-        gain: heavy ? 0.62 : 0.38,
+        gain: heavy ? 0.66 : 0.42,
         rate: heavy ? (0.86 + Math.random() * 0.14) : (0.98 + Math.random() * 0.14)
       });
     }

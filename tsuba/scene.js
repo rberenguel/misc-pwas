@@ -932,6 +932,9 @@ export class DuelScene {
     this._xrTargetQuat = new THREE.Quaternion();
     this._xrRecoilQuat = new THREE.Quaternion();
     this._xrRecoilTimer = 0;
+    this._xrBlockedEnemy = null;
+    this._xrBlockSide = 1;
+    this._xrBlockTimer = 0;
 
     this.xrDominantHand = 'right';
     this.xrInput = null;
@@ -986,17 +989,28 @@ export class DuelScene {
     }
   }
 
-  triggerXRSwordRecoil(strength = 0.28) {
+  triggerXRSwordRecoil(strength = 0.28, enemy = null) {
     if (!this.isXRPresenting()) return;
     // Brief physical bounce-back around local spine axis when steel clashes off a guard
-    this._xrRecoilQuat.setFromEuler(new THREE.Euler(0, 0, -strength));
+    const side = enemy ? (Math.cos(enemy.deflectAngle || 0) >= 0 ? 1 : -1) : 1;
+    this._xrRecoilQuat.setFromEuler(new THREE.Euler(0, side * strength * 0.65, -strength));
     this.xrPhysicalSword.quaternion.multiply(this._xrRecoilQuat);
-    this._xrRecoilTimer = 0.14;
+    this._xrRecoilTimer = 0.26;
+    if (enemy && enemy.state === 'deflect') {
+      this._xrBlockedEnemy = enemy;
+      this._xrBlockSide = side;
+      this._xrBlockTimer = 0.45;
+    }
+  }
+
+  isXRBladeRecoiling() {
+    return this._xrRecoilTimer > 0 || this._xrBlockTimer > 0;
   }
 
   _updateXRPhysicalBlades(dt) {
     this.xrRig.updateMatrixWorld(true);
     this._xrRecoilTimer = Math.max(0, this._xrRecoilTimer - dt);
+    this._xrBlockTimer = Math.max(0, this._xrBlockTimer - dt);
 
     const bladeId = this.playerBladeId || 'katana';
     const posRate = bladeId === 'wakizashi' ? 19 : bladeId === 'nodachi' ? 9 : 13;
@@ -1011,9 +1025,37 @@ export class DuelScene {
         phys.quaternion.copy(this._xrTargetQuat);
         return;
       }
+
+      // If deflected by an enemy guard, keep the 3D sword physically blocked outside their torso guard radius
+      // until the player pulls their real hand clear or the deflect window expires!
+      if (!isOffhand && this._xrBlockedEnemy) {
+        const be = this._xrBlockedEnemy;
+        if (be.state === 'defeated') {
+          this._xrBlockedEnemy = null;
+          this._xrBlockTimer = 0;
+        } else {
+          const dx = this._xrTargetPos.x - be.x;
+          const dz = this._xrTargetPos.z - be.z;
+          const handDist = Math.hypot(dx, dz);
+          if (handDist > 0.92 && this._xrBlockTimer <= 0) {
+            this._xrBlockedEnemy = null;
+          } else if (handDist < 0.86) {
+            const nx = handDist > 0.001 ? dx / handDist : 0;
+            const nz = handDist > 0.001 ? dz / handDist : 1;
+            const rx = -nz * this._xrBlockSide;
+            const rz = nx * this._xrBlockSide;
+            // Hold sword hilt/blade cleanly pushed out & deflected to the side of their guard
+            this._xrTargetPos.x = be.x + nx * 0.86 + rx * 0.16;
+            this._xrTargetPos.z = be.z + nz * 0.86 + rz * 0.16;
+            this._xrRecoilQuat.setFromEuler(new THREE.Euler(0, this._xrBlockSide * 0.42, -0.35));
+            this._xrTargetQuat.multiply(this._xrRecoilQuat);
+          }
+        }
+      }
+
       const pAlpha = 1 - Math.exp(-(isOffhand ? 18 : posRate) * dt);
       phys.position.lerp(this._xrTargetPos, pAlpha);
-      // Never stretch more than 24cm away from your real physical fist
+      // Never stretch more than 24cm away from target pose
       const drift = phys.position.distanceTo(this._xrTargetPos);
       if (drift > 0.24) {
         phys.position.sub(this._xrTargetPos).multiplyScalar(0.24 / drift).add(this._xrTargetPos);

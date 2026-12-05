@@ -1177,10 +1177,11 @@ export class CombatEngine {
     p.action = isThrust ? 'thrust' : 'slash';
     const dist = this._distTo(target);
     const effectiveReach = (isThrust ? bs.thrustReach : bs.reach) + 0.35;
-    this._resolveHitAgainstTarget(target, zone, dist, effectiveReach, hitPoint);
+    const outcome = this._resolveHitAgainstTarget(target, zone, dist, effectiveReach, hitPoint);
     if (p.action === 'slash' || p.action === 'thrust') {
       p.action = prevAction === 'parryRecoil' ? 'idle' : prevAction;
     }
+    return outcome;
   }
 
   update(dt, input) {
@@ -1662,37 +1663,42 @@ export class CombatEngine {
 
     if (!enemyVulnerable) {
       const covered = this._enemyGuardCovers(p, e);
-      let parryProb;
-      if (exhausted) {
-        // Slashing on empty breath is slow & telegraphed — rivals easily deflect and counter!
-        parryProb = 0.95;
-      } else if (p.action === 'thrust') {
-        // Blindly poking an un-staggered rival gets deflected cleanly off their guard (extra strict in VR!)
-        parryProb = this.xrMode ? (covered ? 0.96 : 0.90) : (covered ? 0.90 : 0.72);
-      } else {
-        parryProb = covered
-          ? Math.min(0.95, 0.56 + diff.blockChance * 0.65)
-          : Math.max(0.08, diff.blockChance * 0.42);
-      }
-      if (e.repeatCount >= 1) parryProb = Math.min(0.96, parryProb + 0.32 * e.repeatCount);
-      if (kenseiAdapted) parryProb = Math.min(0.96, parryProb + 0.34);
-      if (!exhausted && p.lungeBoost > 0.45 && p.action !== 'thrust') parryProb *= 0.8;
-      // Deliberate curved cut (e.g., right -> down -> up) hooks around their guard!
-      if (!exhausted && Math.abs(p.slashCurvature || 0) >= 0.45 && p.action === 'slash') parryProb *= 0.52;
-
-      // Archetype guard modifier (e.g., Yari spear cannot effectively parry inside its < 2.05m dead zone)
       const closeDeadZone = arch.minReach && dist < arch.minReach + 0.14;
-      const bScale = closeDeadZone ? (arch.blockScaleClose ?? 0.25) : (arch.blockScale ?? 1.0);
-      if (!exhausted) parryProb *= bScale;
-
-      // Fury Breath: below 50 stamina (but not completely empty!), desperate cuts tear through guards
-      if (!exhausted && this._hasPassive('fury_breath') && p.stamina < 50) {
-        parryProb *= 0.22;
-      }
-      // In 2v1, individual rivals guard slightly less tightly so decisive cuts can actually thin the pair
       const isDuoFight = this._aliveEnemies().length > 1;
-      if (!exhausted && isDuoFight) {
-        parryProb *= 0.72;
+      let parryProb;
+      if (this.xrMode && p.action === 'thrust') {
+        // In VR, poking an un-staggered rival is ALWAYS deflected off their steel (Tsuki = riposte/punish finisher!)
+        parryProb = 1.0;
+      } else {
+        if (exhausted) {
+          // Slashing on empty breath is slow & telegraphed — rivals easily deflect and counter!
+          parryProb = 0.95;
+        } else if (p.action === 'thrust') {
+          // Blindly clicking/tapping an approaching enemy gets parried off their guard!
+          parryProb = covered ? 0.90 : 0.72;
+        } else {
+          parryProb = covered
+            ? Math.min(0.95, 0.56 + diff.blockChance * 0.65)
+            : Math.max(0.08, diff.blockChance * 0.42);
+        }
+        if (e.repeatCount >= 1) parryProb = Math.min(0.96, parryProb + 0.32 * e.repeatCount);
+        if (kenseiAdapted) parryProb = Math.min(0.96, parryProb + 0.34);
+        if (!exhausted && p.lungeBoost > 0.45 && p.action !== 'thrust') parryProb *= 0.8;
+        // Deliberate curved cut (e.g., right -> down -> up) hooks around their guard!
+        if (!exhausted && Math.abs(p.slashCurvature || 0) >= 0.45 && p.action === 'slash') parryProb *= 0.52;
+
+        // Archetype guard modifier (e.g., Yari spear cannot effectively parry inside its < 2.05m dead zone)
+        const bScale = closeDeadZone ? (arch.blockScaleClose ?? 0.25) : (arch.blockScale ?? 1.0);
+        if (!exhausted) parryProb *= bScale;
+
+        // Fury Breath: below 50 stamina (but not completely empty!), desperate cuts tear through guards
+        if (!exhausted && this._hasPassive('fury_breath') && p.stamina < 50) {
+          parryProb *= 0.22;
+        }
+        // In 2v1, individual rivals guard slightly less tightly so decisive cuts can actually thin the pair
+        if (!exhausted && isDuoFight) {
+          parryProb *= 0.72;
+        }
       }
 
       if (Math.random() < parryProb) {
@@ -1724,8 +1730,8 @@ export class CombatEngine {
 
         this.hitStop = 0.05;
         this.cameraShake = exhausted ? 0.52 : 0.36;
-        this.cb.onParry?.(exhausted ? 'heavy' : cleanRead, hitPoint);
-        return;
+        this.cb.onParry?.(exhausted ? 'heavy' : cleanRead, hitPoint, e);
+        return 'deflected';
       }
     }
 
@@ -1776,7 +1782,7 @@ export class CombatEngine {
       }
       this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
       this.cb.onCallout?.('浅手', 'subtle');
-      return;
+      return 'glance';
     }
 
     // Multi-vital Boss: break 1 vital, knock back into next phase without bisecting yet!
@@ -1804,7 +1810,7 @@ export class CombatEngine {
       }
       this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, true, e.id, hitPoint);
       this.cb.onCallout?.('破', 'gold');
-      return;
+      return 'vital';
     }
 
     // Lethal cut — samurai bisects along your exact slashAngle, blood pools, blade stays planted
@@ -1899,6 +1905,7 @@ export class CombatEngine {
         }
       }
     }
+    return 'vital';
   }
 
   _updateEnemy(e, dt) {

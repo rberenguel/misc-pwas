@@ -121,6 +121,8 @@ export class XRInputManager {
       swinging: false,
       whooshCooldown: 0,
       hitCooldowns: new Map(), // enemyId -> remaining seconds
+      disarmedEnemies: new Set(), // enemyIds that deflected/clashed this swing — must pull blade clear (>0.72m) to re-arm!
+      rearmTimer: 0,
       parryCooldown: 0
     };
   }
@@ -166,6 +168,8 @@ export class XRInputManager {
       tr.arcLen = 0;
       tr.swinging = false;
       tr.hitCooldowns.clear();
+      tr.disarmedEnemies.clear();
+      tr.rearmTimer = 0;
       tr.parryCooldown = 0;
       tr.whooshCooldown = 0;
     }
@@ -371,8 +375,14 @@ export class XRInputManager {
     tr.speed = tr.smoothVel.length();
     const relStep = tr.speed * dt;
 
-    // Accumulate continuous committed arc length in one direction (kills tiny wrist-flick/head-poke cheese!)
-    if (tr.speed >= 1.35) {
+    const recoiling = isPrimary && this.scene.isXRBladeRecoiling();
+    tr.rearmTimer = Math.max(0, tr.rearmTimer - dt);
+
+    // Suppress arc/velocity accumulation during recoil spring-back so springing back to your hand NEVER fakes a second cut!
+    if (recoiling || tr.rearmTimer > 0) {
+      tr.arcLen = 0;
+      tr.prevDir.set(0, 0, 0);
+    } else if (tr.speed >= 1.35) {
       this._tmpVel.copy(tr.smoothVel).divideScalar(tr.speed);
       if (tr.prevDir.lengthSq() > 0.5 && this._tmpVel.dot(tr.prevDir) < 0.30) {
         // Reversed swing direction -> start fresh arc
@@ -386,7 +396,7 @@ export class XRInputManager {
       if (tr.arcLen <= 0.01) tr.prevDir.set(0, 0, 0);
     }
 
-    tr.swinging = tr.speed > 2.3 && tr.arcLen > 0.22;
+    tr.swinging = !recoiling && tr.rearmTimer <= 0 && tr.speed > 2.3 && tr.arcLen > 0.22;
     tr.whooshCooldown = Math.max(0, tr.whooshCooldown - dt);
     tr.parryCooldown = Math.max(0, tr.parryCooldown - dt);
 
@@ -394,6 +404,23 @@ export class XRInputManager {
       const next = cd - dt;
       if (next <= 0) tr.hitCooldowns.delete(id);
       else tr.hitCooldowns.set(id, next);
+    }
+
+    // Re-arm against a deflected enemy ONLY after the player physically pulls the blade clear (>0.72m) & rearmTimer expires!
+    if (tr.disarmedEnemies.size > 0 && tr.rearmTimer <= 0 && !recoiling) {
+      for (const id of Array.from(tr.disarmedEnemies)) {
+        const en = this.combat.enemies.find((x) => x && x.id === id && x.state !== 'defeated');
+        if (!en) {
+          tr.disarmedEnemies.delete(id);
+          continue;
+        }
+        this._torsoBot.set(en.x, 0.45, en.z);
+        this._torsoTop.set(en.x, 1.44, en.z);
+        const clearDist = segmentToSegmentDist(tr.base, tr.tip, this._torsoBot, this._torsoTop);
+        if (clearDist > 0.72) {
+          tr.disarmedEnemies.delete(id);
+        }
+      }
     }
 
     // Audible blade whoosh on committed physical swings
@@ -469,6 +496,7 @@ export class XRInputManager {
             tr.parryCooldown = 0.26;
             tr.hitCooldowns.set(en.id, 0.26);
             tr.arcLen = 0;
+            tr.rearmTimer = 0.20;
             return;
           }
         }
@@ -486,11 +514,12 @@ export class XRInputManager {
     const edgeAlign = Math.abs(this._tmpEdgeDir.dot(velNorm));
     const isCommittedCut = tr.speed >= 2.65 && tr.arcLen >= 0.58 && edgeAlign >= 0.56;
 
+    if (recoiling || tr.rearmTimer > 0) return;
     if (!isThrust && !isCommittedCut) return;
 
     for (const en of this.combat.enemies) {
       if (!en || en.state === 'defeated') continue;
-      if (tr.hitCooldowns.has(en.id)) continue;
+      if (tr.hitCooldowns.has(en.id) || tr.disarmedEnemies.has(en.id)) continue;
 
       // Core torso/chest cylinder (prevents effortless over-the-guard head-poking)
       this._torsoBot.set(en.x, 0.45, en.z);
@@ -502,16 +531,21 @@ export class XRInputManager {
         const slashAngle = isThrust ? Math.PI * 0.5 : Math.atan2(sy, sx);
         const power = Math.min(1.48, Math.max(0.55, tr.speed * 0.25));
         const zone = hitDist <= 0.32 ? 'vital' : 'glance';
-        tr.hitCooldowns.set(en.id, 0.36);
+        tr.hitCooldowns.set(en.id, 0.38);
         tr.arcLen = 0;
         this.lastClashHand = handKey;
-        this.combat.xrBladeHit(en, {
+        const outcome = this.combat.xrBladeHit(en, {
           slashAngle,
           power,
           isThrust,
           zone,
           hitPoint: this._clashMid.clone()
         });
+        // Hard 1-swing = 1-contact lock: deflected or glancing swings stay disarmed until you pull your blade completely clear!
+        if (outcome === 'deflected' || outcome === 'glance') {
+          tr.disarmedEnemies.add(en.id);
+          tr.rearmTimer = outcome === 'deflected' ? 0.36 : 0.24;
+        }
         break;
       }
     }

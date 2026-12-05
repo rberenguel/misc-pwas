@@ -218,7 +218,7 @@ const combat = new CombatEngine({
   onStep(intensity) {
     sound.playStep(intensity);
   },
-  onParry(quality, clashPoint = null) {
+  onParry(quality, clashPoint = null, enemy = null) {
     const isPerfect = quality === 'perfect' || quality === true;
     const isHeavy = quality === 'heavy';
     const isGlance = quality === 'glance';
@@ -226,7 +226,7 @@ const combat = new CombatEngine({
     const pt = clashPoint || scene.getClashPoint(combat);
     scene.sparks.burst(pt, isPerfect ? 46 : isHeavy ? 32 : 20, isPerfect ? 'parry' : 'block');
     if (scene.isXRPresenting()) {
-      scene.triggerXRSwordRecoil(isHeavy ? 0.38 : isPerfect ? 0.22 : 0.28);
+      scene.triggerXRSwordRecoil(isHeavy ? 0.40 : isPerfect ? 0.24 : 0.32, enemy);
       xrInput.pulsePreset(isPerfect ? 'parry-perfect' : isHeavy ? 'parry-heavy' : isGlance ? 'parry-glance' : 'deflect');
       return;
     }
