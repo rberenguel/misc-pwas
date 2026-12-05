@@ -999,9 +999,9 @@ export class DuelScene {
     this._xrRecoilTimer = Math.max(0, this._xrRecoilTimer - dt);
 
     const bladeId = this.playerBladeId || 'katana';
-    const posRate = bladeId === 'wakizashi' ? 30 : bladeId === 'nodachi' ? 15 : 22;
-    const maxAng = bladeId === 'wakizashi' ? 14.5 : bladeId === 'nodachi' ? 6.8 : 10.2;
-    const rotRate = bladeId === 'wakizashi' ? 24 : bladeId === 'nodachi' ? 10 : 16;
+    const posRate = bladeId === 'wakizashi' ? 19 : bladeId === 'nodachi' ? 9 : 13;
+    const maxAng = bladeId === 'wakizashi' ? 8.4 : bladeId === 'nodachi' ? 3.8 : 5.6;
+    const rotRate = bladeId === 'wakizashi' ? 13.5 : bladeId === 'nodachi' ? 6.2 : 9.0;
 
     const stepPhysical = (mount, phys, isOffhand) => {
       mount.getWorldPosition(this._xrTargetPos);
@@ -1011,17 +1011,17 @@ export class DuelScene {
         phys.quaternion.copy(this._xrTargetQuat);
         return;
       }
-      const pAlpha = 1 - Math.exp(-(isOffhand ? 28 : posRate) * dt);
+      const pAlpha = 1 - Math.exp(-(isOffhand ? 18 : posRate) * dt);
       phys.position.lerp(this._xrTargetPos, pAlpha);
-      // Never stretch more than 20cm away from your real physical fist
+      // Never stretch more than 24cm away from your real physical fist
       const drift = phys.position.distanceTo(this._xrTargetPos);
-      if (drift > 0.20) {
-        phys.position.sub(this._xrTargetPos).multiplyScalar(0.20 / drift).add(this._xrTargetPos);
+      if (drift > 0.24) {
+        phys.position.sub(this._xrTargetPos).multiplyScalar(0.24 / drift).add(this._xrTargetPos);
       }
 
-      // Capped angular velocity gives authentic steel mass (stops weightless 30ms wrist-wiggles!)
-      const cap = (isOffhand ? 14.0 : maxAng) * (this._xrRecoilTimer > 0 && !isOffhand ? 0.55 : 1.0);
-      const rAlpha = 1 - Math.exp(-(isOffhand ? 22 : rotRate) * dt);
+      // Weighted angular velocity cap gives tangible steel inertia (stops effortless wrist-flicks & head-pokes)
+      const cap = (isOffhand ? 8.2 : maxAng) * (this._xrRecoilTimer > 0 && !isOffhand ? 0.50 : 1.0);
+      const rAlpha = 1 - Math.exp(-(isOffhand ? 13 : rotRate) * dt);
       const angleToTarget = phys.quaternion.angleTo(this._xrTargetQuat);
       const maxStep = cap * dt;
       if (angleToTarget > 1e-4) {

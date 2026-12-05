@@ -210,31 +210,47 @@ export class XRUiManager {
     this.endItems = [];
     this._interactCooldown = 0;
 
-    // Sleek golden pointer ray + reticle dot (visible ONLY when a card/menu is open!)
-    const rayGeo = new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, 0, -2.4)
-    ]);
-    this.pointerLine = new THREE.Line(
-      rayGeo,
-      new THREE.LineBasicMaterial({ color: 0xf4d898, transparent: true, opacity: 0.78 })
-    );
-    this.pointerLine.visible = false;
+    // Dual-hand sleek golden pointer rays + reticle dot (visible ONLY when a card/menu is open!)
+    const makeRay = () => {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, 0, -3.0)
+      ]);
+      const line = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({ color: 0xf4d898, transparent: true, opacity: 0.85 })
+      );
+      line.visible = false;
+      return line;
+    };
+    this.pointerRays = [makeRay(), makeRay()];
+    this._pointerCtrls = [this.scene.xrController0, this.scene.xrController1];
+    if (this.scene.xrController0) this.scene.xrController0.add(this.pointerRays[0]);
+    if (this.scene.xrController1) this.scene.xrController1.add(this.pointerRays[1]);
 
     this.pointerDot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.014, 12, 12),
+      new THREE.SphereGeometry(0.016, 12, 12),
       new THREE.MeshBasicMaterial({ color: 0xffecc0, depthTest: false })
     );
     this.pointerDot.renderOrder = 15;
     this.pointerDot.visible = false;
     this.root.add(this.pointerDot);
 
-    this._pointerCtrl = null;
     this._raycaster = new THREE.Raycaster();
     this._rayOrigin = new THREE.Vector3();
     this._rayDir = new THREE.Vector3();
     this._rayQuat = new THREE.Quaternion();
     this._hoveredMesh = null;
+    this._pendingSelectCtrl = null;
+
+    // Native WebXR 'selectstart' trigger events on BOTH controllers (rock-solid on Quest 2!)
+    const onSelectStart = (ev) => {
+      if (!this.scene.isXRPresenting()) return;
+      if (this.offerItems.length === 0 && this.endItems.length === 0) return;
+      this._pendingSelectCtrl = ev.target;
+    };
+    this.scene.xrController0?.addEventListener('selectstart', onSelectStart);
+    this.scene.xrController1?.addEventListener('selectstart', onSelectStart);
 
     this._tmpHeadPos = new THREE.Vector3();
     this._tmpHeadDir = new THREE.Vector3();
@@ -285,12 +301,13 @@ export class XRUiManager {
     }
   }
 
-  attachPointerTo(controllerRay) {
-    if (!controllerRay) return;
-    this._pointerCtrl = controllerRay;
-    if (this.pointerLine.parent !== controllerRay) {
-      controllerRay.add(this.pointerLine);
-    }
+  attachPointerTo(_controllerRay) {
+    // Pointer rays are mounted on both xrController0 & xrController1 for seamless Quest trigger picking
+  }
+
+  _setRaysVisible(flag) {
+    for (const r of this.pointerRays) r.visible = Boolean(flag);
+    if (!flag) this.pointerDot.visible = false;
   }
 
   flashHit() {
@@ -388,8 +405,8 @@ export class XRUiManager {
     }
     this.offerItems = [];
     this._hoveredMesh = null;
-    this.pointerLine.visible = false;
-    this.pointerDot.visible = false;
+    this._pendingSelectCtrl = null;
+    this._setRaysVisible(false);
   }
 
   showEndSlate(combat, isVictory = false) {
@@ -445,8 +462,8 @@ export class XRUiManager {
     }
     this.endItems = [];
     this._hoveredMesh = null;
-    this.pointerLine.visible = false;
-    this.pointerDot.visible = false;
+    this._pendingSelectCtrl = null;
+    this._setRaysVisible(false);
   }
 
   _updateWristGauge(combat) {
@@ -498,30 +515,40 @@ export class XRUiManager {
     this._wristTex.needsUpdate = true;
   }
 
-  _updatePointerSelection(items, triggerPressed, dt) {
-    if (!items || items.length === 0 || !this._pointerCtrl) {
-      this.pointerLine.visible = false;
-      this.pointerDot.visible = false;
-      this._hoveredMesh = null;
-      return false;
-    }
-
-    this.pointerLine.visible = true;
-    this._pointerCtrl.getWorldPosition(this._rayOrigin);
-    this._pointerCtrl.getWorldQuaternion(this._rayQuat);
+  _raycastFromController(ctrl, meshes) {
+    if (!ctrl) return null;
+    ctrl.updateMatrixWorld(true);
+    ctrl.getWorldPosition(this._rayOrigin);
+    ctrl.getWorldQuaternion(this._rayQuat);
     this._rayDir.set(0, 0, -1).applyQuaternion(this._rayQuat).normalize();
     this._raycaster.set(this._rayOrigin, this._rayDir);
     this._raycaster.near = 0.05;
-    this._raycaster.far = 3.5;
-
-    const meshes = items.map((it) => it.mesh);
+    this._raycaster.far = 5.0;
     const hits = this._raycaster.intersectObjects(meshes, false);
-    const hit = hits.length > 0 ? hits[0] : null;
+    return hits.length > 0 ? hits[0] : null;
+  }
+
+  _updatePointerSelection(items, dt) {
+    if (!items || items.length === 0) {
+      this._setRaysVisible(false);
+      this._hoveredMesh = null;
+      this._pendingSelectCtrl = null;
+      return false;
+    }
+
+    this._setRaysVisible(true);
+    this.root.updateMatrixWorld(true);
+    const meshes = items.map((it) => it.mesh);
+
+    // Prefer sword controller for hover, fall back to off-hand controller so either hand can point & click!
+    const primaryCtrl = this.scene.getXRSwordController();
+    const otherCtrl = primaryCtrl === this.scene.xrController0 ? this.scene.xrController1 : this.scene.xrController0;
+    const hit = this._raycastFromController(primaryCtrl, meshes) || this._raycastFromController(otherCtrl, meshes);
     this._hoveredMesh = hit ? hit.object : null;
 
     if (hit) {
       this.pointerDot.visible = true;
-      this.pointerDot.position.copy(hit.point).addScaledVector(this._rayDir, -0.01);
+      this.pointerDot.position.copy(hit.point).addScaledVector(this._rayDir, -0.012);
     } else {
       this.pointerDot.visible = false;
     }
@@ -529,16 +556,25 @@ export class XRUiManager {
     // Crisp hover highlight scale on pointed card/plaque
     const scaleRate = Math.min(1, dt * 16);
     for (const it of items) {
-      const targetS = it.mesh === this._hoveredMesh ? 1.07 : 1.0;
+      const targetS = it.mesh === this._hoveredMesh ? 1.08 : 1.0;
       const s = it.mesh.scale.x + (targetS - it.mesh.scale.x) * scaleRate;
       it.mesh.scale.setScalar(s);
     }
 
-    if (triggerPressed && this._hoveredMesh && this._interactCooldown <= 0) {
-      const chosen = items.find((it) => it.mesh === this._hoveredMesh);
-      if (chosen) {
-        chosen.action();
-        return true;
+    // Native WebXR selectstart trigger fired on either controller!
+    if (this._pendingSelectCtrl) {
+      const trigCtrl = this._pendingSelectCtrl;
+      this._pendingSelectCtrl = null;
+      if (this._interactCooldown <= 0) {
+        const directHit = this._raycastFromController(trigCtrl, meshes);
+        const pickedMesh = directHit ? directHit.object : this._hoveredMesh;
+        if (pickedMesh) {
+          const chosen = items.find((it) => it.mesh === pickedMesh);
+          if (chosen) {
+            chosen.action();
+            return true;
+          }
+        }
       }
     }
     return false;
@@ -566,7 +602,7 @@ export class XRUiManager {
     const baseVig = bloodLoss > 0.25 ? (bloodLoss - 0.25) * 0.5 : 0;
     this._vigMesh.material.opacity = Math.min(0.85, Math.max(baseVig, this._vigFlash));
 
-    // 4. Gently float cards & handle pointer-ray + trigger selection (ZERO accidental sword slices!)
+    // 4. Gently float cards & handle native WebXR selectstart pointer-ray selection
     const t = this.scene.time || 0;
     if (this.offerGroup) {
       for (let i = 0; i < this.offerItems.length; i++) {
@@ -581,18 +617,16 @@ export class XRUiManager {
         ? this.endItems
         : null;
 
-    if (activeItems && xrInput) {
-      const trig = xrInput.consumeSwordTriggerPress();
-      const picked = this._updatePointerSelection(activeItems, trig, dt);
+    if (activeItems) {
+      const picked = this._updatePointerSelection(activeItems, dt);
       if (picked) {
-        xrInput.pulsePreset('card', 'sword');
+        xrInput?.pulsePreset('card', 'sword');
         if (this.offerItems.length > 0) this.clearOffer();
         else this.clearEndSlate();
       }
     } else {
-      this.pointerLine.visible = false;
-      this.pointerDot.visible = false;
-      if (xrInput) xrInput.consumeSwordTriggerPress();
+      this._setRaysVisible(false);
+      this._pendingSelectCtrl = null;
     }
   }
 }

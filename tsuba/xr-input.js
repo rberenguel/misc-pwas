@@ -362,28 +362,31 @@ export class XRInputManager {
       return;
     }
 
-    const stepDist = tr.tip.distanceTo(tr.prevTip);
+    // Subtract player body locomotion velocity so walking forward with a static blade NEVER fakes swing speed or arc!
     tr.vel.subVectors(tr.tip, tr.prevTip).divideScalar(dt);
+    tr.vel.x -= this.combat.player.vx || 0;
+    tr.vel.z -= this.combat.player.vz || 0;
     tr.prevTip.copy(tr.tip);
-    tr.smoothVel.lerp(tr.vel, Math.min(1, dt * 24));
+    tr.smoothVel.lerp(tr.vel, Math.min(1, dt * 20));
     tr.speed = tr.smoothVel.length();
+    const relStep = tr.speed * dt;
 
     // Accumulate continuous committed arc length in one direction (kills tiny wrist-flick/head-poke cheese!)
-    if (tr.speed >= 1.15) {
+    if (tr.speed >= 1.35) {
       this._tmpVel.copy(tr.smoothVel).divideScalar(tr.speed);
-      if (tr.prevDir.lengthSq() > 0.5 && this._tmpVel.dot(tr.prevDir) < 0.25) {
+      if (tr.prevDir.lengthSq() > 0.5 && this._tmpVel.dot(tr.prevDir) < 0.30) {
         // Reversed swing direction -> start fresh arc
-        tr.arcLen = stepDist;
+        tr.arcLen = relStep;
       } else {
-        tr.arcLen = Math.min(2.4, tr.arcLen + stepDist);
+        tr.arcLen = Math.min(2.4, tr.arcLen + relStep);
       }
       tr.prevDir.copy(this._tmpVel);
     } else {
-      tr.arcLen = Math.max(0, tr.arcLen - dt * 2.2);
+      tr.arcLen = Math.max(0, tr.arcLen - dt * 2.6);
       if (tr.arcLen <= 0.01) tr.prevDir.set(0, 0, 0);
     }
 
-    tr.swinging = tr.speed > 2.0 && tr.arcLen > 0.16;
+    tr.swinging = tr.speed > 2.3 && tr.arcLen > 0.22;
     tr.whooshCooldown = Math.max(0, tr.whooshCooldown - dt);
     tr.parryCooldown = Math.max(0, tr.parryCooldown - dt);
 
@@ -472,16 +475,16 @@ export class XRInputManager {
       }
     }
 
-    // 4d. Committed 3D cutting & thrusting (requires real swing arc + sharp cutting-edge alignment!)
+    // 4d. Committed 3D cutting & thrusting (requires real weighted swing arc + sharp cutting-edge alignment!)
     const velNorm = this._tmpVel.copy(tr.smoothVel).divideScalar(Math.max(0.001, tr.speed));
     const thrustAlign = this._tmpBladeDir.dot(velNorm);
-    const isThrust = thrustAlign > 0.78 && tr.speed >= 1.85 && tr.arcLen >= 0.28;
+    const isThrust = thrustAlign > 0.84 && tr.speed >= 2.55 && tr.arcLen >= 0.38;
 
     // Blade cutting edge is local -X on buildKatana/buildOdachi/buildWakizashi
     weapon.group.getWorldQuaternion(this._tmpWeapQuat);
     this._tmpEdgeDir.set(-1, 0, 0).applyQuaternion(this._tmpWeapQuat).normalize();
     const edgeAlign = Math.abs(this._tmpEdgeDir.dot(velNorm));
-    const isCommittedCut = tr.speed >= 2.20 && tr.arcLen >= 0.42 && edgeAlign >= 0.46;
+    const isCommittedCut = tr.speed >= 2.65 && tr.arcLen >= 0.58 && edgeAlign >= 0.56;
 
     if (!isThrust && !isCommittedCut) return;
 
@@ -489,17 +492,17 @@ export class XRInputManager {
       if (!en || en.state === 'defeated') continue;
       if (tr.hitCooldowns.has(en.id)) continue;
 
-      // Core torso/shoulder/neck cylinder (stops lazy over-the-guard head-pokes)
-      this._torsoBot.set(en.x, 0.42, en.z);
-      this._torsoTop.set(en.x, 1.50, en.z);
+      // Core torso/chest cylinder (prevents effortless over-the-guard head-poking)
+      this._torsoBot.set(en.x, 0.45, en.z);
+      this._torsoTop.set(en.x, 1.44, en.z);
       const hitDist = segmentToSegmentDist(tr.base, tr.tip, this._torsoBot, this._torsoTop, this._clashMid);
-      if (hitDist <= 0.50) {
+      if (hitDist <= 0.48) {
         const sx = tr.smoothVel.dot(this._camRight);
         const sy = -tr.smoothVel.dot(this._camUp);
         const slashAngle = isThrust ? Math.PI * 0.5 : Math.atan2(sy, sx);
-        const power = Math.min(1.48, Math.max(0.55, tr.speed * 0.28));
-        const zone = hitDist <= 0.34 ? 'vital' : 'glance';
-        tr.hitCooldowns.set(en.id, 0.32);
+        const power = Math.min(1.48, Math.max(0.55, tr.speed * 0.25));
+        const zone = hitDist <= 0.32 ? 'vital' : 'glance';
+        tr.hitCooldowns.set(en.id, 0.36);
         tr.arcLen = 0;
         this.lastClashHand = handKey;
         this.combat.xrBladeHit(en, {

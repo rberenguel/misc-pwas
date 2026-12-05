@@ -1667,8 +1667,8 @@ export class CombatEngine {
         // Slashing on empty breath is slow & telegraphed — rivals easily deflect and counter!
         parryProb = 0.95;
       } else if (p.action === 'thrust') {
-        // Blindly clicking/tapping an approaching enemy gets parried off their guard!
-        parryProb = covered ? 0.90 : 0.72;
+        // Blindly poking an un-staggered rival gets deflected cleanly off their guard (extra strict in VR!)
+        parryProb = this.xrMode ? (covered ? 0.96 : 0.90) : (covered ? 0.90 : 0.72);
       } else {
         parryProb = covered
           ? Math.min(0.95, 0.56 + diff.blockChance * 0.65)
