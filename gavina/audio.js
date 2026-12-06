@@ -1,0 +1,277 @@
+/**
+ * Procedural Web Audio soundscape for Gavina.
+ * Wind rush, ocean surf, wave-skim spray hiss, wingbeat whoosh,
+ * flow harmonic shimmer, and breakthrough chimes — zero audio assets.
+ */
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+export class FlightAudio {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.ready = false;
+    this.masterGain = null;
+    this.noiseBuffer = null;
+
+    // Continuous nodes
+    this.windFilter = null;
+    this.windGain = null;
+    this.surfGain = null;
+    this.skimGain = null;
+    this.padGain = null;
+  }
+
+  unlock() {
+    if (this.ready) {
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return;
+    }
+
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+
+    try {
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : 0.85;
+      this.masterGain.connect(this.ctx.destination);
+
+      // Build 3-second seamless pink-ish noise buffer
+      const sr = this.ctx.sampleRate;
+      const len = sr * 3;
+      this.noiseBuffer = this.ctx.createBuffer(1, len, sr);
+      const data = this.noiseBuffer.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + w * 0.029;
+        b1 = 0.985 * b1 + w * 0.032;
+        b2 = 0.950 * b2 + w * 0.048;
+        data[i] = (b0 + b1 + b2 + w * 0.14) * 0.65;
+      }
+
+      const makeLoopingNoise = () => {
+        const src = this.ctx.createBufferSource();
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        src.start();
+        return src;
+      };
+
+      // 1. Dynamic Wind Rush
+      const windSrc = makeLoopingNoise();
+      this.windFilter = this.ctx.createBiquadFilter();
+      this.windFilter.type = 'bandpass';
+      this.windFilter.frequency.value = 320;
+      this.windFilter.Q.value = 1.35;
+      this.windGain = this.ctx.createGain();
+      this.windGain.gain.value = 0.0001;
+      windSrc.connect(this.windFilter);
+      this.windFilter.connect(this.windGain);
+      this.windGain.connect(this.masterGain);
+
+      // 2. Ocean Surf Layer
+      const surfSrc = makeLoopingNoise();
+      const surfFilter = this.ctx.createBiquadFilter();
+      surfFilter.type = 'lowpass';
+      surfFilter.frequency.value = 240;
+      this.surfGain = this.ctx.createGain();
+      this.surfGain.gain.value = 0.0001;
+      surfSrc.connect(surfFilter);
+      surfFilter.connect(this.surfGain);
+      this.surfGain.connect(this.masterGain);
+
+      // 3. Wave-Skim Spray Hiss
+      const skimSrc = makeLoopingNoise();
+      const skimFilter = this.ctx.createBiquadFilter();
+      skimFilter.type = 'bandpass';
+      skimFilter.frequency.value = 2600;
+      skimFilter.Q.value = 0.9;
+      this.skimGain = this.ctx.createGain();
+      this.skimGain.gain.value = 0.0001;
+      skimSrc.connect(skimFilter);
+      skimFilter.connect(this.skimGain);
+      this.skimGain.connect(this.masterGain);
+
+      // 4. Warm Flow / Cloud-Deck Harmonic Pad (D3 + A3 + E4)
+      this.padGain = this.ctx.createGain();
+      this.padGain.gain.value = 0.0001;
+      const padFilter = this.ctx.createBiquadFilter();
+      padFilter.type = 'lowpass';
+      padFilter.frequency.value = 720;
+      this.padGain.connect(padFilter);
+      padFilter.connect(this.masterGain);
+
+      const freqs = [146.83, 220.0, 329.63];
+      freqs.forEach((f, idx) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = f;
+        const g = this.ctx.createGain();
+        g.gain.value = idx === 0 ? 0.42 : 0.24;
+        osc.connect(g);
+        g.connect(this.padGain);
+        osc.start();
+      });
+
+      this.ready = true;
+    } catch (_) {
+      this.ready = false;
+    }
+  }
+
+  setMuted(flag) {
+    this.muted = flag;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(flag ? 0 : 0.85, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  toggleMute() {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  update(flight, active = true) {
+    if (!this.ready || !this.ctx) return;
+    const now = this.ctx.currentTime;
+
+    if (!active) {
+      this.windGain.gain.setTargetAtTime(0.015, now, 0.2);
+      this.surfGain.gain.setTargetAtTime(0.02, now, 0.2);
+      this.skimGain.gain.setTargetAtTime(0.0001, now, 0.15);
+      this.padGain.gain.setTargetAtTime(0.0001, now, 0.3);
+      return;
+    }
+
+    const speedNorm = clamp((flight.speed - 10) / 62, 0, 1);
+    const cloudHush = flight.aboveClouds ? 0.65 : 1.0;
+
+    // Wind pitch & rush rise dramatically in a stoop
+    const windFreq = 220 + speedNorm * 920 + flight.tuck * 380;
+    const windVol = (flight.inWater ? 0.02 : (0.04 + speedNorm * 0.28 + flight.tuck * 0.12)) * cloudHush;
+    this.windFilter.frequency.setTargetAtTime(windFreq, now, 0.08);
+    this.windGain.gain.setTargetAtTime(windVol, now, 0.08);
+
+    // Surf grows warmer & closer near ocean swells
+    const surfProx = clamp(1 - flight.altAboveWave / 38, 0, 1);
+    const surfVol = 0.018 + surfProx * surfProx * 0.22;
+    this.surfGain.gain.setTargetAtTime(surfVol, now, 0.12);
+
+    // Crisp spray hiss when skimming inches above waves
+    const skimVol = flight.skimming ? clamp((flight.speed - 16) / 36, 0.25, 1) * 0.11 : 0.0001;
+    this.skimGain.gain.setTargetAtTime(skimVol, now, 0.08);
+
+    // Ethereal harmonic swell blooms with high flow or above the cloud deck
+    const flowBloom = clamp((flight.flow - 0.3) / 0.7, 0, 1);
+    const padVol = Math.max(flowBloom * 0.08, flight.aboveClouds ? 0.075 : 0) + 0.0001;
+    this.padGain.gain.setTargetAtTime(padVol, now, 0.45);
+  }
+
+  playFlap(strength = 0.8) {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(240, now);
+    filter.frequency.exponentialRampToValueAtTime(95, now + 0.24);
+
+    const g = this.ctx.createGain();
+    const peak = 0.18 * clamp(strength, 0.4, 1.2);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random() * 1.5, 0.3);
+  }
+
+  playSplash() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + 0.55);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random(), 0.68);
+  }
+
+  playBump() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(135, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.16);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  playArchChime() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [440, 659.25]; // A4 + E5
+    notes.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.07;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.09, t0 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.4);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 1.45);
+    });
+  }
+
+  playBreakthrough() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const notes = [293.66, 440.0, 587.33, 659.25]; // D4, A4, D5, E5
+    notes.forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.11;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.07, t0 + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.2);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 2.3);
+    });
+  }
+}

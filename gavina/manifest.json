@@ -1,0 +1,19 @@
+{
+  "name": "Gavina",
+  "short_name": "Gavina",
+  "description": "Dual-wing coastal flight. Be the gull.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#ede8dc",
+  "theme_color": "#ede8dc",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

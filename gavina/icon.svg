@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#ede8dc"/>
+  <circle cx="256" cy="212" r="126" fill="#e6b87d" stroke="#181c22" stroke-width="10"/>
+  <path d="M0 356 Q128 326 256 356 T512 356 L512 512 L0 512 Z" fill="#466c7c"/>
+  <path d="M0 356 Q128 326 256 356 T512 356" fill="none" stroke="#181c22" stroke-width="10"/>
+  <path d="M0 416 Q128 392 256 416 T512 416" fill="none" stroke="#f6f3ea" stroke-width="8" opacity="0.85"/>
+  <!-- Stylized cel/ink seagull silhouette -->
+  <path d="M74 218 C132 152 204 166 256 226 C308 166 380 152 438 218 C384 196 318 206 256 262 C194 206 128 196 74 218 Z"
+        fill="#faf8f2" stroke="#181c22" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M74 218 C100 190 124 180 144 178 L128 202 Z" fill="#181c22"/>
+  <path d="M438 218 C412 190 388 180 368 178 L384 202 Z" fill="#181c22"/>
+</svg>

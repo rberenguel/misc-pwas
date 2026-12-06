@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Gavina" />
+  <meta name="theme-color" content="#ede8dc" />
+  <title>Gavina</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Landscape orientation guard (touch devices in portrait, pattern from hex) -->
+  <div id="orientation-guard" aria-live="polite">
+    <div class="guard-icon">&#8635;</div>
+    <div class="guard-label">rotate to landscape</div>
+  </div>
+
+  <!-- iOS Require Install gate (shown only in non-standalone iOS Safari) -->
+  <div id="install-overlay" class="overlay hidden" aria-label="Install Gavina">
+    <div class="sheet-card install-card">
+      <img src="./icon.svg" alt="Gavina" class="install-icon" />
+      <h1>GAVINA</h1>
+      <p class="sheet-copy">Install to your Home Screen for full-screen landscape flight without browser bars.</p>
+      <div class="install-steps">
+        <div><strong>1.</strong> Tap the Share button <span>&#9099;</span> in Safari</div>
+        <div><strong>2.</strong> Choose <strong>Add to Home Screen</strong></div>
+        <div><strong>3.</strong> Launch <strong>Gavina</strong> in landscape</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SW Update Banner -->
+  <div id="update-banner" class="hidden">
+    <span>update ready — <a href="#" id="update-link">reload</a></span>
+    <span id="update-close" role="button" aria-label="Dismiss">&#x2715;</span>
+  </div>
+
+  <div id="stage">
+    <canvas id="scene-canvas"></canvas>
+    <canvas id="guides-canvas"></canvas>
+
+    <!-- Ultra-minimal corner controls (fade gently while flying) -->
+    <div id="corner-controls" class="corner-controls hidden">
+      <button id="btn-palette" class="ghost-btn" type="button" title="Cycle Sky (C)" aria-label="Cycle Sky Palette">&#9680;</button>
+      <button id="btn-mute" class="ghost-btn" type="button" title="Toggle Sound (M)" aria-label="Toggle Sound">&#9834;</button>
+      <button id="btn-menu" class="ghost-btn" type="button" title="Flight Log (Esc)" aria-label="Menu">&#8801;</button>
+    </div>
+
+    <!-- Quiet JLS Breakthrough Whisper (zero permanent HUD) -->
+    <div id="whisper-layer" aria-live="polite">
+      <div id="whisper-title"></div>
+      <div id="whisper-line"></div>
+    </div>
+
+    <!-- Subtle water-takeoff prompt (only appears when resting on waves) -->
+    <div id="takeoff-hint" class="takeoff-hint hidden">sweep both thumbs down (or space) to launch</div>
+
+    <!-- Minimal Title / Pause Overlay -->
+    <div id="title-overlay" class="overlay title-overlay">
+      <div class="sheet-card title-card">
+        <div class="title-mark">
+          <svg viewBox="0 0 120 44" width="84" height="31" aria-hidden="true">
+            <path d="M8 24 C28 6 46 12 60 28 C74 12 92 6 112 24 C94 18 76 22 60 36 C44 22 26 18 8 24 Z"
+                  fill="currentColor"/>
+          </svg>
+        </div>
+        <h1 class="wordmark">GAVINA</h1>
+        <p class="subtitle">left thumb · left wing &nbsp;&nbsp;|&nbsp;&nbsp; right thumb · right wing</p>
+
+        <div class="gesture-strip">
+          <div class="gesture-pill"><strong>glide</strong><span>hold level</span></div>
+          <div class="gesture-pill"><strong>carve</strong><span>tilt L / R</span></div>
+          <div class="gesture-pill"><strong>flap</strong><span>sweep down</span></div>
+          <div class="gesture-pill"><strong>stoop</strong><span>hold low</span></div>
+          <div class="gesture-pill"><strong>flare</strong><span>lift high</span></div>
+        </div>
+
+        <div class="title-actions">
+          <button id="btn-fly" class="primary-btn" type="button">TAKE FLIGHT</button>
+          <button id="btn-reset" class="secondary-btn hidden" type="button">RELAUNCH</button>
+        </div>
+
+        <!-- Subtle Breakthrough Journal (shown in pause menu once flying) -->
+        <div id="breakthrough-list" class="breakthrough-list hidden"></div>
+
+        <!-- Sky palette selector (shown in pause menu) -->
+        <div id="palette-bar" class="palette-bar hidden">
+          <button class="pal-btn active" data-palette="0" type="button">Alba</button>
+          <button class="pal-btn" data-palette="1" type="button">Migdia</button>
+          <button class="pal-btn" data-palette="2" type="button">Capvespre</button>
+          <button class="pal-btn" data-palette="3" type="button">Lluna</button>
+        </div>
+
+        <p id="multitouch-note" class="multitouch-note hidden">
+          Dual-wing touch controls require a multitouch screen (or a keyboard).
+        </p>
+
+        <p class="desktop-hint">
+          desktop: <code>W/S</code> left wing · <code>↑/↓</code> right wing · <code>Space</code> flap · <code>Shift</code> stoop · <code>C</code> sky
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+  <script>
+    (function () {
+      var guard = document.getElementById('orientation-guard');
+      function checkOrientation() {
+        var isTouch = window.matchMedia('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+        var portrait = window.innerHeight > window.innerWidth;
+        guard.style.display = (isTouch && portrait) ? 'flex' : 'none';
+      }
+      checkOrientation();
+      window.addEventListener('orientationchange', checkOrientation);
+      window.addEventListener('resize', checkOrientation);
+    })();
+  </script>
+</body>
+</html>
