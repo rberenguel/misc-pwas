@@ -68,28 +68,55 @@ function makeOfudaTexture(card) {
   ctx.strokeStyle = 'rgba(42, 32, 22, 0.35)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(64, 232);
-  ctx.lineTo(256, 232);
+  ctx.moveTo(64, 226);
+  ctx.lineTo(256, 226);
   ctx.stroke();
 
-  // Pros & cons
-  let y = 276;
-  ctx.font = '600 21px -apple-system, BlinkMacSystemFont, sans-serif';
+  // Helper to wrap plain-English lines cleanly inside the 320px VR card
+  const drawWrapped = (text, startY, maxW, lineH) => {
+    const words = String(text).split(' ');
+    let line = '';
+    let cy = startY;
+    for (const w of words) {
+      const test = line ? `${line} ${w}` : w;
+      if (ctx.measureText(test).width > maxW && line) {
+        ctx.fillText(line, 160, cy, maxW);
+        line = w;
+        cy += lineH;
+      } else {
+        line = test;
+      }
+    }
+    if (line) {
+      ctx.fillText(line, 160, cy, maxW);
+      cy += lineH;
+    }
+    return cy;
+  };
+
+  // Neutral "what" bullet + pros & cons
+  let y = 254;
+  if (card.what) {
+    ctx.font = '700 17px -apple-system, BlinkMacSystemFont, sans-serif';
+    ctx.fillStyle = 'rgba(54, 42, 30, 0.74)';
+    ctx.fillText(`· ${card.what.toUpperCase()}`, 160, y, 256);
+    y += 32;
+  }
+
+  ctx.font = '600 20px -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillStyle = '#241c14';
   for (const pro of (card.pros || [])) {
-    ctx.fillText(pro, 160, y, 252);
-    y += 34;
+    y = drawWrapped(`+ ${pro}`, y, 252, 26) + 8;
   }
   ctx.fillStyle = '#8b231b';
   for (const con of (card.cons || [])) {
-    ctx.fillText(`− ${con}`, 160, y, 252);
-    y += 34;
+    y = drawWrapped(`− ${con}`, y, 252, 26) + 8;
   }
 
   // Footer hint
   ctx.fillStyle = 'rgba(54, 42, 30, 0.62)';
   ctx.font = '600 16px -apple-system, BlinkMacSystemFont, sans-serif';
-  ctx.fillText('POINT + TRIGGER', 160, 412);
+  ctx.fillText('POINT + TRIGGER', 160, 418);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

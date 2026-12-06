@@ -1,4 +1,4 @@
-// TSUBA Phase 3 — Between-Wave Offerings (Blades, Kata, Overloaded Curses, Defective Slips & Triage)
+// TSUBA — Between-Wave Offerings (Blades, Techniques, Cursed Techniques & Recovery)
 
 export const BLADE_STATS = {
   katana: {
@@ -65,11 +65,27 @@ export const BLADE_STATS = {
     vitalNorm: 0.145,
     grazeLethal: true,
     selfBleedOnSwing: 2.4
+  },
+  bokken: {
+    reach: 2.58,
+    thrustReach: 2.94,
+    chamberMult: 0.92,
+    staminaCostMult: 0.90,
+    moveSpeedMult: 1.04,
+    parryLeverage: 1.38,
+    guardSinMin: 0.30,
+    zeroParryRecoil: false,
+    vitalNorm: 0.165,
+    grazeLethal: false,
+    nonLethalFirstHit: true,
+    parryStaggerBonus: 0.42,
+    parryKnockback: true,
+    selfBleedOnSwing: 0
   }
 };
 
 export const UPGRADE_CATALOG = [
-  // --- BLADE REPLACEMENTS ---
+  // --- BLADES (Change / add weapon) ---
   {
     id: 'blade_nodachi',
     bladeId: 'nodachi',
@@ -78,8 +94,9 @@ export const UPGRADE_CATALOG = [
     seal: '刀',
     kanji: '野太刀',
     name: 'Nodachi',
-    pros: ['Long, crushing blade'],
-    cons: ['Heavy & slow']
+    what: 'Change blade',
+    pros: ['Longer reach · heavier parries'],
+    cons: ['Slower, heavier swings']
   },
   {
     id: 'blade_wakizashi',
@@ -89,8 +106,9 @@ export const UPGRADE_CATALOG = [
     seal: '刀',
     kanji: '脇差',
     name: 'Wakizashi',
-    pros: ['Swift blade & steps'],
-    cons: ['Short, light reach']
+    what: 'Change blade',
+    pros: ['Faster swings & footwork'],
+    cons: ['Shorter reach · lighter parries']
   },
   {
     id: 'blade_niten',
@@ -100,8 +118,9 @@ export const UPGRADE_CATALOG = [
     seal: '二',
     kanji: '二天',
     name: 'Twin Blades',
-    pros: ['Wide guard · no recoil'],
-    cons: ['Narrow lethal line']
+    what: 'Add off-hand blade',
+    pros: ['Wider guard · instant parry recovery'],
+    cons: ['Must cut dead-center to 1-shot']
   },
   {
     id: 'blade_muramasa',
@@ -111,11 +130,24 @@ export const UPGRADE_CATALOG = [
     seal: '呪',
     kanji: '村正',
     name: 'Muramasa',
-    pros: ['Even grazes kill'],
-    cons: ['Every swing bleeds you']
+    what: 'New cursed blade',
+    pros: ['Even glancing hits kill'],
+    cons: ['Every swing wounds you']
+  },
+  {
+    id: 'blade_bokken',
+    bladeId: 'bokken',
+    slot: 'blade',
+    kind: 'blade',
+    seal: '木',
+    kanji: '木刀',
+    name: 'Bokken',
+    what: 'Change blade (oak)',
+    pros: ['Huge parry stagger · knocks enemies back'],
+    cons: ['Takes two clean hits to defeat an enemy']
   },
 
-  // --- CLEAN KATA (PASSIVES) ---
+  // --- CLEAN TECHNIQUES (Pure passive upgrades) ---
   {
     id: 'maai_ring',
     slot: 'passive',
@@ -123,17 +155,8 @@ export const UPGRADE_CATALOG = [
     seal: '型',
     kanji: '間合',
     name: 'Maai Ring',
-    pros: ['See blade reach'],
-    cons: []
-  },
-  {
-    id: 'kaze_step',
-    slot: 'passive',
-    kind: 'kata',
-    seal: '型',
-    kanji: '風歩',
-    name: 'Kaze Step',
-    pros: ['Dash cancels swings'],
+    what: 'Visual aid',
+    pros: ['Shows your blade reach on the ground'],
     cons: []
   },
   {
@@ -143,7 +166,8 @@ export const UPGRADE_CATALOG = [
     seal: '型',
     kanji: '無心',
     name: 'Mushin',
-    pros: ['Parries prime instant cuts'],
+    what: 'Parry technique',
+    pros: ['Clean parries make your next cut instant'],
     cons: []
   },
   {
@@ -153,21 +177,45 @@ export const UPGRADE_CATALOG = [
     seal: '型',
     kanji: '鉄鍔',
     name: 'Iron Tsuba',
-    pros: ['Unshakeable guard'],
+    what: 'Guard technique',
+    pros: ['Hold-guard blocks heavy blades · easier guard parry'],
+    cons: []
+  },
+  {
+    id: 'swallow_reversal',
+    slot: 'passive',
+    kind: 'kata',
+    seal: '型',
+    kanji: '燕返し',
+    name: 'Swallow Reversal',
+    what: 'Slash technique',
+    pros: ['Swiping back right after a block breaks their guard'],
+    cons: []
+  },
+  {
+    id: 'zanshin',
+    slot: 'passive',
+    kind: 'kata',
+    seal: '型',
+    kanji: '残心',
+    name: 'Zanshin',
+    what: 'Kill technique',
+    pros: ['Killing an enemy briefly staggers nearby rivals'],
+    cons: []
+  },
+  {
+    id: 'kuzushi',
+    slot: 'passive',
+    kind: 'kata',
+    seal: '型',
+    kanji: '崩し',
+    name: 'Long Stagger',
+    what: 'Parry technique',
+    pros: ['Parries leave enemies staggered much longer'],
     cons: []
   },
 
-  // --- OVERLOADED / FORBIDDEN ENHANCEMENTS (Strong power at a steep cost) ---
-  {
-    id: 'blood_drinker',
-    slot: 'passive',
-    kind: 'overloaded',
-    seal: '狂',
-    kanji: '吸血',
-    name: 'Blood-Drinker',
-    pros: ['Kills heal your blood'],
-    cons: ['Stillness stops breath']
-  },
+  // --- CURSED TECHNIQUES (Strong power at a steep cost) ---
   {
     id: 'glass_edge',
     slot: 'passive',
@@ -175,18 +223,9 @@ export const UPGRADE_CATALOG = [
     seal: '狂',
     kanji: '薄刃',
     name: 'Glass Edge',
-    pros: ['Faster, longer cuts'],
-    cons: ['Wounds bleed deeper']
-  },
-  {
-    id: 'fury_breath',
-    slot: 'passive',
-    kind: 'overloaded',
-    seal: '狂',
-    kanji: '鬼気',
-    name: 'Fury Breath',
-    pros: ['Low breath breaks guards'],
-    cons: ['Breath recovers slower']
+    what: 'Cursed technique',
+    pros: ['Faster swings & thrusts'],
+    cons: ['Enemy hits wound much deeper']
   },
   {
     id: 'tunnel_gaze',
@@ -195,43 +234,23 @@ export const UPGRADE_CATALOG = [
     seal: '狂',
     kanji: '一点',
     name: 'Tunnel Gaze',
-    pros: ['Slower enemy strikes'],
-    cons: ['Slower retreat']
+    what: 'Cursed technique',
+    pros: ['Enemy swings are noticeably slower'],
+    cons: ['Slower strafing & backing up']
+  },
+  {
+    id: 'one_cut',
+    slot: 'passive',
+    kind: 'overloaded',
+    seal: '狂',
+    kanji: '一太刀',
+    name: 'One Cut',
+    what: 'Cursed technique',
+    pros: ['Your slashes cut straight through enemy guards'],
+    cons: ['Any enemy hit kills you instantly']
   },
 
-  // --- DEFECTIVE / HARMFUL SLIPS (Destrier-style traps — Pass if wise!) ---
-  {
-    id: 'chipped_edge',
-    slot: 'passive',
-    kind: 'defective',
-    seal: '疵',
-    kanji: '刃毀',
-    name: 'Chipped Edge',
-    pros: ['Heavier clashes'],
-    cons: ['Clean cuts may only graze']
-  },
-  {
-    id: 'lead_sandals',
-    slot: 'passive',
-    kind: 'defective',
-    seal: '厄',
-    kanji: '鉛履',
-    name: 'Lead Sandals',
-    pros: ['Cannot be pushed back'],
-    cons: ['Heavy, slow steps']
-  },
-  {
-    id: 'rusted_scabbard',
-    slot: 'passive',
-    kind: 'defective',
-    seal: '疵',
-    kanji: '錆鞘',
-    name: 'Rusted Scabbard',
-    pros: ['Instant breath'],
-    cons: ['Sluggish draw']
-  },
-
-  // --- BLEED TRIAGE (Repeatable) ---
+  // --- RECOVERY (Repeatable) ---
   {
     id: 'bind_wounds',
     slot: 'triage',
@@ -239,7 +258,8 @@ export const UPGRADE_CATALOG = [
     seal: '癒',
     kanji: '手当て',
     name: 'Bind Wounds',
-    pros: ['Heal blood & breath'],
+    what: 'Full recovery',
+    pros: ['Heal all wounds & tiredness'],
     cons: []
   }
 ];
@@ -259,11 +279,11 @@ function pickRandom(arr, excludeIds) {
 /**
  * Decides whether to offer a between-wave pair of faded washi cards (returns null to skip silently).
  * - Wave 1: always offers (teaches the system right away)
- * - Pre-boss waves (4, 9, 14...): always offers Bleed Triage vs Major Blade/Overloaded choice
- * - Post-boss waves (5, 10, 15...): always offers a strong Master pair (no pure defects)
- * - Other waves: ~75% chance of an offering; regular pools include Overloaded & occasional Defective traps
+ * - Pre-boss waves (4, 9, 14...): offers Recovery vs Major Blade/Technique choice
+ * - Post-boss waves (5, 10, 15...): always offers a strong Master pair
+ * - Other waves: ~75% chance of an offering
  */
-export function rollBetweenWaveOffer(waveCleared, player) {
+export function rollBetweenWaveOffer(waveCleared, player, duoMode = false) {
   const isPreBoss = (waveCleared % 5) === 4;
   const isPostBoss = (waveCleared % 5) === 0;
 
@@ -278,17 +298,20 @@ export function rollBetweenWaveOffer(waveCleared, player) {
   for (const u of UPGRADE_CATALOG) {
     if (u.slot === 'blade' && u.bladeId === currentBlade) exclude.add(u.id);
   }
+  // Hold Zanshin (2v1 crowd stagger) until duo fights are active or approaching
+  if (!duoMode && waveCleared < 5) {
+    exclude.add('zanshin');
+  }
 
   const blades = UPGRADE_CATALOG.filter((u) => u.slot === 'blade');
   const katas = UPGRADE_CATALOG.filter((u) => u.kind === 'kata');
   const overloaded = UPGRADE_CATALOG.filter((u) => u.kind === 'overloaded' && u.slot === 'passive');
-  const defectives = UPGRADE_CATALOG.filter((u) => u.kind === 'defective');
   const triage = BY_ID.get('bind_wounds');
 
   const cards = [];
 
   if (isPreBoss) {
-    // Classic Destrier-style Bleed Triage dilemma right before Iaido Master / Kensei / Warlord
+    // Recovery vs power dilemma right before Iaido Master / Kensei / Warlord
     if (player.maxStamina < 95) {
       cards.push(triage);
       exclude.add(triage.id);
@@ -304,7 +327,7 @@ export function rollBetweenWaveOffer(waveCleared, player) {
   }
 
   if (isPostBoss) {
-    // Reward after felling a Master: strong blade or clean/overloaded kata (no defective traps)
+    // Reward after felling a Master: strong blade or technique
     const first = pickRandom([...blades, ...overloaded], exclude) || pickRandom(katas, exclude);
     if (first) {
       cards.push(first);
@@ -318,9 +341,8 @@ export function rollBetweenWaveOffer(waveCleared, player) {
     return cards.length > 0 ? cards : null;
   }
 
-  // Regular wave offering: mix blades, katas, overloaded trade-offs, occasional triage if badly bleeding,
-  // and Destrier-style defective slips (~24% chance on one card) so PASS is a real tactical choice!
-  const needsHeal = player.maxStamina <= 68 && Math.random() < 0.45;
+  // Regular wave offering: mix blades, clean techniques, cursed trade-offs, and recovery when wounded
+  const needsHeal = player.maxStamina <= 72 && Math.random() < 0.45;
   if (needsHeal) {
     cards.push(triage);
     exclude.add(triage.id);
@@ -329,17 +351,15 @@ export function rollBetweenWaveOffer(waveCleared, player) {
   while (cards.length < 2) {
     const r = Math.random();
     let pick = null;
-    if (r < 0.24 && waveCleared >= 2) {
-      pick = pickRandom(defectives, exclude);
-    } else if (r < 0.56) {
-      pick = pickRandom(overloaded, exclude);
-    } else if (r < 0.80) {
+    if (r < 0.36) {
       pick = pickRandom(blades, exclude);
-    } else {
+    } else if (r < 0.72) {
       pick = pickRandom(katas, exclude);
+    } else {
+      pick = pickRandom(overloaded, exclude);
     }
     if (!pick) {
-      pick = pickRandom([...katas, ...overloaded, ...blades, ...defectives], exclude);
+      pick = pickRandom([...katas, ...blades, ...overloaded], exclude);
     }
     if (!pick) break;
     cards.push(pick);

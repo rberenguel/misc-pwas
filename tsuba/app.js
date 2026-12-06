@@ -416,7 +416,8 @@ const BLADE_SEAL_META = {
   nodachi: { seal: '野', kind: 'overloaded' },
   wakizashi: { seal: '脇', kind: 'blade' },
   niten: { seal: '二', kind: 'blade' },
-  muramasa: { seal: '呪', kind: 'overloaded' }
+  muramasa: { seal: '呪', kind: 'overloaded' },
+  bokken: { seal: '木', kind: 'blade' }
 };
 
 function renderBuildGlyphs(build) {
@@ -452,7 +453,8 @@ function showOfferOverlay(cards, clearedWave) {
     btn.type = 'button';
     btn.className = `ofuda-card ${card.kind || ''}`.trim();
 
-    const prosHtml = (card.pros || []).map((t) => `<div class="ofuda-pro">${t}</div>`).join('');
+    const whatHtml = card.what ? `<div class="ofuda-what">· ${card.what}</div>` : '';
+    const prosHtml = (card.pros || []).map((t) => `<div class="ofuda-pro">+ ${t}</div>`).join('');
     const consHtml = (card.cons || []).map((t) => `<div class="ofuda-con">− ${t}</div>`).join('');
 
     btn.innerHTML = `
@@ -460,7 +462,7 @@ function showOfferOverlay(cards, clearedWave) {
       <div class="ofuda-kanji">${card.kanji}</div>
       <div class="ofuda-name">${card.name}</div>
       <div class="ofuda-rule"></div>
-      <div class="ofuda-lines">${prosHtml}${consHtml}</div>
+      <div class="ofuda-lines">${whatHtml}${prosHtml}${consHtml}</div>
     `;
 
     btn.addEventListener('click', () => {
@@ -538,7 +540,7 @@ function startDuel() {
   if (modeToggleEl) modeToggleEl.classList.remove('hidden');
 
   combat.reset();
-  scene.setPlayerBlade('katana');
+  scene.setPlayerBlade(combat.player.build.blade || 'katana');
   scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
   renderBuildGlyphs(combat.player.build);
 
@@ -1140,7 +1142,7 @@ function startXRDuel() {
   xrInput.resetSessionTracking();
   combat.xrMode = true;
   combat.reset();
-  scene.setPlayerBlade('katana');
+  scene.setPlayerBlade(combat.player.build.blade || 'katana');
   scene.setOpponentStyle({ armorColor: 0x20293d, accentColor: 0xd4a44a }, combat.enemy.archetype, combat.enemy.isBoss);
   scene.syncXRControllerHandedness(xrInput.dominantHand);
   combat.start();
@@ -1233,6 +1235,10 @@ function loop(now) {
   scene.updateVisuals(dt, combat);
   updateHud(dt);
   drawFxOverlay(dt, tNow);
+}
+
+if (combat.player.build.blade && combat.player.build.blade !== 'katana') {
+  scene.setPlayerBlade(combat.player.build.blade);
 }
 
 scene.renderer.setAnimationLoop(loop);

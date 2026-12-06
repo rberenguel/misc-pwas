@@ -75,7 +75,7 @@ class XuanPaperField {
     }
   }
 
-  deposit(fullX, fullY, fullRadius, { sumi = 0, indigo = 0, jade = 0, blood = 0, wet = 0.65 }) {
+  deposit(fullX, fullY, fullRadius, { sumi = 0, indigo = 0, jade = 0, blood = 0, wet = 0.65, maxCap = 3.2 }) {
     const cx = fullX * this.sx;
     const cy = fullY * this.sy;
     const r = Math.max(1.2, fullRadius * this.sx);
@@ -99,9 +99,9 @@ class XuanPaperField {
         // Pigment settles slightly deeper into paper valleys (granulation!)
         const valley = 0.72 + (1 - this.fiber[idx]) * 0.56;
         const k = falloff * valley;
-        if (sumi > 0) this.sumi[idx] = Math.min(3.2, this.sumi[idx] + sumi * k);
-        if (indigo > 0) this.indigo[idx] = Math.min(3.0, this.indigo[idx] + indigo * k);
-        if (jade > 0) this.jade[idx] = Math.min(3.0, this.jade[idx] + jade * k);
+        if (sumi > 0) this.sumi[idx] = Math.min(maxCap, this.sumi[idx] + sumi * k);
+        if (indigo > 0) this.indigo[idx] = Math.min(Math.min(3.0, maxCap), this.indigo[idx] + indigo * k);
+        if (jade > 0) this.jade[idx] = Math.min(Math.min(3.0, maxCap), this.jade[idx] + jade * k);
         if (blood > 0) this.blood[idx] = Math.min(3.4, this.blood[idx] + blood * k);
         if (wet > 0) this.wet[idx] = Math.min(1.0, Math.max(this.wet[idx], wet * falloff));
       }
@@ -212,7 +212,7 @@ class XuanPaperField {
     }
   }
 
-  // Render optical subtractive pigment absorption (Kubelka-Munk / Beer-Lambert inspired) onto an offscreen canvas
+  // Render optical subtractive ink absorption (sumi + indigo + jade; blood is layered cleanly above paths!)
   toAbsorbedCanvas() {
     const c = document.createElement('canvas');
     c.width = this.w;
@@ -226,8 +226,7 @@ class XuanPaperField {
       const s = this.sumi[i] + this.edgeSumi[i] * 1.35;
       const ind = this.indigo[i] + this.edgeIndigo[i] * 1.45;
       const jd = this.jade[i] + this.edgeJade[i] * 1.45;
-      const b = this.blood[i] + this.edgeBlood[i] * 1.55;
-      const total = s + ind + jd + b;
+      const total = s + ind + jd;
       const idx = i * 4;
       if (total < 0.004) {
         d[idx] = 255;
@@ -242,21 +241,56 @@ class XuanPaperField {
       const sv = s * gran;
       const iv = ind * gran;
       const jv = jd * gran;
-      const bv = b * gran;
 
       // Optical transmittance per channel (multiplied onto warm washi paper!)
-      // Sumi absorbs neutrally (warm charcoal);
-      // Aizome indigo absorbs red strongly, green moderately, blue lightly;
-      // Rokusho pine-jade absorbs red heavily, blue moderately, green lightly;
-      // Arterial cinnabar blood absorbs green & blue heavily, passing rich crimson red.
-      const tr = Math.exp(-(sv * 1.95 + iv * 2.25 + jv * 2.38 + bv * 0.62));
-      const tg = Math.exp(-(sv * 2.02 + iv * 1.38 + jv * 0.72 + bv * 3.15));
-      const tb = Math.exp(-(sv * 2.12 + iv * 0.62 + jv * 1.48 + bv * 3.05));
+      const tr = Math.exp(-(sv * 1.95 + iv * 2.25 + jv * 2.38));
+      const tg = Math.exp(-(sv * 2.02 + iv * 1.38 + jv * 0.72));
+      const tb = Math.exp(-(sv * 2.12 + iv * 0.62 + jv * 1.48));
 
       d[idx] = Math.max(8, Math.min(255, Math.round(tr * 255)));
       d[idx + 1] = Math.max(6, Math.min(255, Math.round(tg * 255)));
       d[idx + 2] = Math.max(6, Math.min(255, Math.round(tb * 255)));
       d[idx + 3] = 255;
+    }
+
+    ctx.putImageData(img, 0, 0);
+    return c;
+  }
+
+  // Separate translucent arterial crimson wash layered ABOVE movement paths so blood never vanishes into dark sumi
+  toBloodOverlayCanvas() {
+    const c = document.createElement('canvas');
+    c.width = this.w;
+    c.height = this.h;
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(this.w, this.h);
+    const d = img.data;
+    const n = this.w * this.h;
+
+    for (let i = 0; i < n; i++) {
+      const b = this.blood[i] + this.edgeBlood[i] * 1.65;
+      const idx = i * 4;
+      if (b < 0.012) {
+        d[idx] = 0;
+        d[idx + 1] = 0;
+        d[idx + 2] = 0;
+        d[idx + 3] = 0;
+        continue;
+      }
+
+      const gran = 0.84 + (1 - this.fiber[i]) * 0.34;
+      const bv = b * gran;
+      // Smooth lacquer-like opacity: soft crimson edges, rich saturated arterial core that gleams over dark ink
+      const alpha = Math.min(0.84, 1 - Math.exp(-bv * 1.55));
+      const depth = Math.min(1, bv / 1.45);
+      const r = Math.round(164 - depth * 56); // 164 (bright cinnabar edge) -> 108 (deep arterial core)
+      const g = Math.round(24 - depth * 13);
+      const bl = Math.round(24 - depth * 10);
+
+      d[idx] = r;
+      d[idx + 1] = g;
+      d[idx + 2] = bl;
+      d[idx + 3] = Math.round(alpha * 255);
     }
 
     ctx.putImageData(img, 0, 0);
@@ -524,16 +558,17 @@ function paintEnsoFeibaiBristles(ctx, spine, rng) {
   ctx.restore();
 }
 
-function depositPathWetInk(field, samples, { channel, amount, radius, wet }) {
+function depositPathWetInk(field, samples, { channel, amount, radius, wet, ageMin = 1.0, ageMax = 1.0, maxCap = 1.48 }) {
   if (!samples || samples.length < 2) return;
   for (let i = 0; i < samples.length; i += 2) {
     const pt = samples[i];
     const frac = i / (samples.length - 1);
     const taper = frac < 0.06 ? 0.55 + (frac / 0.06) * 0.45 : frac > 0.88 ? Math.max(0.35, 1 - (frac - 0.88) / 0.12) : 1.0;
     const dashScale = pt.dash ? 0.62 : 1.0;
-    const payload = { wet: wet * (pt.dash ? 0.5 : 1.0) };
-    payload[channel] = amount * taper * dashScale;
-    field.deposit(pt.x, pt.y, radius * taper * dashScale, payload);
+    const age = ageMin + (ageMax - ageMin) * Math.pow(frac, 1.35);
+    const payload = { wet: wet * (pt.dash ? 0.5 : 1.0) * (0.55 + 0.45 * age), maxCap };
+    payload[channel] = amount * taper * dashScale * age;
+    field.deposit(pt.x, pt.y, radius * taper * dashScale * (0.78 + 0.22 * age), payload);
   }
 }
 
@@ -546,7 +581,9 @@ function paintCrispPathBristles(ctx, samples, opts, rng) {
     baseAlpha = 0.46,
     inkDecay = 0.0007,
     kasureBoost = 1.1,
-    splatterChance = 0.0
+    splatterChance = 0.0,
+    ageMin = 1.0,
+    ageMax = 1.0
   } = opts;
 
   const [cr, cg, cb] = rgb;
@@ -576,18 +613,19 @@ function paintCrispPathBristles(ctx, samples, opts, rng) {
     const prev = samples[idx - 1];
     const frac = idx / (total - 1);
     const stepLen = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+    const age = ageMin + (ageMax - ageMin) * Math.pow(frac, 1.35);
 
     let pressure = 1.0;
     if (frac < 0.07) pressure *= 0.45 + (frac / 0.07) * 0.55;
     if (frac > 0.84) pressure *= Math.max(0.22, 1 - ((frac - 0.84) / 0.16) * 0.78);
     if (pt.dash) pressure *= 0.62;
 
-    const dryness = Math.min(1.4, (pt.dash ? 0.55 : 0) + (stepLen * 0.028) * kasureBoost);
+    const dryness = Math.min(1.4, (pt.dash ? 0.55 : 0) + (stepLen * 0.028) * kasureBoost + (1 - age) * 0.38);
 
-    if (splatterChance > 0 && (pt.dash || dryness > 0.68) && rng() < splatterChance) {
+    if (splatterChance > 0 && age > 0.42 && (pt.dash || dryness > 0.68) && rng() < splatterChance * age) {
       const ang = Math.atan2(pt.y - prev.y, pt.x - prev.x) + (rng() - 0.5) * 1.0;
       const dist = radius * (0.9 + rng() * 2.4);
-      ctx.fillStyle = `rgba(${cr},${cg},${cb},${(0.24 + rng() * 0.35).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${cr},${cg},${cb},${((0.24 + rng() * 0.35) * age).toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(pt.x + Math.cos(ang) * dist, pt.y + Math.sin(ang) * dist, 0.8 + rng() * 2.0, 0, Math.PI * 2);
       ctx.fill();
@@ -597,7 +635,7 @@ function paintCrispPathBristles(ctx, samples, opts, rng) {
       const h = hairs[i];
       h.px = h.x;
       h.py = h.y;
-      const spread = pressure * (1 + dryness * 0.15);
+      const spread = pressure * (1 + dryness * 0.15) * (0.78 + 0.22 * age);
       h.x += (pt.x + h.ox * spread - h.x) * 0.58;
       h.y += (pt.y + h.oy * spread - h.y) * 0.58;
       h.ink = Math.max(0.14, h.ink - inkDecay * (1 + dryness * 0.7));
@@ -606,9 +644,10 @@ function paintCrispPathBristles(ctx, samples, opts, rng) {
       const threshold = Math.max(0, (1 - h.ink) * 0.72 + dryness * 0.22 - 0.25);
       if (tooth < threshold) continue;
 
-      const alpha = Math.min(0.78, baseAlpha * h.ink * (0.55 + tooth * 0.5));
+      const alpha = Math.min(0.76, baseAlpha * h.ink * (0.55 + tooth * 0.5) * age);
+      if (alpha < 0.015) continue;
       ctx.strokeStyle = `rgba(${cr},${cg},${cb},${alpha.toFixed(3)})`;
-      ctx.lineWidth = Math.max(0.65, h.weight * (0.65 + pressure * 0.5));
+      ctx.lineWidth = Math.max(0.55, h.weight * (0.62 + pressure * 0.48) * (0.74 + 0.26 * age));
       ctx.beginPath();
       ctx.moveTo(h.px, h.py);
       ctx.lineTo(h.x, h.y);
@@ -637,7 +676,7 @@ function depositBloodIntoField(field, x, y, dirX, dirZ, intensity, isPlayer, rng
 
 function paintCrispBloodDroplets(ctx, x, y, dirX, dirZ, intensity, isPlayer, rng) {
   ctx.save();
-  ctx.globalCompositeOperation = 'multiply';
+  ctx.globalCompositeOperation = 'source-over';
   const baseAngle = Math.atan2(dirZ, dirX);
   const count = Math.floor(8 + 16 * intensity);
   for (let i = 0; i < count; i++) {
@@ -652,8 +691,8 @@ function paintCrispBloodDroplets(ctx, x, y, dirX, dirZ, intensity, isPlayer, rng
     ctx.translate(dx, dy);
     ctx.rotate(a);
     ctx.fillStyle = rng() < 0.52
-      ? `rgba(${isPlayer ? 82 : 98}, 10, 14, ${(0.58 + rng() * 0.30).toFixed(3)})`
-      : `rgba(142, 22, 24, ${(0.44 + rng() * 0.34).toFixed(3)})`;
+      ? `rgba(${isPlayer ? 106 : 126}, 14, 18, ${(0.64 + rng() * 0.26).toFixed(3)})`
+      : `rgba(164, 24, 26, ${(0.52 + rng() * 0.30).toFixed(3)})`;
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -916,29 +955,61 @@ export function renderRunScroll(combat, quote = '') {
   const smoothEnemyPaths = [];
   let hasDuoPaths = false;
   let hasSoloPaths = false;
+  let totalPathSamples = 0;
   for (const ep of (trace.enemyPaths || [])) {
     if (!ep.points || ep.points.length < 2) continue;
     const smooth = sampleSmoothSpline(ep.points.map(toCanvas), 4.0);
     const isDuo = Boolean(ep.isDuo);
     if (isDuo) hasDuoPaths = true;
     else hasSoloPaths = true;
+    totalPathSamples += smooth.length;
     smoothEnemyPaths.push({ ep, smooth, isDuo });
-    depositPathWetInk(field, smooth, {
-      channel: isDuo ? 'jade' : 'indigo',
-      amount: ep.isBoss ? 0.42 : 0.28,
-      radius: ep.isBoss ? 14 : 10,
-      wet: 0.78
-    });
   }
 
   let smoothPlayer = null;
   if (trace.playerPath && trace.playerPath.length >= 2) {
     smoothPlayer = sampleSmoothSpline(trace.playerPath.map(toCanvas), 3.5);
+    totalPathSamples += smoothPlayer.length;
+  }
+
+  // Adaptive ink thinning + chronological "old ink" fading so epic 30+ kill Victory runs stay airy & calligraphic!
+  const crowding = Math.max(0, Math.min(1, (totalPathSamples - 450) / 2200));
+  const densityScale = 1.0 - crowding * 0.58; // 1.0 on short duels -> 0.42 on massive runs
+  const radiusScale = 1.0 - crowding * 0.28;  // 1.0 -> 0.72 thinner strokes on dense runs
+  const hairScale = 1.0 - crowding * 0.36;    // fewer stacked bristles so center never turns into a black slab
+  const pathWetCap = 1.55 - crowding * 0.45;  // soft sumi ceiling inside arena (Ensō still hits full 3.2!)
+
+  const enemyCount = smoothEnemyPaths.length;
+  for (let i = 0; i < enemyCount; i++) {
+    const item = smoothEnemyPaths[i];
+    const { ep, smooth, isDuo } = item;
+    const eProg = enemyCount > 1 ? i / (enemyCount - 1) : 1;
+    // Older rivals fade softly into misty usuzumi washes; recent rivals & bosses stay crisp
+    const minFloor = 1.0 - crowding * 0.80;
+    const baseAge = minFloor + (1 - minFloor) * Math.pow(eProg, 1.45);
+    item.age = Math.min(1.0, baseAge + (ep.isBoss ? 0.18 : 0));
+
+    depositPathWetInk(field, smooth, {
+      channel: isDuo ? 'jade' : 'indigo',
+      amount: (ep.isBoss ? 0.38 : 0.26) * densityScale,
+      radius: (ep.isBoss ? 13.5 : 9.5) * radiusScale,
+      wet: 0.74,
+      ageMin: item.age * 0.82,
+      ageMax: item.age,
+      maxCap: pathWetCap
+    });
+  }
+
+  const playerAgeMin = 1.0 - crowding * 0.82;
+  if (smoothPlayer) {
     depositPathWetInk(field, smoothPlayer, {
       channel: 'sumi',
-      amount: 0.34,
-      radius: 11,
-      wet: 0.68
+      amount: 0.32 * densityScale,
+      radius: 10.5 * radiusScale,
+      wet: 0.64,
+      ageMin: playerAgeMin,
+      ageMax: 1.0,
+      maxCap: pathWetCap
     });
   }
 
@@ -954,7 +1025,7 @@ export function renderRunScroll(combat, quote = '') {
   // Run multi-step anisotropic fiber diffusion + drying perimeter edge-darkening!
   field.diffuse(13);
 
-  // Composite optically-absorbed wet pigment field onto the rice paper via multiply
+  // Composite optically-absorbed wet movement/Ensō ink onto the rice paper via multiply
   const wetCanvas = field.toAbsorbedCanvas();
   ctx.save();
   ctx.globalCompositeOperation = 'multiply';
@@ -965,33 +1036,44 @@ export function renderRunScroll(combat, quote = '') {
   // 3. High-resolution crisp cefeng & feibai dry-brush hairs over the diffused wet wash
   paintEnsoFeibaiBristles(ctx, ensoSpine, rng);
 
-  for (const { ep, smooth, isDuo } of smoothEnemyPaths) {
+  for (const { ep, smooth, isDuo, age } of smoothEnemyPaths) {
     const rgb = isDuo
       ? (ep.duoSlot ? [34, 98, 64] : [22, 74, 52])
       : (ep.isBoss ? [18, 42, 82] : [32, 66, 108]);
     paintCrispPathBristles(ctx, smooth, {
       rgb,
-      numHairs: ep.isBoss ? 28 : 18,
-      radius: ep.isBoss ? 11 : 7.5,
-      baseAlpha: ep.isBoss ? 0.38 : 0.30,
+      numHairs: Math.max(8, Math.round((ep.isBoss ? 26 : 16) * hairScale)),
+      radius: (ep.isBoss ? 10.5 : 7.2) * radiusScale,
+      baseAlpha: (ep.isBoss ? 0.36 : 0.28) * (0.48 + 0.52 * densityScale),
       inkDecay: 0.0008,
-      kasureBoost: 0.85
+      kasureBoost: 0.85,
+      ageMin: age * 0.82,
+      ageMax: age
     }, rng);
   }
 
   if (smoothPlayer) {
     paintCrispPathBristles(ctx, smoothPlayer, {
       rgb: [18, 16, 14],
-      numHairs: 28,
-      radius: 9.5,
-      baseAlpha: 0.44,
+      numHairs: Math.max(12, Math.round(26 * hairScale)),
+      radius: 9.2 * radiusScale,
+      baseAlpha: 0.42 * (0.48 + 0.52 * densityScale),
       inkDecay: 0.00045,
       kasureBoost: 1.2,
-      splatterChance: 0.08
+      splatterChance: 0.08 * densityScale,
+      ageMin: playerAgeMin,
+      ageMax: 1.0
     }, rng);
   }
 
-  // 4. Crisp directional blood flick droplets soaked into the diffused pools
+  // 4. Arterial crimson blood wash + crisp directional spray droplets layered CLEANLY ABOVE the dried movement ink!
+  const bloodCanvas = field.toBloodOverlayCanvas();
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(bloodCanvas, 0, 0, W, H);
+  ctx.restore();
+
   for (const b of (trace.blood || [])) {
     const p = toCanvas(b);
     paintCrispBloodDroplets(ctx, p.x, p.y, b.dirX || 0, b.dirZ || 1, b.intensity || 1, Boolean(b.isPlayer), rng);

@@ -1,7 +1,7 @@
 {
   "name": "TSUBA",
   "short_name": "TSUBA",
-  "version": "0.7.4",
+  "version": "0.7.10",
   "description": "Portrait samurai sword-dueling game with swipe cuts, momentum parrying, and footwork.",
   "start_url": "./index.html",
   "display": "standalone",

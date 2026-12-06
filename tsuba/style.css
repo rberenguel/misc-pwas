@@ -416,6 +416,14 @@ html, body {
   line-height: 1.35;
 }
 
+.ofuda-what {
+  color: rgba(46, 36, 26, 0.72);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
 .ofuda-pro {
   color: #1e1812;
   font-weight: 600;

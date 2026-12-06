@@ -398,6 +398,97 @@ export function buildWakizashi({ accentColor = 0xc9524a, bladeColor = 0xf4f8ff, 
   return { group, blade, bladeMat, glint, tipAnchor, baseAnchor };
 }
 
+let _sharedOakTex = null;
+function getOakWoodTexture() {
+  if (_sharedOakTex) return _sharedOakTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  // Rich Japanese akagashi (red oak) base
+  const base = ctx.createLinearGradient(0, 0, 128, 0);
+  base.addColorStop(0.0, '#6e4220');
+  base.addColorStop(0.45, '#925d32');
+  base.addColorStop(0.75, '#7e4d26');
+  base.addColorStop(1.0, '#5e3518');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 128, 512);
+
+  // Longitudinal oak grain fibers
+  for (let i = 0; i < 95; i++) {
+    const x = (i * 17.3) % 128;
+    const dark = i % 3 !== 0;
+    ctx.strokeStyle = dark ? 'rgba(46, 22, 8, 0.24)' : 'rgba(196, 140, 82, 0.18)';
+    ctx.lineWidth = 0.8 + (i % 4) * 0.55;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    for (let y = 32; y <= 512; y += 32) {
+      const wave = Math.sin(y * 0.022 + i * 0.7) * 2.4;
+      ctx.lineTo(x + wave, y);
+    }
+    ctx.stroke();
+  }
+  _sharedOakTex = new THREE.CanvasTexture(c);
+  _sharedOakTex.wrapS = THREE.RepeatWrapping;
+  _sharedOakTex.wrapT = THREE.RepeatWrapping;
+  _sharedOakTex.colorSpace = THREE.SRGBColorSpace;
+  return _sharedOakTex;
+}
+
+export function buildBokken({ isPlayer = false } = {}) {
+  const group = new THREE.Group();
+  const oakTex = getOakWoodTexture();
+
+  // Carved oiled oak wood (continuous grain across hilt & wooden blade)
+  const woodMat = new THREE.MeshPhysicalMaterial({
+    color: 0xc88d58,
+    map: oakTex,
+    metalness: 0.04,
+    roughness: 0.54,
+    clearcoat: isPlayer ? 0.32 : 0.18,
+    clearcoatRoughness: 0.34,
+    emissive: 0x2e1808,
+    emissiveIntensity: isPlayer ? 0.24 : 0.10
+  });
+
+  // Oval-section carved oak handle
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.022, 0.31, 10), woodMat);
+  handle.position.y = -0.155;
+  handle.scale.set(1.18, 1, 0.74);
+  group.add(handle);
+
+  // Matte dark leather/horn tsuba ring
+  const tsubaMat = new THREE.MeshStandardMaterial({
+    color: 0x261a12,
+    roughness: 0.80,
+    metalness: 0.06
+  });
+  const tsuba = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.011, 16), tsubaMat);
+  tsuba.position.y = 0.008;
+  tsuba.scale.set(1.06, 1, 0.90);
+  group.add(tsuba);
+
+  // Slightly thicker carved curved wooden blade (oak bokken silhouette!)
+  const blade = new THREE.Mesh(createCurvedBladeGeometry(1.06, 0.041, 0.016, 0.056), woodMat);
+  blade.position.y = 0.025;
+  group.add(blade);
+
+  const glint = createGlintSprite();
+  glint.position.set(0.04, 0.85, 0);
+  glint.material.opacity = 0;
+  group.add(glint);
+
+  const tipAnchor = new THREE.Object3D();
+  tipAnchor.position.set(0.05, 1.08, 0);
+  group.add(tipAnchor);
+
+  const baseAnchor = new THREE.Object3D();
+  baseAnchor.position.set(0.0, 0.14, 0);
+  group.add(baseAnchor);
+
+  return { group, blade, bladeMat: woodMat, glint, tipAnchor, baseAnchor };
+}
+
 const ARCHETYPE_VISUALS = {
   ronin:  { smokeTint: [0.15, 0.17, 0.26], accentColor: 0xd4a44a, wrapColor: 0x20293d },
   yari:   { smokeTint: [0.22, 0.26, 0.32], accentColor: 0xc8d2de, wrapColor: 0x2b241d },
@@ -1013,9 +1104,10 @@ export class DuelScene {
     this._xrBlockTimer = Math.max(0, this._xrBlockTimer - dt);
 
     const bladeId = this.playerBladeId || 'katana';
-    const posRate = bladeId === 'wakizashi' ? 19 : bladeId === 'nodachi' ? 9 : 13;
-    const maxAng = bladeId === 'wakizashi' ? 8.4 : bladeId === 'nodachi' ? 3.8 : 5.6;
-    const rotRate = bladeId === 'wakizashi' ? 13.5 : bladeId === 'nodachi' ? 6.2 : 9.0;
+    // Real blade heft: Katana trails wrist with ~1.2kg inertia; Bokken is nimble oak; Wakizashi is fastest; Nodachi feels massive
+    const posRate = bladeId === 'wakizashi' ? 13.5 : bladeId === 'bokken' ? 10.2 : bladeId === 'nodachi' ? 6.0 : 8.5;
+    const maxAng = bladeId === 'wakizashi' ? 5.8 : bladeId === 'bokken' ? 4.3 : bladeId === 'nodachi' ? 2.5 : 3.6;
+    const rotRate = bladeId === 'wakizashi' ? 9.2 : bladeId === 'bokken' ? 6.8 : bladeId === 'nodachi' ? 4.0 : 5.8;
 
     const stepPhysical = (mount, phys, isOffhand) => {
       mount.getWorldPosition(this._xrTargetPos);
@@ -1053,17 +1145,17 @@ export class DuelScene {
         }
       }
 
-      const pAlpha = 1 - Math.exp(-(isOffhand ? 18 : posRate) * dt);
+      const pAlpha = 1 - Math.exp(-(isOffhand ? 13.0 : posRate) * dt);
       phys.position.lerp(this._xrTargetPos, pAlpha);
-      // Never stretch more than 24cm away from target pose
+      // Allow smooth physical lag up to 30cm behind rapid hand whips without harsh snapping
       const drift = phys.position.distanceTo(this._xrTargetPos);
-      if (drift > 0.24) {
-        phys.position.sub(this._xrTargetPos).multiplyScalar(0.24 / drift).add(this._xrTargetPos);
+      if (drift > 0.30) {
+        phys.position.sub(this._xrTargetPos).multiplyScalar(0.30 / drift).add(this._xrTargetPos);
       }
 
-      // Weighted angular velocity cap gives tangible steel inertia (stops effortless wrist-flicks & head-pokes)
-      const cap = (isOffhand ? 8.2 : maxAng) * (this._xrRecoilTimer > 0 && !isOffhand ? 0.50 : 1.0);
-      const rAlpha = 1 - Math.exp(-(isOffhand ? 13 : rotRate) * dt);
+      // Weighted angular velocity cap gives authentic katana steel mass
+      const cap = (isOffhand ? 5.8 : maxAng) * (this._xrRecoilTimer > 0 && !isOffhand ? 0.45 : 1.0);
+      const rAlpha = 1 - Math.exp(-(isOffhand ? 9.0 : rotRate) * dt);
       const angleToTarget = phys.quaternion.angleTo(this._xrTargetQuat);
       const maxStep = cap * dt;
       if (angleToTarget > 1e-4) {
@@ -1261,6 +1353,12 @@ export class DuelScene {
     this._cBladeBlood = new THREE.Color(0x9e3638);
     this._cEmissiveClean = new THREE.Color(0x3b4d68);
     this._cEmissiveBlood = new THREE.Color(0x5c1418);
+    this._cMuramasaBase = new THREE.Color(0xc42026);
+    this._cMuramasaFresh = new THREE.Color(0x820c12);
+    this._cMuramasaEmissive = new THREE.Color(0x8e1018);
+    this._cBokkenBase = new THREE.Color(0xc88d58);
+    this._cBokkenScuff = new THREE.Color(0x8c5632);
+    this._cBokkenEmissive = new THREE.Color(0x2e1808);
 
     // Ground courtyard with procedural gravel/stone canvas texture
     const gCanvas = document.createElement('canvas');
@@ -1479,15 +1577,17 @@ export class DuelScene {
         wrapColor: 0x161922
       });
       this.playerKatana.group.scale.setScalar(1.06);
+    } else if (bladeId === 'bokken') {
+      this.playerKatana = buildBokken({ isPlayer: true });
     } else if (bladeId === 'muramasa') {
       this.playerKatana = buildKatana({
-        accentColor: 0x9e241b,
-        bladeColor: 0xe8d0d2,
-        wrapColor: 0x1c0c0e,
+        accentColor: 0xb8221a,
+        bladeColor: 0xc42026,
+        wrapColor: 0x1a080a,
         isPlayer: true
       });
-      this.playerKatana.bladeMat.emissive.setHex(0x4a1014);
-      this.playerKatana.bladeMat.emissiveIntensity = 0.34;
+      this.playerKatana.bladeMat.emissive.setHex(0x8e1018);
+      this.playerKatana.bladeMat.emissiveIntensity = 0.48;
     } else {
       this.playerKatana = buildKatana({
         accentColor: bladeId === 'niten' ? 0xd96858 : 0xe3b154,
@@ -1945,7 +2045,17 @@ export class DuelScene {
           ? buildOdachi({ accentColor: 0xe3b154, bladeColor: 0xf4f8ff, wrapColor: 0x161922 })
           : arch === 'wakizashi'
             ? buildWakizashi({ accentColor: 0xe3b154, bladeColor: 0xf4f8ff, wrapColor: 0x161922 })
-            : buildKatana({ accentColor: arch === 'muramasa' ? 0x9e241b : 0xe3b154, bladeColor: 0xf4f8ff, wrapColor: 0x161922 });
+            : arch === 'bokken'
+              ? buildBokken({ isPlayer: true })
+              : buildKatana({
+                accentColor: arch === 'muramasa' ? 0xb8221a : 0xe3b154,
+                bladeColor: arch === 'muramasa' ? 0xc42026 : 0xf4f8ff,
+                wrapColor: arch === 'muramasa' ? 0x1a080a : 0x161922
+              });
+        if (arch === 'muramasa' && k.bladeMat) {
+          k.bladeMat.emissive.setHex(0x8e1018);
+          k.bladeMat.emissiveIntensity = 0.42;
+        }
         k.group.position.set(f.x, 0.045, f.z);
         k.group.rotation.set(Math.PI * 0.5, f.yaw + 0.45, 0.35);
         this.fallenGroup.add(k.group);
@@ -2021,18 +2131,28 @@ export class DuelScene {
     this.haloMoonMat.opacity = 0.22 + duskT * 0.16;
     this.moonLight.color.lerpColors(this._cLightDusk, this._cLightBlood, duskT);
 
-    // Subtle crimson blood sheen on player's katana blade after clean cuts (Muramasa always carries a cursed blush)
-    const baseBlood = this.playerBladeId === 'muramasa' ? 0.42 : 0;
-    const blood = Math.max(baseBlood, Math.min(1, state.player.bladeBlood || 0));
-    this.playerKatana.bladeMat.color.lerpColors(this._cBladeClean, this._cBladeBlood, blood * 0.65);
-    this.playerKatana.bladeMat.emissive.lerpColors(this._cEmissiveClean, this._cEmissiveBlood, blood * 0.7);
+    // Blood sheen on standard steel; Muramasa keeps crimson-forged glow; Bokken stays warm carved oak!
+    const blood = Math.min(1, state.player.bladeBlood || 0);
+    if (this.playerBladeId === 'muramasa') {
+      this.playerKatana.bladeMat.color.lerpColors(this._cMuramasaBase, this._cMuramasaFresh, blood * 0.75);
+      this.playerKatana.bladeMat.emissive.copy(this._cMuramasaEmissive);
+      this.playerKatana.bladeMat.emissiveIntensity = 0.44 + Math.sin(this.time * 3.4) * 0.10 + blood * 0.22;
+    } else if (this.playerBladeId === 'bokken') {
+      this.playerKatana.bladeMat.color.lerpColors(this._cBokkenBase, this._cBokkenScuff, blood * 0.45);
+      this.playerKatana.bladeMat.emissive.copy(this._cBokkenEmissive);
+      this.playerKatana.bladeMat.emissiveIntensity = 0.24;
+    } else {
+      this.playerKatana.bladeMat.color.lerpColors(this._cBladeClean, this._cBladeBlood, blood * 0.65);
+      this.playerKatana.bladeMat.emissive.lerpColors(this._cEmissiveClean, this._cEmissiveBlood, blood * 0.7);
+      this.playerKatana.bladeMat.emissiveIntensity = 0.22 + blood * 0.18;
+    }
 
     // Maai Ring gravel reach overlays (only visible when player owns Maai Ring kata)
     const showMaai = Boolean(state.active && !state.finished && state.player.build?.passives?.includes('maai_ring'));
     if (this.playerMaaiRing && this.enemyMaaiRing && this.yariDeadRing) {
       if (showMaai) {
         const pBlade = state.player.build?.blade || 'katana';
-        const pReach = pBlade === 'nodachi' ? 3.06 : pBlade === 'wakizashi' ? 2.08 : pBlade === 'niten' ? 2.46 : 2.52;
+        const pReach = pBlade === 'nodachi' ? 3.06 : pBlade === 'wakizashi' ? 2.08 : pBlade === 'bokken' ? 2.58 : pBlade === 'muramasa' ? 2.58 : pBlade === 'niten' ? 2.46 : 2.52;
         this.playerMaaiRing.visible = true;
         this.playerMaaiRing.position.set(state.player.x, 0.018, state.player.z);
         this.playerMaaiRing.scale.setScalar(pReach);
@@ -2287,7 +2407,12 @@ export class DuelScene {
     const pSlashing = inXR
       ? Boolean(this.xrInput?.blades?.primary?.swinging)
       : (p.action === 'slash' && p.actionT >= (p.chamberFrac || 0.2) && p.actionT < 0.94);
-    this.playerRibbon.sample(this._tmpPBase, this._tmpPTip, pSlashing, p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
+    const ribbonColor = this.playerBladeId === 'muramasa'
+      ? (p.lungeBoost > 0.25 ? 0xff5436 : 0xe8242c)
+      : this.playerBladeId === 'bokken'
+        ? (p.lungeBoost > 0.25 ? 0xf5d18e : 0xdcb474)
+        : (p.lungeBoost > 0.25 ? 0xffd37a : 0xeaf4ff);
+    this.playerRibbon.sample(this._tmpPBase, this._tmpPTip, pSlashing, ribbonColor);
 
     if (inXR && this.playerBladeId === 'niten' && this.playerOffhandWeapon) {
       this.playerOffhandWeapon.baseAnchor.getWorldPosition(this._tmpOBase);

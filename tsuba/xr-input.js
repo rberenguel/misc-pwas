@@ -79,6 +79,7 @@ export class XRInputManager {
       primary: this._makeBladeTracker(),
       offhand: this._makeBladeTracker()
     };
+    this._guardCandidates = [];
 
     // Button / stick edge detection
     this._snapLatched = false;
@@ -100,6 +101,7 @@ export class XRInputManager {
     this._clashMid = new THREE.Vector3();
     this._kunaiPos = new THREE.Vector3();
     this._tmpVel = new THREE.Vector3();
+    this._tmpBaseVel = new THREE.Vector3();
     this._tmpBladeDir = new THREE.Vector3();
     this._tmpEdgeDir = new THREE.Vector3();
     this._tmpWeapQuat = new THREE.Quaternion();
@@ -111,6 +113,7 @@ export class XRInputManager {
     return {
       init: false,
       base: new THREE.Vector3(),
+      prevBase: new THREE.Vector3(),
       tip: new THREE.Vector3(),
       prevTip: new THREE.Vector3(),
       vel: new THREE.Vector3(),
@@ -118,6 +121,8 @@ export class XRInputManager {
       prevDir: new THREE.Vector3(),
       arcLen: 0,
       speed: 0,
+      instSpeed: 0,
+      handSpeed: 0,
       swinging: false,
       whooshCooldown: 0,
       hitCooldowns: new Map(), // enemyId -> remaining seconds
@@ -340,12 +345,39 @@ export class XRInputManager {
     }
 
     // 4. Track physical-inertia primary katana (and Twin Blades off-hand wakizashi if equipped)
+    this._guardCandidates.length = 0;
     this._updateBladeTracker(this.blades.primary, this.scene.playerKatana, safeDt, true);
     if (this.scene.playerBladeId === 'niten' && this.scene.playerOffhandWeapon) {
       this._updateBladeTracker(this.blades.offhand, this.scene.playerOffhandWeapon, safeDt, false);
     } else {
       this.blades.offhand.init = false;
       this.blades.offhand.swinging = false;
+    }
+
+    // Resolve held-guard from EITHER blade (primary katana OR Twin Blades off-hand wakizashi!)
+    if (this._guardCandidates.length > 0 && this.combat.active && !this.combat.paused && !this.combat.finished) {
+      if (!this.guardActive) this.guardStartTime = performance.now();
+      this.guardActive = true;
+      // If an enemy is attacking, pick whichever held blade is best aligned across their incoming cut!
+      const attacker = this.combat.enemies.find(
+        (en) => en && en.state !== 'defeated' && en.currentAttack && (en.state === 'windup' || en.state === 'strike')
+      );
+      let chosen = this._guardCandidates[0];
+      if (attacker && this._guardCandidates.length > 1) {
+        const atkAng = attacker.currentAttack.angle;
+        let bestScore = -1;
+        for (const cand of this._guardCandidates) {
+          const score = Math.abs(Math.sin((cand.angle + Math.PI * 0.5) - atkAng));
+          if (score > bestScore) {
+            bestScore = score;
+            chosen = cand;
+          }
+        }
+      }
+      this.guardAngle = chosen.angle;
+      this.lastClashHand = chosen.hand;
+    } else {
+      this.guardActive = false;
     }
   }
 
@@ -356,12 +388,15 @@ export class XRInputManager {
     weapon.tipAnchor.getWorldPosition(tr.tip);
 
     if (!tr.init) {
+      tr.prevBase.copy(tr.base);
       tr.prevTip.copy(tr.tip);
       tr.vel.set(0, 0, 0);
       tr.smoothVel.set(0, 0, 0);
       tr.prevDir.set(0, 0, 0);
       tr.arcLen = 0;
       tr.speed = 0;
+      tr.instSpeed = 0;
+      tr.handSpeed = 0;
       tr.init = true;
       return;
     }
@@ -371,32 +406,37 @@ export class XRInputManager {
     tr.vel.x -= this.combat.player.vx || 0;
     tr.vel.z -= this.combat.player.vz || 0;
     tr.prevTip.copy(tr.tip);
+
+    this._tmpBaseVel.subVectors(tr.base, tr.prevBase).divideScalar(dt);
+    this._tmpBaseVel.x -= this.combat.player.vx || 0;
+    this._tmpBaseVel.z -= this.combat.player.vz || 0;
+    tr.prevBase.copy(tr.base);
+    tr.handSpeed = this._tmpBaseVel.length();
+
+    tr.instSpeed = tr.vel.length();
     tr.smoothVel.lerp(tr.vel, Math.min(1, dt * 20));
     tr.speed = tr.smoothVel.length();
-    const relStep = tr.speed * dt;
+    const relStep = tr.instSpeed * dt;
 
     const recoiling = isPrimary && this.scene.isXRBladeRecoiling();
     tr.rearmTimer = Math.max(0, tr.rearmTimer - dt);
 
-    // Suppress arc/velocity accumulation during recoil spring-back so springing back to your hand NEVER fakes a second cut!
-    if (recoiling || tr.rearmTimer > 0) {
+    // Suppress arc/velocity during recoil AND reset arc immediately if blade slows down (stops bare-touch kills!)
+    if (recoiling || tr.rearmTimer > 0 || tr.instSpeed < 1.65) {
       tr.arcLen = 0;
       tr.prevDir.set(0, 0, 0);
-    } else if (tr.speed >= 1.35) {
-      this._tmpVel.copy(tr.smoothVel).divideScalar(tr.speed);
-      if (tr.prevDir.lengthSq() > 0.5 && this._tmpVel.dot(tr.prevDir) < 0.30) {
+    } else {
+      this._tmpVel.copy(tr.vel).divideScalar(tr.instSpeed);
+      if (tr.prevDir.lengthSq() > 0.5 && this._tmpVel.dot(tr.prevDir) < 0.35) {
         // Reversed swing direction -> start fresh arc
         tr.arcLen = relStep;
       } else {
         tr.arcLen = Math.min(2.4, tr.arcLen + relStep);
       }
       tr.prevDir.copy(this._tmpVel);
-    } else {
-      tr.arcLen = Math.max(0, tr.arcLen - dt * 2.6);
-      if (tr.arcLen <= 0.01) tr.prevDir.set(0, 0, 0);
     }
 
-    tr.swinging = !recoiling && tr.rearmTimer <= 0 && tr.speed > 2.3 && tr.arcLen > 0.22;
+    tr.swinging = !recoiling && tr.rearmTimer <= 0 && tr.instSpeed > 2.4 && tr.arcLen > 0.24;
     tr.whooshCooldown = Math.max(0, tr.whooshCooldown - dt);
     tr.parryCooldown = Math.max(0, tr.parryCooldown - dt);
 
@@ -439,23 +479,18 @@ export class XRInputManager {
     const handKey = isPrimary ? 'sword' : 'offhand';
     this._tmpBladeDir.subVectors(tr.tip, tr.base).normalize();
 
-    // 4a. Automatic physical held-guard from real wrist orientation (zero button needed!)
-    if (isPrimary) {
-      const steady = tr.speed < 1.35;
-      const bladeMidY = (tr.base.y + tr.tip.y) * 0.5;
-      const raised = bladeMidY > 0.80;
-      if (steady && raised) {
-        if (!this.guardActive) {
-          this.guardStartTime = performance.now();
-        }
-        this.guardActive = true;
-        const bx = this._tmpBladeDir.dot(this._camRight);
-        const by = -this._tmpBladeDir.dot(this._camUp);
-        const bladeScreenAngle = Math.atan2(by, bx);
-        this.guardAngle = bladeScreenAngle - Math.PI * 0.5;
-      } else {
-        this.guardActive = false;
-      }
+    // 4a. Automatic physical held-guard from EITHER primary katana OR Twin Blades off-hand wakizashi!
+    const steady = tr.instSpeed < 1.85;
+    const bladeMidY = (tr.base.y + tr.tip.y) * 0.5;
+    const raised = bladeMidY > 0.72;
+    if (steady && raised) {
+      const bx = this._tmpBladeDir.dot(this._camRight);
+      const by = -this._tmpBladeDir.dot(this._camUp);
+      const bladeScreenAngle = Math.atan2(by, bx);
+      this._guardCandidates.push({
+        angle: bladeScreenAngle - Math.PI * 0.5,
+        hand: handKey
+      });
     }
 
     // 4b. Deflect flying kunai physically out of mid-air!
@@ -503,34 +538,45 @@ export class XRInputManager {
       }
     }
 
-    // 4d. Committed 3D cutting & thrusting (requires real weighted swing arc + sharp cutting-edge alignment!)
-    const velNorm = this._tmpVel.copy(tr.smoothVel).divideScalar(Math.max(0.001, tr.speed));
+    // 4d. Single-edged committed cutting & thrusting (NO back-edge spine cuts, NO bare touches!)
+    if (recoiling || tr.rearmTimer > 0) return;
+    const velNorm = this._tmpVel.copy(tr.vel).divideScalar(Math.max(0.001, tr.instSpeed));
     const thrustAlign = this._tmpBladeDir.dot(velNorm);
-    const isThrust = thrustAlign > 0.84 && tr.speed >= 2.55 && tr.arcLen >= 0.38;
+    const isThrust =
+      thrustAlign > 0.85 &&
+      tr.instSpeed >= 2.75 &&
+      tr.speed >= 2.45 &&
+      tr.handSpeed >= 0.65 &&
+      tr.arcLen >= 0.40;
 
-    // Blade cutting edge is local -X on buildKatana/buildOdachi/buildWakizashi
+    // Katana is SINGLE-BLADED: local -X is the sharp cutting edge (ha); +X is the blunt spine (mune)!
+    // Signed dot product requires leading with the true sharp edge — back-swings don't cut unless you twist your wrist!
     weapon.group.getWorldQuaternion(this._tmpWeapQuat);
     this._tmpEdgeDir.set(-1, 0, 0).applyQuaternion(this._tmpWeapQuat).normalize();
-    const edgeAlign = Math.abs(this._tmpEdgeDir.dot(velNorm));
-    const isCommittedCut = tr.speed >= 2.65 && tr.arcLen >= 0.58 && edgeAlign >= 0.56;
+    const edgeAlign = this._tmpEdgeDir.dot(velNorm);
+    const isCommittedCut =
+      tr.instSpeed >= 3.05 &&
+      tr.speed >= 2.75 &&
+      tr.handSpeed >= 0.48 &&
+      tr.arcLen >= 0.56 &&
+      edgeAlign >= 0.58;
 
-    if (recoiling || tr.rearmTimer > 0) return;
     if (!isThrust && !isCommittedCut) return;
 
     for (const en of this.combat.enemies) {
       if (!en || en.state === 'defeated') continue;
       if (tr.hitCooldowns.has(en.id) || tr.disarmedEnemies.has(en.id)) continue;
 
-      // Core torso/chest cylinder (prevents effortless over-the-guard head-poking)
+      // Core torso/chest cylinder (prevents bare outer grazes or over-the-guard head-poking)
       this._torsoBot.set(en.x, 0.45, en.z);
       this._torsoTop.set(en.x, 1.44, en.z);
       const hitDist = segmentToSegmentDist(tr.base, tr.tip, this._torsoBot, this._torsoTop, this._clashMid);
-      if (hitDist <= 0.48) {
-        const sx = tr.smoothVel.dot(this._camRight);
-        const sy = -tr.smoothVel.dot(this._camUp);
+      if (hitDist <= 0.42) {
+        const sx = tr.vel.dot(this._camRight);
+        const sy = -tr.vel.dot(this._camUp);
         const slashAngle = isThrust ? Math.PI * 0.5 : Math.atan2(sy, sx);
-        const power = Math.min(1.48, Math.max(0.55, tr.speed * 0.25));
-        const zone = hitDist <= 0.32 ? 'vital' : 'glance';
+        const power = Math.min(1.48, Math.max(0.55, tr.instSpeed * 0.24));
+        const zone = hitDist <= 0.29 ? 'vital' : 'glance';
         tr.hitCooldowns.set(en.id, 0.38);
         tr.arcLen = 0;
         this.lastClashHand = handKey;

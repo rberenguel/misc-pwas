@@ -86,6 +86,7 @@ export const ARCHETYPES = {
     preferredMax: 2.85,
     attackRange: 3.55,
     minReach: 0,
+    closeGuardDist: 1.88,
     recoveryDur: 0.72,
     retreatScale: 0.32,
     speedScale: 0.84,
@@ -94,6 +95,7 @@ export const ARCHETYPES = {
     comboChanceScale: 0.08,
     feintChanceScale: 0.0,
     blockScale: 0.88,
+    blockScaleClose: 0.45,
     idlePauseAdd: 0.12
   },
   niten: {
@@ -257,6 +259,22 @@ export class CombatEngine {
     }
   }
 
+  _readBladeParam() {
+    try {
+      const search = typeof window !== 'undefined' && window.location ? window.location.search : '';
+      const params = new URLSearchParams(search);
+      const raw = (params.get('blade') || '').trim().toLowerCase();
+      if (raw && Object.prototype.hasOwnProperty.call(BLADE_STATS, raw)) {
+        return raw;
+      }
+      const b = params.get('bokken');
+      if (b !== null && b !== '0' && b !== 'false') return 'bokken';
+    } catch (_) {
+      // ignore invalid URL params
+    }
+    return 'katana';
+  }
+
   setDuoMode(enabled) {
     this._duoOverride = Boolean(enabled);
     this.duoMode = this._duoOverride;
@@ -343,11 +361,14 @@ export class CombatEngine {
       dashCooldown: 0,
       lungeBoost: 0,
       counterWindow: 0,
+      swallowTimer: 0,
+      swallowAngle: 0,
+      isSwallowCut: false,
       invuln: 0,
       bladeBlood: 0,
       stepAccum: 0,
       build: {
-        blade: 'katana',
+        blade: this._readBladeParam(),
         passives: [],
         mushinReady: false
       }
@@ -387,9 +408,6 @@ export class CombatEngine {
       } else if (up.slot === 'passive') {
         if (!p.build.passives.includes(up.id)) {
           p.build.passives.push(up.id);
-        }
-        if (up.id === 'rusted_scabbard') {
-          p.stamina = Math.min(this._breathCap(), p.stamina + 10);
         }
       } else if (up.id === 'bind_wounds') {
         p.maxStamina = 100;
@@ -694,7 +712,7 @@ export class CombatEngine {
     const chamberDist = Math.hypot(startTip.x - p.tip.x, startTip.y - p.tip.y);
     const cutDist = Math.max(0.35, Math.hypot(endTip.x - startTip.x, endTip.y - startTip.y));
 
-    const chamberMult = bs.chamberMult * (this._hasPassive('rusted_scabbard') ? 1.30 : 1.0) * (this._hasPassive('glass_edge') ? 0.78 : 1.0);
+    const chamberMult = bs.chamberMult * (this._hasPassive('glass_edge') ? 0.78 : 1.0);
     const cleaveMult = this._hasPassive('glass_edge') ? 0.76 : 1.0;
     const emptyDrag = emptyLungs ? 1.26 : 1.0;
 
@@ -708,7 +726,7 @@ export class CombatEngine {
     }
     const cleaveTime = Math.max(0.18, Math.min(0.42, (0.34 - stroke.power * 0.05 + cutDist * 0.04) * cleaveMult)) * (1 + strain * 0.42) * emptyDrag;
 
-    const costMult = bs.staminaCostMult * (this._hasPassive('chipped_edge') ? 1.18 : 1.0);
+    const costMult = bs.staminaCostMult;
     const cost = (11 + stroke.power * 15 + chamberDist * 5.5) * costMult;
     p.stamina = Math.max(0, p.stamina - cost);
     p.exhaustedSwing = emptyLungs;
@@ -721,8 +739,7 @@ export class CombatEngine {
       p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
       p.stamina = Math.min(p.stamina, this._breathCap());
     }
-    const regenDelayMult = this._hasPassive('fury_breath') ? 2.0 : 1.0;
-    p.staminaRegenDelay = (0.85 + bloodLoss * 0.35 + (emptyLungs ? 0.25 : 0)) * regenDelayMult;
+    p.staminaRegenDelay = 0.85 + bloodLoss * 0.35 + (emptyLungs ? 0.25 : 0);
 
     p.action = 'slash';
     p.actionT = 0;
@@ -734,6 +751,13 @@ export class CombatEngine {
     p.slashAngle = stroke.angle;
     p.slashPower = (stroke.power + p.lungeBoost * 0.45) * (1 - strain * 0.48);
     p.slashCurvature = stroke.curvature || 0;
+    // Swallow Reversal (Tsubame-Gaeshi): swiping back right after an enemy blocks your cut breaks their guard!
+    if (this._hasPassive('swallow_reversal') && p.swallowTimer > 0 && Math.cos(stroke.angle - p.swallowAngle) < -0.25) {
+      p.isSwallowCut = true;
+      p.swallowTimer = 0;
+    } else {
+      p.isSwallowCut = false;
+    }
     p.pendingStroke = { ...stroke, power: stroke.power * (1 - strain * 0.46) };
     p.slashGeom = {
       type: 'polyline',
@@ -768,7 +792,7 @@ export class CombatEngine {
     const bloodLoss = Math.max(0, 1 - p.maxStamina / 100);
     const strain = Math.min(1, exhaustion * 0.65 + bloodLoss * 0.45);
 
-    p.stamina = Math.max(0, p.stamina - 13 * bs.staminaCostMult);
+    p.stamina = Math.max(0, p.stamina - 16 * bs.staminaCostMult);
     p.exhaustedSwing = emptyLungs;
     if (emptyLungs) {
       this._addFatigue(1.4 * bs.staminaCostMult);
@@ -777,12 +801,16 @@ export class CombatEngine {
       p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
       p.stamina = Math.min(p.stamina, this._breathCap());
     }
-    p.staminaRegenDelay = (0.78 + bloodLoss * 0.30 + (emptyLungs ? 0.22 : 0)) * (this._hasPassive('fury_breath') ? 2.0 : 1.0);
+    p.staminaRegenDelay = 0.86 + bloodLoss * 0.30 + (emptyLungs ? 0.24 : 0);
 
-    // Straight Tsuki thrust: fastest, sharpest line in swordsmanship!
+    // Straight Tsuki thrust: razor-fast punish & riposte finisher (not a blind windup interrupt!)
+    const targetOpen = Boolean(
+      p.counterWindow > 0 ||
+      (this.enemy && (this.enemy.state === 'parried' || this.enemy.state === 'stagger' || this.enemy.state === 'recover'))
+    );
     p.action = 'thrust';
     p.actionT = 0;
-    p.actionDur = (0.24 + strain * 0.14) * (this._hasPassive('glass_edge') ? 0.78 : 1.0) * (emptyLungs ? 1.26 : 1.0);
+    p.actionDur = (0.25 + strain * 0.14) * (this._hasPassive('glass_edge') ? 0.78 : 1.0) * (emptyLungs ? 1.26 : 1.0);
     p.slashAngle = Math.PI * 0.5;
     p.slashPower = (1.05 + p.lungeBoost * 0.4) * (1 - strain * 0.38);
     p.pendingStroke = null;
@@ -791,27 +819,20 @@ export class CombatEngine {
       : { type: 'point', x: window.innerWidth * 0.5, y: window.innerHeight * 0.42 };
     p.slashResolved = false;
 
-    this._impulsePlayerForward(1.65 * (1 - strain * 0.35));
+    const lungeImpulse = targetOpen ? 1.65 : 1.05;
+    this._impulsePlayerForward(lungeImpulse * (1 - strain * 0.35));
     this.cb.onPlayerSwing?.(p.slashPower);
   }
 
   playerDash(strafeDir, forwardDir) {
     if (!this.active || this.finished || this.paused) return;
     const p = this.player;
-    const dashCost = 15 + (this._hasPassive('lead_sandals') ? 10 : 0);
+    const dashCost = 15;
     if (p.dashCooldown > 0 || p.stamina < Math.min(8, dashCost)) return;
 
     p.stamina = Math.max(0, p.stamina - dashCost);
     this._addFatigue(1.3);
     p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.48);
-
-    // Kaze Step: dash cleanly cancels swing / recoil recovery!
-    const hasKaze = this._hasPassive('kaze_step');
-    if (hasKaze && p.action !== 'idle') {
-      p.action = 'idle';
-      p.actionT = 0;
-      p.queuedSlash = null;
-    }
 
     let fwdX, fwdZ;
     if (this.xrMode) {
@@ -828,16 +849,16 @@ export class CombatEngine {
     const rightZ = fwdX;
 
     const bs = this._bladeStats();
-    const speedMult = bs.moveSpeedMult * (this._hasPassive('lead_sandals') ? 0.80 : 1.0);
+    const speedMult = bs.moveSpeedMult;
     const speed = (forwardDir > 0.3 ? 8.2 : 7.0) * speedMult;
     p.vx = (fwdX * forwardDir + rightX * strafeDir) * speed;
     p.vz = (fwdZ * forwardDir + rightZ * strafeDir) * speed;
     p.dashTimer = 0.2;
-    p.dashCooldown = hasKaze ? 0.28 : 0.44;
+    p.dashCooldown = 0.44;
     if (forwardDir > 0.3) {
       p.lungeBoost = 1.0;
     } else {
-      p.invuln = Math.max(p.invuln, hasKaze ? 0.26 : 0.16);
+      p.invuln = Math.max(p.invuln, 0.16);
     }
     this.cb.onDash?.();
   }
@@ -952,14 +973,20 @@ export class CombatEngine {
     const fwdMomentum = Math.max(-0.32, Math.min(0.42, body.fwd * 0.095)) + p.lungeBoost * 0.25;
     const strafeBonus = Math.min(0.16, Math.abs(body.strafe) * 0.04);
 
-    // Curved redirection (e.g., right -> down -> up) converts angular path into leverage
+    // Curved redirection (e.g., right -> down -> up) or clean perpendicular cross-parry redirects heavy steel
+    // off-line instead of absorbing its full mass head-on (real uke-nagashi against Odachi!).
     const bs = this._bladeStats();
     const curveLeverage = isCurvedRedirect ? 0.30 : 0;
     const angleLeverage = cross * 0.42 + oppose * 0.18;
-    const chipBoost = this._hasPassive('chipped_edge') ? 1.10 : 1.0;
 
-    const playerMomentum = (stroke.power * (0.68 + angleLeverage) + fwdMomentum + curveLeverage) * approachBonus * bs.parryLeverage * chipBoost;
-    const enemyMomentum = (atk.weight || 1.0) * (e.state === 'strike' ? 1.12 : 0.94);
+    const rawWeight = atk.weight || 1.0;
+    const cleanRedirect = isCurvedRedirect || cross >= 0.72;
+    const effectiveWeight = (rawWeight > 1.25 && cleanRedirect)
+      ? 1.0 + (rawWeight - 1.0) * 0.12
+      : rawWeight;
+
+    const playerMomentum = (stroke.power * (0.68 + angleLeverage) + fwdMomentum + curveLeverage) * approachBonus * bs.parryLeverage;
+    const enemyMomentum = effectiveWeight * (e.state === 'strike' ? 1.12 : 0.94);
     const clashRatio = playerMomentum / enemyMomentum;
 
     const sharpTiming =
@@ -990,10 +1017,18 @@ export class CombatEngine {
 
     e.attackResolved = true;
     e.state = 'recover';
-    e.stateDur = 0.24;
-    e.stateTimer = 0.24;
+    e.stateDur = bs.parryKnockback ? 0.42 : 0.24;
+    e.stateTimer = e.stateDur;
     e.stateT = 0;
     this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.36);
+
+    if (bs.parryKnockback) {
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      e.vx = (dx / d) * 3.8;
+      e.vz = (dz / d) * 3.8;
+    }
 
     if (bs.zeroParryRecoil || this.xrMode) {
       p.action = 'idle';
@@ -1019,13 +1054,21 @@ export class CombatEngine {
 
     e.attackResolved = true;
     e.state = 'recover';
-    e.stateDur = 0.18;
-    e.stateTimer = 0.18;
+    e.stateDur = bs.parryKnockback ? 0.36 : 0.18;
+    e.stateTimer = e.stateDur;
     e.stateT = 0;
     this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.42);
 
-    // Shove player back a step from the heavy steel clash (resisted by Iron Tsuba, Lead Sandals, or reduced in VR comfort)
-    if (!this._hasPassive('iron_tsuba') && !this._hasPassive('lead_sandals') && !this.xrMode) {
+    if (bs.parryKnockback) {
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      e.vx = (dx / d) * 3.4;
+      e.vz = (dz / d) * 3.4;
+    }
+
+    // Shove player back a step from the heavy steel clash (resisted by Iron Tsuba, or skipped in VR comfort)
+    if (!this._hasPassive('iron_tsuba') && !this.xrMode) {
       this._impulsePlayerForward(-2.8);
     }
     if (bs.zeroParryRecoil || this.xrMode) {
@@ -1048,14 +1091,40 @@ export class CombatEngine {
     const e = target || this.enemy;
     const bs = this._bladeStats();
 
+    const wasHeavy = (e.currentAttack?.weight || 1.0) >= 1.5;
+    const kuzushiBonus = this._hasPassive('kuzushi') ? 0.48 : 0;
+    const bladeStaggerBonus = bs.parryStaggerBonus || 0;
+    const extraStagger = kuzushiBonus + bladeStaggerBonus;
+
     e.attackResolved = true;
     e.state = 'parried';
-    e.stateDur = 0.60;
-    e.stateTimer = 0.60;
+    e.stateDur = (wasHeavy ? 0.76 : 0.60) + extraStagger;
+    e.stateTimer = e.stateDur;
     e.stateT = 0;
     e.comboLeft = 0;
     e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
     this.attackCooldownGlobal = Math.max(this.attackCooldownGlobal, 0.50);
+
+    // Bokken knocks parried rivals back with heavy oak force; steel redirection pulls heavy Odachi into counter range!
+    if (bs.parryKnockback) {
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const knock = d < 2.25 ? 3.8 : 1.8;
+      e.vx = (dx / d) * knock;
+      e.vz = (dz / d) * knock;
+    } else if (wasHeavy) {
+      const dx = p.x - e.x;
+      const dz = p.z - e.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d > 1.95) {
+        e.vx = (dx / d) * 2.1;
+        e.vz = (dz / d) * 2.1;
+      }
+      if (!this.xrMode && d > 2.35) {
+        this._impulsePlayerForward(1.35);
+      }
+    }
 
     if (bs.zeroParryRecoil || this.xrMode) {
       p.action = 'idle';
@@ -1065,7 +1134,7 @@ export class CombatEngine {
       p.actionT = 0;
       p.actionDur = 0.14;
     }
-    p.counterWindow = 0.66;
+    p.counterWindow = (wasHeavy ? 0.80 : 0.66) + extraStagger;
     // Mushin (No-Mind): zero chamber time on next counter-cut + extra breath recovery
     const hasMushin = this._hasPassive('mushin');
     if (hasMushin) {
@@ -1134,8 +1203,12 @@ export class CombatEngine {
     const bs = this._bladeStats();
     const body = this._getPlayerBodyMomentum();
     const fwdMomentum = Math.max(-0.25, Math.min(0.40, body.fwd * 0.09)) + p.lungeBoost * 0.25;
+    const rawWeight = atk.weight || 1.0;
+    const effectiveWeight = (rawWeight > 1.25 && cross >= 0.62)
+      ? 1.0 + (rawWeight - 1.0) * 0.15
+      : rawWeight;
     const playerMomentum = (power * (0.76 + cross * 0.38 + oppose * 0.16) + fwdMomentum) * bs.parryLeverage;
-    const enemyMomentum = (atk.weight || 1.0) * (target.state === 'strike' ? 1.08 : 0.92);
+    const enemyMomentum = effectiveWeight * (target.state === 'strike' ? 1.08 : 0.92);
     const clashRatio = playerMomentum / enemyMomentum;
 
     const sharpTiming =
@@ -1159,7 +1232,7 @@ export class CombatEngine {
     const p = this.player;
     const bs = this._bladeStats();
     const emptyLungs = p.stamina < 10;
-    const costMult = bs.staminaCostMult * (this._hasPassive('chipped_edge') ? 1.18 : 1.0);
+    const costMult = bs.staminaCostMult;
     const cost = (8 + power * 8.5) * costMult;
     p.stamina = Math.max(0, p.stamina - cost);
     p.exhaustedSwing = emptyLungs;
@@ -1168,10 +1241,16 @@ export class CombatEngine {
       p.maxStamina = Math.max(8, p.maxStamina - bs.selfBleedOnSwing);
       p.stamina = Math.min(p.stamina, this._breathCap());
     }
-    p.staminaRegenDelay = 0.62 * (this._hasPassive('fury_breath') ? 2.0 : 1.0);
+    p.staminaRegenDelay = 0.62;
     p.slashAngle = slashAngle;
     p.slashPower = power;
     p.slashCurvature = 0;
+    if (!isThrust && this._hasPassive('swallow_reversal') && p.swallowTimer > 0 && Math.cos(slashAngle - p.swallowAngle) < -0.25) {
+      p.isSwallowCut = true;
+      p.swallowTimer = 0;
+    } else {
+      p.isSwallowCut = false;
+    }
 
     const prevAction = p.action;
     p.action = isThrust ? 'thrust' : 'slash';
@@ -1382,14 +1461,13 @@ export class CombatEngine {
     p.dashCooldown = Math.max(0, p.dashCooldown - dt);
     p.invuln = Math.max(0, p.invuln - dt);
     p.counterWindow = Math.max(0, p.counterWindow - dt);
+    p.swallowTimer = Math.max(0, (p.swallowTimer || 0) - dt);
     p.staminaRegenDelay = Math.max(0, p.staminaRegenDelay - dt);
 
     // Slow, earned stamina recovery when you stop swinging and create space
     if (!this.finished && p.staminaRegenDelay <= 0 && p.action === 'idle') {
       const moving = Math.hypot(mv.x, mv.y) > 0.25;
-      // Blood-Drinker: standing still no longer regenerates breath!
-      const idleRegen = this._hasPassive('blood_drinker') ? 0 : 18.5;
-      const baseRegen = p.guardActive ? 6.0 : moving ? 13.5 : idleRegen;
+      const baseRegen = p.guardActive ? 6.0 : moving ? 13.5 : 18.5;
       // Recovery slows further as you accumulate kills and blood loss
       const longFightDrag = Math.max(0.62, 1 - this.kills * 0.02);
       p.stamina = Math.min(this._breathCap(), p.stamina + dt * baseRegen * longFightDrag);
@@ -1418,8 +1496,7 @@ export class CombatEngine {
       const bs = this._bladeStats();
       const bloodLoss = Math.max(0, 1 - p.maxStamina / 100);
       const exhaustion = Math.max(0, 1 - p.stamina / 40);
-      const sandalPenalty = this._hasPassive('lead_sandals') ? 0.78 : 1.0;
-      const speedMult = (p.guardActive ? 0.58 : 1.0) * bs.moveSpeedMult * sandalPenalty * (1 - bloodLoss * 0.30 - exhaustion * 0.22);
+      const speedMult = (p.guardActive ? 0.58 : 1.0) * bs.moveSpeedMult * (1 - bloodLoss * 0.30 - exhaustion * 0.22);
       const tunnelSlow = this._hasPassive('tunnel_gaze') ? 0.75 : 1.0;
       const fwdSpeed = mv.y > 0 ? 3.7 : 2.75 * tunnelSlow;
       const strafeSpeed = 3.0 * tunnelSlow;
@@ -1654,75 +1731,91 @@ export class CombatEngine {
     }
 
     const exhausted = Boolean(p.exhaustedSwing);
+    const isThrust = p.action === 'thrust';
+    const isSwallow = Boolean(p.isSwallowCut && !isThrust && !exhausted);
+    const isOneCut = Boolean(this._hasPassive('one_cut') && !isThrust && !exhausted);
+    p.isSwallowCut = false;
+    const thrustIntoAttack = isThrust && (e.state === 'windup' || e.state === 'strike');
     const enemyVulnerable =
+      isSwallow ||
+      isOneCut ||
       e.state === 'parried' ||
       e.state === 'stagger' ||
       e.state === 'recover' ||
-      (!exhausted && e.state === 'strike') ||
-      (!exhausted && !e.isRiposteAttack && e.state === 'windup' && e.stateT < 0.42);
+      p.counterWindow > 0 ||
+      (!isThrust && !exhausted && e.state === 'strike') ||
+      (!isThrust && !exhausted && !e.isRiposteAttack && e.state === 'windup' && e.stateT < 0.36);
 
     if (!enemyVulnerable) {
       const covered = this._enemyGuardCovers(p, e);
-      const closeDeadZone = arch.minReach && dist < arch.minReach + 0.14;
+      const closeGuardCutoff = arch.closeGuardDist || (arch.minReach ? arch.minReach + 0.14 : 0);
+      const closeDeadZone = closeGuardCutoff > 0 && dist < closeGuardCutoff;
       const isDuoFight = this._aliveEnemies().length > 1;
       let parryProb;
-      if (this.xrMode && p.action === 'thrust') {
+      if (this.xrMode && isThrust) {
         // In VR, poking an un-staggered rival is ALWAYS deflected off their steel (Tsuki = riposte/punish finisher!)
         parryProb = 1.0;
       } else {
         if (exhausted) {
           // Slashing on empty breath is slow & telegraphed — rivals easily deflect and counter!
           parryProb = 0.95;
-        } else if (p.action === 'thrust') {
-          // Blindly clicking/tapping an approaching enemy gets parried off their guard!
-          parryProb = covered ? 0.90 : 0.72;
+        } else if (isThrust) {
+          // Tsuki is a timed finisher on open/staggered rivals — blind taps into guard or windups get slapped aside!
+          if (thrustIntoAttack) {
+            parryProb = 0.98;
+          } else {
+            parryProb = covered ? 0.96 : 0.88;
+          }
         } else {
           parryProb = covered
             ? Math.min(0.95, 0.56 + diff.blockChance * 0.65)
             : Math.max(0.08, diff.blockChance * 0.42);
         }
-        if (e.repeatCount >= 1) parryProb = Math.min(0.96, parryProb + 0.32 * e.repeatCount);
+        if (e.repeatCount >= 1) parryProb = Math.min(0.99, parryProb + 0.32 * e.repeatCount);
         if (kenseiAdapted) parryProb = Math.min(0.96, parryProb + 0.34);
-        if (!exhausted && p.lungeBoost > 0.45 && p.action !== 'thrust') parryProb *= 0.8;
+        if (!exhausted && p.lungeBoost > 0.45 && !isThrust) parryProb *= 0.8;
         // Deliberate curved cut (e.g., right -> down -> up) hooks around their guard!
         if (!exhausted && Math.abs(p.slashCurvature || 0) >= 0.45 && p.action === 'slash') parryProb *= 0.52;
 
-        // Archetype guard modifier (e.g., Yari spear cannot effectively parry inside its < 2.05m dead zone)
-        const bScale = closeDeadZone ? (arch.blockScaleClose ?? 0.25) : (arch.blockScale ?? 1.0);
-        if (!exhausted) parryProb *= bScale;
+        // Archetype guard modifier (e.g., Odachi / Yari lose guard leverage if you step inside their arc!)
+        const bScale = (closeDeadZone && !isThrust) ? (arch.blockScaleClose ?? 0.25) : (arch.blockScale ?? 1.0);
+        if (!exhausted && !isThrust) parryProb *= bScale;
 
-        // Fury Breath: below 50 stamina (but not completely empty!), desperate cuts tear through guards
-        if (!exhausted && this._hasPassive('fury_breath') && p.stamina < 50) {
-          parryProb *= 0.22;
-        }
-        // In 2v1, individual rivals guard slightly less tightly so decisive cuts can actually thin the pair
-        if (!exhausted && isDuoFight) {
+        // In 2v1, individual rivals guard slightly less tightly against slashes so decisive cuts can thin the pair
+        if (!exhausted && !isThrust && isDuoFight) {
           parryProb *= 0.72;
         }
       }
 
       if (Math.random() < parryProb) {
-        const cleanRead = exhausted || covered || e.repeatCount >= 1 || kenseiAdapted || p.action === 'thrust';
+        const cleanRead = exhausted || covered || e.repeatCount >= 1 || kenseiAdapted || isThrust;
         e.deflectStreak = (e.deflectStreak || 0) + 1;
 
-        e.state = 'deflect';
-        e.stateDur = 0.24;
-        e.stateTimer = e.stateDur;
-        e.stateT = 0;
-        e.currentAttack = null;
-        e.deflectAngle = p.action === 'thrust' ? 0.38 : (p.slashAngle + Math.PI * 0.5);
-        // Punish endless slash-spam: 3rd consecutive deflect OR any exhausted swing ripostes cleanly!
-        const forceRiposte = exhausted || e.deflectStreak >= 3;
-        const riposteChance = (0.32 + diff.aggression * 0.40) * (isDuoFight ? 0.52 : 1.0);
-        e.deflectRiposte = !closeDeadZone && (forceRiposte || (cleanRead && Math.random() < riposteChance));
+        if (!thrustIntoAttack) {
+          e.state = 'deflect';
+          e.stateDur = 0.24;
+          e.stateTimer = e.stateDur;
+          e.stateT = 0;
+          e.currentAttack = null;
+          e.deflectAngle = isThrust ? 0.38 : (p.slashAngle + Math.PI * 0.5);
+          // Punish slash-spam & tap-thrust spam: repeated thrusts or exhausted swings trigger an immediate riposte!
+          const forceRiposte = exhausted || e.deflectStreak >= 3 || (isThrust && (e.repeatCount >= 1 || e.deflectStreak >= 2));
+          const riposteChance = (0.32 + diff.aggression * 0.40) * (isDuoFight ? 0.52 : 1.0);
+          e.deflectRiposte = (!closeDeadZone || isThrust) && (forceRiposte || (cleanRead && Math.random() < riposteChance));
+        }
 
-        // Getting cleanly deflected jars your wrists slightly
-        p.stamina = Math.max(0, p.stamina - 4);
-        p.staminaRegenDelay = Math.max(p.staminaRegenDelay, exhausted ? 0.95 : 0.65);
+        // Getting cleanly deflected jars your wrists slightly (poking into an active swing fails to halt it!)
+        if (!isThrust && this._hasPassive('swallow_reversal')) {
+          p.swallowTimer = 0.92;
+          p.swallowAngle = p.slashAngle;
+        }
+        p.stamina = Math.max(0, p.stamina - (isThrust ? 7 : 4));
+        p.staminaRegenDelay = Math.max(p.staminaRegenDelay, exhausted ? 0.95 : isThrust ? 0.85 : 0.65);
         p.action = 'parryRecoil';
         p.actionT = 0;
-        p.actionDur = exhausted ? 0.22 : 0.16;
+        p.actionDur = exhausted ? 0.22 : isThrust ? 0.24 : 0.16;
         p.queuedSlash = null;
+        p.queuedThrust = null;
         if (exhausted) {
           this._impulsePlayerForward(-1.4);
           this.cb.onCallout?.('息切れ', 'red');
@@ -1739,12 +1832,7 @@ export class CombatEngine {
 
     // Contact made! Vital core = lethal (or 1 boss vital); side glance = non-lethal shallow wound
     const isRiposte = e.state === 'parried' || p.counterWindow > 0;
-    let isVitalStrike = zone === 'vital' || isRiposte || e.wounds >= 1 || bs.grazeLethal;
-    // Defective Chipped Edge: 25% of clean vital strikes fail to bite deeply and only graze!
-    if (isVitalStrike && !isRiposte && !bs.grazeLethal && e.wounds === 0 &&
-        this._hasPassive('chipped_edge') && Math.random() < 0.25) {
-      isVitalStrike = false;
-    }
+    const isVitalStrike = zone === 'vital' || isRiposte || e.wounds >= 1 || bs.grazeLethal;
     p.counterWindow = 0;
     this.stats.hits += 1;
 
@@ -1767,22 +1855,41 @@ export class CombatEngine {
     if (!isVitalStrike) {
       // Side glance — non-lethal shallow cut
       e.wounds += 1;
-      p.bladeBlood = Math.min(1, p.bladeBlood + 0.25);
+      p.bladeBlood = Math.min(1, p.bladeBlood + (bs.nonLethalFirstHit ? 0.08 : 0.25));
       e.state = 'stagger';
-      e.stateDur = 0.32;
-      e.stateTimer = 0.32;
+      e.stateDur = bs.nonLethalFirstHit ? 0.52 : 0.32;
+      e.stateTimer = e.stateDur;
       e.stateT = 0;
       e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
       e.currentAttack = null;
       this.hitStop = 0.032;
       this.cameraShake = 0.26;
-      if (this.runTrace) {
+      if (this.runTrace && !bs.nonLethalFirstHit) {
         this.runTrace.slashes.push({ x: e.x, z: e.z, dirX: cutX, dirZ: cutZ, lethal: false, isBoss: false });
         this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: 0.45, isPlayer: false });
       }
       this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
-      this.cb.onCallout?.('浅手', 'subtle');
+      this.cb.onCallout?.(bs.nonLethalFirstHit ? '打' : '浅手', 'subtle');
       return 'glance';
+    }
+
+    // Bokken (oak sword): first clean hit cracks & staggers heavily without bisecting — second clean hit defeats!
+    if (bs.nonLethalFirstHit && e.wounds === 0) {
+      e.wounds = 1;
+      e.state = 'stagger';
+      e.stateDur = 0.82;
+      e.stateTimer = 0.82;
+      e.stateT = 0;
+      e.parryDir = Math.cos(p.slashAngle) >= 0 ? -1 : 1;
+      e.currentAttack = null;
+      e.comboLeft = 0;
+      e.vx = fwdX * 3.1;
+      e.vz = fwdZ * 3.1;
+      this.hitStop = 0.062;
+      this.cameraShake = 0.54;
+      this.cb.onEnemyHit?.(false, e.x, e.z, fwdX, fwdZ, p.slashAngle, true, e.id, hitPoint);
+      this.cb.onCallout?.(isSwallow ? '燕' : '打', 'gold');
+      return 'crack';
     }
 
     // Multi-vital Boss: break 1 vital, knock back into next phase without bisecting yet!
@@ -1818,10 +1925,8 @@ export class CombatEngine {
     e.state = 'defeated';
     this.kills += 1;
     p.bladeBlood = Math.min(1, p.bladeBlood + 0.55);
-    // Felling a rival restores wound blood (+10% in 2v1 duo, +5% in 1v1; +10% extra with Blood-Drinker)
-    const baseKillHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 10 : 5;
-    const bonusHeal = this._hasPassive('blood_drinker') ? 10 : 0;
-    const killHeal = baseKillHeal + bonusHeal;
+    // Felling a rival restores wound blood (+10% in 2v1 duo, +5% in 1v1)
+    const killHeal = (e.isDuo || this._desiredActiveCount() > 1) ? 10 : 5;
     p.maxStamina = Math.min(100, p.maxStamina + killHeal);
     p.stamina = Math.min(this._breathCap(), p.stamina + killHeal);
     this.hitStop = isRiposte ? 0.075 : 0.055;
@@ -1831,6 +1936,34 @@ export class CombatEngine {
       this.runTrace.blood.push({ x: e.x, z: e.z, dirX: fwdX, dirZ: fwdZ, intensity: e.isBoss ? 1.55 : 1.15, isPlayer: false });
     }
     this.cb.onEnemyHit?.(true, e.x, e.z, fwdX, fwdZ, p.slashAngle, false, e.id, hitPoint);
+    if (isSwallow) {
+      this.cb.onCallout?.('燕', 'gold');
+    }
+
+    // Zanshin (Killing Presence): felling a rival shocks & briefly staggers nearby rivals in 2v1!
+    if (this._hasPassive('zanshin')) {
+      let shocked = false;
+      for (const other of this.enemies) {
+        if (other === e || other.state === 'defeated') continue;
+        const odx = other.x - p.x;
+        const odz = other.z - p.z;
+        const od = Math.hypot(odx, odz) || 1;
+        other.state = 'stagger';
+        other.stateDur = 0.85;
+        other.stateTimer = 0.85;
+        other.stateT = 0;
+        other.currentAttack = null;
+        other.attackResolved = true;
+        other.comboLeft = 0;
+        other.vx = (odx / od) * 2.2;
+        other.vz = (odz / od) * 2.2;
+        shocked = true;
+      }
+      if (shocked) {
+        this.hitStop = Math.max(this.hitStop, 0.085);
+        this.cb.onCallout?.('残心', 'gold');
+      }
+    }
 
     // Wide horizontal cleave can also clip & stagger a second rival standing right inside the arc!
     if (p.action === 'slash' && Math.abs(Math.cos(p.slashAngle)) > 0.55) {
@@ -1886,7 +2019,7 @@ export class CombatEngine {
           if (this.victoryTriggered && !this.finished) this.cb.onVictory?.();
         }, 900);
       } else {
-        const offer = rollBetweenWaveOffer(this.wave, p);
+        const offer = rollBetweenWaveOffer(this.wave, p, this.duoMode);
         this.cb.onWaveClear?.(this.wave, false);
         if (offer && offer.length > 0 && this.cb.onOfferChoices) {
           this.pendingOffer = offer;
@@ -2159,7 +2292,7 @@ export class CombatEngine {
     if (isRiposte) e.deflectStreak = 0;
     e.state = 'windup';
     const bossPhaseScale = e.isBoss && e.bossPhase >= 2 ? (e.bossPhase >= 3 ? 0.88 : 0.93) : 1.0;
-    const tunnelSlow = this._hasPassive('tunnel_gaze') ? 1.14 : 1.0;
+    const tunnelSlow = this._hasPassive('tunnel_gaze') ? 1.22 : 1.0;
     const scale = diff.windupScale * bossPhaseScale * tunnelSlow * (isRiposte ? 0.92 : isCombo ? 0.88 : 1.0);
     e.stateDur = tpl.windup * scale;
     e.stateTimer = e.stateDur;
@@ -2185,7 +2318,10 @@ export class CombatEngine {
 
   _applyPlayerDamage(rawBleed, dirX, dirZ, angleForFall = 0) {
     const p = this.player;
-    const bleed = this._hasPassive('glass_edge') ? Math.round(rawBleed * 1.45) : rawBleed;
+    let bleed = this._hasPassive('glass_edge') ? Math.round(rawBleed * 1.45) : rawBleed;
+    if (this._hasPassive('one_cut')) {
+      bleed = Math.max(bleed, p.maxStamina);
+    }
     p.maxStamina = Math.max(0, p.maxStamina - bleed);
     p.fatigue = Math.min(p.fatigue || 0, Math.max(0, p.maxStamina - 18));
     p.stamina = Math.max(0, Math.min(this._breathCap(), p.stamina - bleed * 1.1));
@@ -2249,13 +2385,11 @@ export class CombatEngine {
           this._triggerPerfectParry(e);
           return;
         }
-        // Heavy weapons (Odachi) shove back a static held guard and tax stamina (resisted by Iron Tsuba / Lead Sandals)
+        // Heavy weapons (Odachi) shove back a static held guard and tax stamina (resisted by Iron Tsuba)
         if ((atk.weight || 1.0) >= 1.5 && !this._hasPassive('iron_tsuba')) {
           p.stamina = Math.max(0, p.stamina - 16);
           p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.75);
-          if (!this._hasPassive('lead_sandals')) {
-            this._impulsePlayerForward(-2.4);
-          }
+          this._impulsePlayerForward(-2.4);
           this.hitStop = 0.05;
           this.cameraShake = 0.58;
           this.cb.onParry?.('heavy');
