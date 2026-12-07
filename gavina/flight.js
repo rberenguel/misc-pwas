@@ -182,14 +182,18 @@ export class FlightEngine {
     // Wing articulation & physical effort
     this.wingL = 0;
     this.wingR = 0;
+    this.wingVelL = 0;
+    this.wingVelR = 0;
     this.retractL = 0;
     this.retractR = 0;
     this.tuck = 0;
     this.flare = 0;
+    this.flapActivity = 0;
     this.flapTimer = 0;
     this.flapDuration = 0.46;
     this.flapStrength = 0;
     this.flapHeave = 0;      // subtle camera vertical pulse per stroke
+    this.waterSprayTimer = 0;
     this.energy = 1.0;       // 1.0 = fresh wings, 0.0 = winded (recovers fast while soaring!)
     this.stallAmount = 0;    // 0..1 aerodynamic stall warning feel
 
@@ -240,14 +244,22 @@ export class FlightEngine {
     input.update(dt, this.pitch);
 
     const flapImpulse = input.consumeFlap();
+    const strokeSound = input.consumeStrokeSound ? input.consumeStrokeSound() : 0;
     const sideKick = input.consumeSideKick();
 
     this.wingL = input.left;
     this.wingR = input.right;
+    this.wingVelL = input.velL || 0;
+    this.wingVelR = input.velR || 0;
     this.retractL = input.retractL || 0;
     this.retractR = input.retractR || 0;
     this.tuck = input.tuck;
     this.flare = input.flare;
+
+    // Continuous downstroke power from thumb sweeps (0..1.35)
+    const continuousDown = ((input.downPowerL || 0) + (input.downPowerR || 0)) * 0.5;
+    const kbActivity = this.flapTimer > 0 ? 1 : 0;
+    this.flapActivity = Math.max(input.flapActivity || 0, kbActivity);
 
     this.waveY = getWaveHeight(this.pos.x, this.pos.z, this.time);
 
@@ -285,22 +297,25 @@ export class FlightEngine {
       const fwdX = -Math.sin(this.yaw);
       const fwdZ = -Math.cos(this.yaw);
 
-      // Launch option 1: Flap cleanly off the perch!
-      if (flapImpulse > 0) {
+      // Launch option 1: Flap (touch downstroke OR Space) cleanly off the perch!
+      if (flapImpulse > 0 || (this.perchTime > 0.25 && continuousDown > 0.32)) {
+        const pwr = Math.max(0.88, flapImpulse, continuousDown);
         this.perched = false;
         this.perchTarget = null;
         this.perchCooldown = 1.6;
         this.pos.x += fwdX * 2.2;
-        this.pos.y += 1.2;
+        this.pos.y += 1.3;
         this.pos.z += fwdZ * 2.2;
         this.speed = 21.5;
         this.airspeed = 21.5;
-        this.pitch = 0.16;
-        this.vy = 6.2;
-        this.flapTimer = this.flapDuration;
-        this.flapStrength = Math.max(0.85, flapImpulse);
+        this.pitch = 0.18;
+        this.vy = 6.5;
+        if (flapImpulse > 0) {
+          this.flapTimer = this.flapDuration;
+          this.flapStrength = pwr;
+        }
         this.flapHeave = 0.25;
-        this.eventQueue.push({ type: 'flap', strength: this.flapStrength, fatigue: 0 });
+        this.eventQueue.push({ type: 'flap', strength: pwr, fatigue: 0 });
         this.eventQueue.push({ type: 'perch_launch', mode: 'flap' });
         return;
       }
@@ -323,65 +338,90 @@ export class FlightEngine {
       return;
     }
 
-    // --- Handle Wingbeat Impulse ---
-    if (flapImpulse > 0) {
-      // Fresh wings give full crisp power; tired wings still work, just noticeably heavier
-      const freshness = 0.42 + 0.58 * Math.sqrt(this.energy);
-      const effectivePower = flapImpulse * freshness;
+    // --- Handle Wingbeats (Desktop Space Discrete + Touch Continuous Downstroke) ---
+    // Fresh wings give full crisp power; tired wings still keep >= 52% power so you're never stranded
+    const freshness = 0.52 + 0.48 * Math.sqrt(this.energy);
 
-      this.flapDuration = 0.42 + (1 - this.energy) * 0.12;
+    if (flapImpulse > 0) {
+      const effectivePower = flapImpulse * freshness;
+      this.flapDuration = 0.42 + (1 - this.energy) * 0.1;
       this.flapTimer = this.flapDuration;
       this.flapStrength = effectivePower;
       this.flapHeave = 0.28 * effectivePower;
       this.flapCount++;
       this.updraftNoFlapClimb = 0;
-
-      // Flapping costs genuine wing effort (~11% per full stroke)
-      this.energy = clamp(this.energy - 0.105 * clamp(flapImpulse, 0.4, 1.2), 0, 1);
+      this.energy = clamp(this.energy - 0.10 * clamp(flapImpulse, 0.4, 1.2), 0, 1);
 
       this.eventQueue.push({
         type: 'flap',
         strength: effectivePower,
         fatigue: 1 - this.energy
       });
+      if (this.flapCount === 1) this._unlock('wingbeat');
 
-      if (this.flapCount === 1) {
-        this._unlock('wingbeat');
-      }
-
-      // Water takeoff: build run speed across swells, then break free into the air!
       if (this.inWater) {
         const fwdX = -Math.sin(this.yaw);
         const fwdZ = -Math.cos(this.yaw);
-        this.speed = Math.min(18, this.speed + 6.8 * effectivePower);
+        this.speed = Math.min(18, this.speed + 7.4 * effectivePower);
         this.vx = fwdX * this.speed;
         this.vz = fwdZ * this.speed;
         this.eventQueue.push({ type: 'water_stroke', x: this.pos.x, y: this.waveY, z: this.pos.z });
-
-        if (this.speed >= 12.2) {
-          this.inWater = false;
-          this.waterTime = 0;
-          this.pos.y = this.waveY + 1.35;
-          this.pitch = 0.2;
-          this.vy = 5.6 + 2.4 * effectivePower;
-          this.eventQueue.push({ type: 'takeoff' });
-        }
       }
+    }
+
+    // Continuous touch downstroke audio, effort drain & camera heave!
+    if (continuousDown > 0.08) {
+      this.updraftNoFlapClimb = 0;
+      this.energy = clamp(this.energy - continuousDown * 0.28 * dt, 0, 1);
+      this.flapHeave = Math.max(this.flapHeave, continuousDown * freshness * 0.22);
+    }
+    if (strokeSound > 0) {
+      this.flapCount++;
+      this.eventQueue.push({
+        type: 'flap',
+        strength: strokeSound * freshness,
+        fatigue: 1 - this.energy
+      });
+      if (this.flapCount === 1) this._unlock('wingbeat');
     }
 
     if (this.flapTimer > 0) {
       this.flapTimer = Math.max(0, this.flapTimer - dt);
     }
 
-    // --- Bobbing / Taxiing on Ocean Swells ---
+    // --- Bobbing / Taxiing on Ocean Swells (Reliable Takeoff at Any Rhythm!) ---
     if (this.inWater) {
       this.waterTime += dt;
-      // Gently steer on water with L/R wings
+      this.waterSprayTimer = Math.max(0, this.waterSprayTimer - dt);
+
       const wingDiff = this.wingR - this.wingL;
       this.yaw += (wingDiff * 1.15 - sideKick * 0.9) * dt;
 
-      // Water drag slows you down between strokes so you must rhythmically flap to take off
-      this.speed += (1.6 - this.speed) * (1 - Math.exp(-1.55 * dt));
+      // Continuous downstroke pushes strongly across the swells!
+      if (continuousDown > 0.08) {
+        this.speed = Math.min(18, this.speed + continuousDown * freshness * 19.5 * dt);
+        if (this.waterSprayTimer <= 0 && continuousDown > 0.28) {
+          this.waterSprayTimer = 0.22;
+          this.eventQueue.push({ type: 'water_stroke', x: this.pos.x, y: this.waveY, z: this.pos.z });
+        }
+      }
+
+      // Gentle water drag so momentum carries smoothly across upstrokes between wingbeats!
+      this.speed += (1.6 - this.speed) * (1 - Math.exp(-0.52 * dt));
+
+      // Liftoff cleanly once run speed builds (~2 comfortable strokes!)
+      if (this.speed >= 10.6) {
+        this.inWater = false;
+        this.waterTime = 0;
+        this.pos.y = this.waveY + 1.55;
+        this.speed = Math.max(16.8, this.speed + 5.2);
+        this.airspeed = this.speed;
+        this.pitch = 0.22;
+        this.vy = 7.4;
+        this.eventQueue.push({ type: 'takeoff' });
+        return;
+      }
+
       const fwdX = -Math.sin(this.yaw);
       const fwdZ = -Math.cos(this.yaw);
       this.vx = fwdX * this.speed;
@@ -390,11 +430,12 @@ export class FlightEngine {
       this.pos.z += this.vz * dt;
       this.waveY = getWaveHeight(this.pos.x, this.pos.z, this.time);
       this.pos.y = this.waveY + 0.32 + Math.sin(this.time * 3.4) * 0.08;
-      this.pitch += (0.12 - this.pitch) * (1 - Math.exp(-4.0 * dt));
+      this.pitch += (0.14 - this.pitch) * (1 - Math.exp(-4.0 * dt));
       this.roll += (wingDiff * 0.16 - this.roll) * (1 - Math.exp(-5.0 * dt));
 
-      // Resting on the waves recovers wing stamina rapidly
-      this.energy = clamp(this.energy + dt * 0.32, 0, 1);
+      if (continuousDown < 0.08) {
+        this.energy = clamp(this.energy + dt * 0.34, 0, 1);
+      }
       this.flow = Math.max(0, this.flow - dt * 0.22);
       this.skimming = false;
       this.skimStreak = 0;
@@ -407,51 +448,54 @@ export class FlightEngine {
 
     // --- 1. Roll, Differential Wing Retraction & Coordinated Carve ---
     const wingDiff = this.wingR - this.wingL; // [-2..2]
-    const retractDiff = this.retractL - this.retractR; // pinching left wing inward drops left lift -> bank left!
+    const retractDiff = this.retractL - this.retractR;
     const tuckSteerDamp = 1 - 0.3 * this.tuck;
-    const maxRoll = 1.26; // ~72 deg crisp bank
+    const maxRoll = 1.26;
     const rollTarget = clamp((wingDiff * 0.78 + retractDiff * 0.85) * tuckSteerDamp, -maxRoll, maxRoll);
     this.roll += (rollTarget - this.roll) * (1 - Math.exp(-7.4 * dt));
 
-    // Aerodynamic turn authority scales with airspeed; single-wing stroke adds crisp pivot
     const turnAuthority = clamp(this.airspeed / 20, 0.45, 1.5);
     const yawRate = Math.sin(this.roll) * 1.55 * turnAuthority - sideKick * 0.95;
     this.yaw += yawRate * dt;
 
-    // --- 2. Pitch Control & Natural Aerodynamic Stall ---
+    // --- 2. Pitch Control (Decoupled During Active Flapping So Up/Down Never Cancel!) ---
     const avgWing = (this.wingL + this.wingR) * 0.5;
-    // Gentle nose-down glide trim; tucking/pinching wings pitches aggressively into a stoop
-    let pitchTarget = -0.055;
-    pitchTarget += avgWing * 0.36;
+    const steadyWeight = clamp(1 - this.flapActivity * 1.2, 0, 1);
+
+    // While flapping: hold clean positive climbing/cruising attitude regardless of thumb Y!
+    // While holding steady: full direct thumb-height pitch trim, flare, & dive-tuck.
+    let pitchTarget = -0.055 * steadyWeight + this.flapActivity * 0.14;
+    pitchTarget += avgWing * 0.36 * steadyWeight;
     pitchTarget -= this.tuck * 0.92;
 
-    // Flaring pulls nose steeply up ONLY when you have airspeed authority
     const flareAuthority = clamp((this.airspeed - 11) / 22, 0.15, 1.2);
     pitchTarget += this.flare * 0.76 * flareAuthority;
 
-    // Steep banking naturally drops nose slightly unless pulling back or flapping
-    pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.15;
+    pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.14 * steadyWeight;
 
-    // Flap stroke momentarily pitches nose upward for climbing punch
+    // Active wingbeats lift the nose gently into the climb
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
-      pitchTarget += Math.sin(u * Math.PI) * 0.22 * this.flapStrength;
+      pitchTarget += Math.sin(u * Math.PI) * 0.16 * this.flapStrength;
+    }
+    if (continuousDown > 0.1) {
+      pitchTarget += continuousDown * freshness * 0.12;
     }
 
-    // True aerodynamic stall below ~15 m/s airspeed!
+    // True aerodynamic stall below ~15 m/s airspeed (less nose-drop while actively flapping out of stall!)
     const STALL_SPEED = 15.0;
     const stallTarget = clamp((STALL_SPEED - this.airspeed) / 6.0, 0, 1);
     this.stallAmount += (stallTarget - this.stallAmount) * (1 - Math.exp(-6.0 * dt));
 
-    if (this.stallAmount > 0.05) {
-      pitchTarget = Math.min(pitchTarget, 0.04 - this.stallAmount * 0.65);
+    if (this.stallAmount > 0.05 && this.flapActivity < 0.35) {
+      pitchTarget = Math.min(pitchTarget, 0.04 - this.stallAmount * 0.62);
     }
 
     pitchTarget = clamp(pitchTarget, -1.16, 0.86);
     const pitchRate = this.flare > 0.35 ? 5.8 : 4.8;
     this.pitch += (pitchTarget - this.pitch) * (1 - Math.exp(-pitchRate * dt));
 
-    // --- 3. True Airspeed, Lift (v^2), Drag & Honest Energy Decay ---
+    // --- 3. True Airspeed, Lift (v^2), Drag & Continuous/Discrete Wingbeat Power ---
     const GRAVITY = 15.8;
     const avgRetract = (this.retractL + this.retractR) * 0.5;
     const foldAmount = Math.max(this.tuck, avgRetract);
@@ -469,8 +513,6 @@ export class FlightEngine {
     const targetAirspeed = Math.max(5.5, this.speed + headwind * 0.42);
     this.airspeed += (targetAirspeed - this.airspeed) * (1 - Math.exp(-6.0 * dt));
 
-    // Honest parasitic drag > shallow gravity trim in neutral glide -> you steadily bleed energy
-    // in dead air unless you flap, pinch-dive, or find updrafts! Pinching cuts drag by ~75%!
     const cdParasitic = 0.022 * (0.11 + 0.89 * wingSpread) + this.flare * 0.044;
     const parasiticDrag = cdParasitic * this.airspeed * this.airspeed * 0.165;
 
@@ -479,16 +521,23 @@ export class FlightEngine {
 
     const gravityAlongPath = -GRAVITY * Math.sin(this.pitch);
 
-    // Visceral Wingbeat Thrust & Direct Climb Lift (strongest at takeoff/cruise, tapers past ~25 m/s)
+    // Combined Wingbeat Thrust & Climb Lift (both desktop Space & continuous touch downstroke!)
+    const thrustEff = clamp(1.28 - (this.airspeed - 12) / 16, 0.14, 1.38);
+    const liftEff = clamp(1.28 - (this.airspeed - 12) / 30, 0.28, 1.38);
+
     let flapThrust = 0;
     let flapLift = 0;
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
       const env = u < 0.62 ? Math.sin((u / 0.62) * Math.PI) : 0;
-      const thrustEff = clamp(1.25 - (this.airspeed - 12) / 16, 0.12, 1.35);
-      const liftEff = clamp(1.25 - (this.airspeed - 12) / 30, 0.25, 1.35);
-      flapThrust = env * this.flapStrength * 28.0 * thrustEff;
-      flapLift = env * this.flapStrength * 23.0 * liftEff;
+      flapThrust += env * this.flapStrength * 28.0 * thrustEff;
+      flapLift += env * this.flapStrength * 23.0 * liftEff;
+    }
+    if (continuousDown > 0.04) {
+      // Direct continuous downstroke thrust & climb lift — upstroke gives 0 penalty!
+      const pwr = continuousDown * freshness;
+      flapThrust += pwr * 28.0 * thrustEff;
+      flapLift += pwr * 17.5 * liftEff;
     }
 
     const wakeDraft = slipstream && slipstream.strength > 0 ? slipstream.strength : 0;
@@ -570,9 +619,9 @@ export class FlightEngine {
     this.draftStrength += (updraftLift - this.draftStrength) * (1 - Math.exp(-5.0 * dt));
     this.inUpdraft = this.draftStrength > 2.2;
 
-    // Wing stamina recovers quickly whenever NOT flapping — fastest when soaring in updrafts or slipstream!
-    if (this.flapTimer <= 0) {
-      const soarBonus = (this.inUpdraft || this.skimming || this.inSlipstream) ? 0.27 : 0.13;
+    // Wing stamina recovers quickly whenever NOT actively flapping — fastest when soaring in updrafts or slipstream!
+    if (this.flapTimer <= 0 && continuousDown < 0.08) {
+      const soarBonus = (this.inUpdraft || this.skimming || this.inSlipstream) ? 0.27 : 0.14;
       this.energy = clamp(this.energy + soarBonus * dt, 0, 1);
     }
 

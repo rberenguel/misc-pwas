@@ -4,9 +4,17 @@
  * Left half of landscape screen  -> left wing
  * Right half of landscape screen -> right wing
  *
- * - Vertical (Y): wing angle (tilt L/R to bank, sweep down to flap, lift high to flare)
- * - Horizontal inward pinch (X toward center): retract / fold wings tight for a speed dive!
- *   Pinching just one thumb inward shortens that wing for a razor-sharp falcon tuck-bank.
+ * Key design fix (no up/down cancellation!):
+ * - Pushing thumbs DOWN (vel < 0) generates direct, continuous flapping power
+ *   every frame (downPowerL / downPowerR). Lifting thumbs UP feathers the wings
+ *   cleanly with zero braking and zero downward pitch cancellation!
+ * - While actively flapping (flapActivity > 0), vertical thumb motion goes into
+ *   flapping thrust/lift instead of pitching into dives or slamming airbrake flare.
+ * - Holding thumbs STEADY engages pose controls:
+ *     hold high  -> flare / pull-up swoop
+ *     hold level -> cruise glide
+ *     tilt L/R   -> bank & carve (works both while gliding and while flapping!)
+ *     pinch inward toward center -> retract/shorten wings into a speed dive!
  */
 
 function clamp(v, lo, hi) {
@@ -30,9 +38,16 @@ export class WingInput {
     this.retractL = 0;
     this.retractR = 0;
 
-    // Vertical velocity of each wing (units/sec, negative = moving down)
+    // Smoothed vertical velocity (units/sec, negative = pushing wing DOWN)
     this.velL = 0;
     this.velR = 0;
+
+    // Continuous downstroke power (0..1 per wing) & active-flapping envelope (0..1)
+    this.downPowerL = 0;
+    this.downPowerR = 0;
+    this.flapActivity = 0;    // 1 while actively pumping wings, decays smoothly when holding steady
+    this.downstrokeAudioCooldown = 0;
+    this.pendingStrokeSound = 0;
 
     // Active pointer tracking (left/right half)
     this.leftPointerId = null;
@@ -40,28 +55,19 @@ export class WingInput {
     this.leftActive = false;
     this.rightActive = false;
 
-    // Peak & trough tracking for natural rhythmic flapping anywhere on the rail
-    this.peakL = 0;
-    this.peakR = 0;
-    this.troughL = 0;
-    this.troughR = 0;
-    this.lastDownStrokeL = -10;
-    this.lastDownStrokeR = -10;
-    this.lastFlapTime = -10;
-    this.strokeArmedL = true;
-    this.strokeArmedR = true;
-
-    // Tuck (pinch inward or hold low) & flare
+    // Pose outputs (suppressed cleanly while actively flapping!)
+    this.highHoldTime = 0;
     this.lowHoldTime = 0;
     this.tuck = 0;
     this.flare = 0;
 
-    // Consumed per-frame flap events
+    // Discrete flap pulse (for desktop Space key) & single-wing steering torque
     this.pendingFlap = 0;
     this.pendingSideKick = 0;
 
     // Keyboard state for desktop play/testing
     this.keys = new Set();
+    this.lastKbFlapTime = -10;
     this.hasTouched = false;
     this.time = 0;
 
@@ -76,7 +82,11 @@ export class WingInput {
       this.leftActive = false;
       this.rightActive = false;
       this.keys.clear();
+      this.highHoldTime = 0;
       this.lowHoldTime = 0;
+      this.downPowerL = 0;
+      this.downPowerR = 0;
+      this.flapActivity = 0;
     }
   }
 
@@ -95,12 +105,12 @@ export class WingInput {
   _clientXToRetract(clientX, isLeft) {
     const w = Math.max(1, window.innerWidth);
     const nx = clientX / w;
-    // Outer ergonomic thumb zones (<= 17% left, >= 83% right) = full open wingspan (0).
-    // Sliding / pinching inward toward center (42% left, 58% right) = fully folded wing (1).
+    // Outer ergonomic thumb zones (<= 18% left, >= 82% right) = full wingspan (0).
+    // Sliding / pinching inward toward center (42% left, 58% right) = folded speed dive (1).
     if (isLeft) {
-      return clamp((nx - 0.17) / (0.42 - 0.17), 0, 1);
+      return clamp((nx - 0.18) / (0.42 - 0.18), 0, 1);
     }
-    return clamp((0.83 - nx) / (0.83 - 0.58), 0, 1);
+    return clamp((0.82 - nx) / (0.82 - 0.58), 0, 1);
   }
 
   _bindEvents() {
@@ -118,18 +128,17 @@ export class WingInput {
         this.leftPointerId = e.pointerId;
         this.leftActive = true;
         this.leftTarget = val;
+        // Snap left close to touch point so touching down doesn't create a fake velocity spike
+        this.left = val;
+        this.velL = 0;
         this.retractLTarget = ret;
-        this.peakL = Math.max(val, 0.08);
-        this.troughL = val;
-        this.strokeArmedL = true;
       } else if (!isLeft && this.rightPointerId === null) {
         this.rightPointerId = e.pointerId;
         this.rightActive = true;
         this.rightTarget = val;
+        this.right = val;
+        this.velR = 0;
         this.retractRTarget = ret;
-        this.peakR = Math.max(val, 0.08);
-        this.troughR = val;
-        this.strokeArmedR = true;
       }
     };
 
@@ -137,18 +146,12 @@ export class WingInput {
       if (!this.enabled) return;
       if (e.pointerId === this.leftPointerId) {
         e.preventDefault();
-        const val = this._clientYToWing(e.clientY);
-        this.leftTarget = val;
+        this.leftTarget = this._clientYToWing(e.clientY);
         this.retractLTarget = this._clientXToRetract(e.clientX, true);
-        if (val > this.peakL) this.peakL = val;
-        if (val < this.troughL) this.troughL = val;
       } else if (e.pointerId === this.rightPointerId) {
         e.preventDefault();
-        const val = this._clientYToWing(e.clientY);
-        this.rightTarget = val;
+        this.rightTarget = this._clientYToWing(e.clientY);
         this.retractRTarget = this._clientXToRetract(e.clientX, false);
-        if (val > this.peakR) this.peakR = val;
-        if (val < this.troughR) this.troughR = val;
       }
     };
 
@@ -183,7 +186,7 @@ export class WingInput {
         e.preventDefault();
       }
       if (code === 'Space' && !e.repeat) {
-        this._triggerFlap(1.0);
+        this._triggerKbFlap(1.0);
       }
       this.keys.add(code);
     });
@@ -193,18 +196,24 @@ export class WingInput {
     });
   }
 
-  _triggerFlap(strength) {
-    const dtSince = this.time - this.lastFlapTime;
-    if (dtSince < 0.22) return;
-    const rhythm = dtSince < 0.36 ? 0.65 : dtSince > 0.48 ? 1.08 : 0.92;
-    this.pendingFlap = Math.max(this.pendingFlap, clamp(strength * rhythm, 0.4, 1.2));
-    this.lastFlapTime = this.time;
+  _triggerKbFlap(strength) {
+    const dtSince = this.time - this.lastKbFlapTime;
+    if (dtSince < 0.24) return;
+    this.pendingFlap = Math.max(this.pendingFlap, clamp(strength, 0.5, 1.15));
+    this.flapActivity = 1.0;
+    this.lastKbFlapTime = this.time;
   }
 
   consumeFlap() {
     const f = this.pendingFlap;
     this.pendingFlap = 0;
     return f;
+  }
+
+  consumeStrokeSound() {
+    const s = this.pendingStrokeSound;
+    this.pendingStrokeSound = 0;
+    return s;
   }
 
   consumeSideKick() {
@@ -215,6 +224,7 @@ export class WingInput {
 
   update(dt, currentPitch = 0) {
     this.time += dt;
+    this.downstrokeAudioCooldown = Math.max(0, this.downstrokeAudioCooldown - dt);
 
     let kbL = null;
     let kbR = null;
@@ -222,19 +232,20 @@ export class WingInput {
     let kbRetR = null;
     const k = this.keys;
 
-    // Holding Space pumps rhythmic flaps on desktop
-    if (k.has('Space') && (this.time - this.lastFlapTime) >= 0.44) {
-      this._triggerFlap(0.95);
+    // Holding Space pumps steady rhythmic flaps on desktop
+    if (k.has('Space') && (this.time - this.lastKbFlapTime) >= 0.44) {
+      this._triggerKbFlap(0.95);
     }
 
-    // Shift = full inward pinch wing retraction (speed dive!)
+    // Shift = full inward pinch wing retraction (speed dive)
     const kbPinch = k.has('ShiftLeft') || k.has('ShiftRight');
     if (kbPinch) {
       kbRetL = 1.0;
       kbRetR = 1.0;
     }
 
-    if (k.has('KeyF') || k.has('KeyE')) {
+    const kbFlare = k.has('KeyF') || k.has('KeyE');
+    if (kbFlare) {
       kbL = 0.92;
       kbR = 0.92;
     } else {
@@ -265,96 +276,101 @@ export class WingInput {
       if (usedR) kbR = clamp(r, -1, 1);
     }
 
+    const hasL = this.leftActive || kbL !== null;
+    const hasR = this.rightActive || kbR !== null;
     const desiredL = this.leftActive ? this.leftTarget : (kbL !== null ? kbL : 0);
     const desiredR = this.rightActive ? this.rightTarget : (kbR !== null ? kbR : 0);
     const desiredRetL = this.leftActive ? this.retractLTarget : (kbRetL !== null ? kbRetL : 0);
     const desiredRetR = this.rightActive ? this.retractRTarget : (kbRetR !== null ? kbRetR : 0);
 
-    const rateL = (this.leftActive || kbL !== null) ? 15 : 4.2;
-    const rateR = (this.rightActive || kbR !== null) ? 15 : 4.2;
+    // Snappy tracking while touching so thumb strokes feel immediate & physical
+    const rateL = hasL ? 22 : 4.5;
+    const rateR = hasR ? 22 : 4.5;
 
     const prevL = this.left;
     const prevR = this.right;
 
     this.left += (desiredL - this.left) * (1 - Math.exp(-rateL * dt));
     this.right += (desiredR - this.right) * (1 - Math.exp(-rateR * dt));
-    this.retractL += (desiredRetL - this.retractL) * (1 - Math.exp(-11 * dt));
-    this.retractR += (desiredRetR - this.retractR) * (1 - Math.exp(-11 * dt));
+    this.retractL += (desiredRetL - this.retractL) * (1 - Math.exp(-12 * dt));
+    this.retractR += (desiredRetR - this.retractR) * (1 - Math.exp(-12 * dt));
 
-    const instVelL = (this.left - prevL) / Math.max(0.004, dt);
-    const instVelR = (this.right - prevR) / Math.max(0.004, dt);
-    this.velL += (instVelL - this.velL) * (1 - Math.exp(-16 * dt));
-    this.velR += (instVelR - this.velR) * (1 - Math.exp(-16 * dt));
+    // Only measure active user-driven vertical velocity (releasing thumbs back to 0 must NOT trigger flaps!)
+    const instVelL = hasL ? (this.left - prevL) / Math.max(0.004, dt) : 0;
+    const instVelR = hasR ? (this.right - prevR) / Math.max(0.004, dt) : 0;
+    this.velL += (instVelL - this.velL) * (1 - Math.exp(-18 * dt));
+    this.velR += (instVelR - this.velR) * (1 - Math.exp(-18 * dt));
 
-    // Re-arm downstroke whenever thumb lifts >= 0.16 above trough
-    if (!this.strokeArmedL && this.left - this.troughL > 0.16 && this.velL > 0.2) {
-      this.strokeArmedL = true;
-      this.peakL = this.left;
-    }
-    if (!this.strokeArmedR && this.right - this.troughR > 0.16 && this.velR > 0.2) {
-      this.strokeArmedR = true;
-      this.peakR = this.right;
-    }
-    if (this.strokeArmedL && this.left > this.peakL) this.peakL = this.left;
-    if (this.strokeArmedR && this.right > this.peakR) this.peakR = this.right;
+    // --- Continuous Aerodynamic Downstroke Power! ---
+    // Pushing a spread wing DOWN (vel < -0.25) generates direct, continuous thrust & lift.
+    // Lifting a wing UP (vel > 0) is a clean feathered recovery stroke (0 power, 0 penalty!).
+    const spreadL = clamp(1 - this.retractL * 1.15, 0, 1);
+    const spreadR = clamp(1 - this.retractR * 1.15, 0, 1);
 
-    // Downstroke flaps only fire when wings aren't heavily folded/retracted
-    const dropL = this.peakL - this.left;
-    const dropR = this.peakR - this.right;
-    const hasL = this.leftActive || kbL !== null;
-    const hasR = this.rightActive || kbR !== null;
+    const rawDownL = hasL ? clamp((-this.velL - 0.22) / 2.2, 0, 1.35) * spreadL : 0;
+    const rawDownR = hasR ? clamp((-this.velR - 0.22) / 2.2, 0, 1.35) * spreadR : 0;
 
-    if (hasL && this.retractL < 0.6 && this.strokeArmedL && this.velL < -1.1 && dropL > 0.2) {
-      this.strokeArmedL = false;
-      this.lastDownStrokeL = this.time;
-      this.troughL = this.left;
-      this.peakL = this.left;
-      if (this.time - this.lastDownStrokeR < 0.22) {
-        const amp = clamp((dropL + dropR) * 0.78, 0.5, 1.18);
-        this._triggerFlap(amp);
-      } else if (!hasR || this.velR > -0.35) {
-        this.pendingSideKick = clamp(this.pendingSideKick + 0.65, -1, 1);
-      }
+    // Slight smooth sustain so each downstroke feels full-bodied and meaty
+    this.downPowerL += (rawDownL - this.downPowerL) * (1 - Math.exp(-(rawDownL > this.downPowerL ? 26 : 9) * dt));
+    this.downPowerR += (rawDownR - this.downPowerR) * (1 - Math.exp(-(rawDownR > this.downPowerR ? 26 : 9) * dt));
+
+    // Any active vertical wing pumping raises flapActivity (prevents up/down from triggering flare/dive!)
+    const vertMotion = (hasL ? Math.abs(this.velL) : 0) + (hasR ? Math.abs(this.velR) : 0);
+    const activeDown = this.downPowerL + this.downPowerR;
+    if (activeDown > 0.22 || vertMotion > 1.15) {
+      this.flapActivity = clamp(this.flapActivity + dt * 7.5, 0, 1);
+    } else {
+      this.flapActivity = Math.max(0, this.flapActivity - dt * 2.1);
     }
 
-    if (hasR && this.retractR < 0.6 && this.strokeArmedR && this.velR < -1.1 && dropR > 0.2) {
-      this.strokeArmedR = false;
-      this.lastDownStrokeR = this.time;
-      this.troughR = this.right;
-      this.peakR = this.right;
-      if (this.time - this.lastDownStrokeL < 0.22) {
-        const amp = clamp((dropL + dropR) * 0.78, 0.5, 1.18);
-        this._triggerFlap(amp);
-      } else if (!hasL || this.velL > -0.35) {
-        this.pendingSideKick = clamp(this.pendingSideKick - 0.65, -1, 1);
-      }
+    // Trigger natural feathered wingbeat audio whoosh on crisp downstroke onset
+    if (activeDown > 0.42 && this.downstrokeAudioCooldown <= 0) {
+      this.pendingStrokeSound = clamp(activeDown * 0.65, 0.45, 1.15);
+      this.downstrokeAudioCooldown = 0.34;
     }
 
-    // Tuck / Speed Dive: driven primarily by pinching BOTH thumbs inward (retractL + retractR),
-    // with secondary support for holding both thumbs low!
+    // Asymmetric single-wing downstroke adds crisp yaw pivot (rowing through air!)
+    const strokeDiff = this.downPowerL - this.downPowerR;
+    if (Math.abs(strokeDiff) > 0.35) {
+      this.pendingSideKick = clamp(strokeDiff * 0.7, -1, 1);
+    }
+
+    // --- Steady-Pose Detection (Tuck & Flare) ---
+    // Holding thumbs steady for a beat enters Flare (high) or Dive-Tuck (low).
+    // Pinching thumbs INWARD (retractL/retractR) works INSTANTLY anytime for a speed dive!
     const avgRetract = (this.retractL + this.retractR) * 0.5;
     const avgY = (this.left + this.right) * 0.5;
     const symY = 1 - clamp(Math.abs(this.left - this.right) * 0.75, 0, 1);
-    const holdingLow = this.left < -0.52 && this.right < -0.52;
+    const isSteady = this.flapActivity < 0.28 && vertMotion < 0.85;
 
+    const holdingLow = hasL && hasR && this.left < -0.5 && this.right < -0.5 && isSteady;
     if (holdingLow) {
       this.lowHoldTime += dt;
     } else {
       this.lowHoldTime = Math.max(0, this.lowHoldTime - dt * 5.0);
     }
 
-    const lowTuck = holdingLow && (this.lowHoldTime > 0.2 || currentPitch < -0.3)
+    const lowTuck = (this.lowHoldTime > 0.26 || (holdingLow && currentPitch < -0.35))
       ? clamp((-avgY - 0.48) / 0.45, 0, 0.75) * (0.65 + 0.35 * symY)
       : 0;
 
+    // Inward thumb pinch immediately retracts wings into a speed dive
     const tuckTarget = clamp(Math.max(avgRetract, lowTuck), 0, 1);
-    this.tuck += (tuckTarget - this.tuck) * (1 - Math.exp(-8.5 * dt));
+    this.tuck += (tuckTarget - this.tuck) * (1 - Math.exp(-9.0 * dt));
 
-    // Flare: both wings raised high while spread wide (not pinched inward)
+    // Holding both spread thumbs HIGH & STEADY engages Flare (never fires during flap upstrokes!)
+    const holdingHigh = (kbFlare || (hasL && hasR && this.left > 0.36 && this.right > 0.36 && isSteady));
+    if (holdingHigh) {
+      this.highHoldTime += dt;
+    } else {
+      this.highHoldTime = Math.max(0, this.highHoldTime - dt * 6.0);
+    }
+
     const spreadGate = clamp(1 - avgRetract * 1.4, 0, 1);
-    const flareTarget = (this.left > 0.3 && this.right > 0.3)
-      ? clamp((avgY - 0.3) / 0.58, 0, 1) * (0.6 + 0.4 * symY) * spreadGate
+    const flareReady = kbFlare || this.highHoldTime > 0.16;
+    const flareTarget = (holdingHigh && flareReady)
+      ? clamp((avgY - 0.32) / 0.58, 0, 1) * (0.65 + 0.35 * symY) * spreadGate
       : 0;
-    this.flare += (flareTarget - this.flare) * (1 - Math.exp(-7.5 * dt));
+    this.flare += (flareTarget - this.flare) * (1 - Math.exp(-8.5 * dt));
   }
 }

@@ -2076,8 +2076,14 @@ export class GavinaScene {
       const foldL = Math.max(flight.retractL || 0, flight.tuck * 0.9);
       const foldR = Math.max(flight.retractR || 0, flight.tuck * 0.9);
 
-      const lAngle = -flight.wingL * 0.42 - flapInner - idleFlex + stallBuffet;
-      const rAngle = flight.wingR * 0.42 + flapInner + idleFlex - stallBuffet;
+      // Direct 1:1 thumb-to-wing articulation (0.68 rad range) + velocity-lagged outer primary whip!
+      const velL = Math.max(-4, Math.min(4, flight.wingVelL || 0));
+      const velR = Math.max(-4, Math.min(4, flight.wingVelR || 0));
+      const lAngle = -flight.wingL * 0.68 - flapInner - idleFlex + stallBuffet;
+      const rAngle = flight.wingR * 0.68 + flapInner + idleFlex - stallBuffet;
+      // Outer wingtip trails behind vertical wing velocity like real flexible gull feathers!
+      const whipL = velL * 0.14;
+      const whipR = -velR * 0.14;
 
       // Physically retract/shorten & sweep each wing independently as thumbs pinch inward!
       this.leftWingRig.innerPivot.scale.set(1 - foldL * 0.34, 1, 1);
@@ -2093,7 +2099,7 @@ export class GavinaScene {
       this.leftWingRig.outerPivot.rotation.set(
         0,
         foldL * 0.68 - flight.flare * 0.12,
-        -flapOuter * 0.55 + flight.wingL * 0.18 - foldL * 0.34
+        -flapOuter * 0.55 + whipL + flight.wingL * 0.16 - foldL * 0.34
       );
 
       this.rightWingRig.innerPivot.rotation.set(
@@ -2104,7 +2110,7 @@ export class GavinaScene {
       this.rightWingRig.outerPivot.rotation.set(
         0,
         -(foldR * 0.68 - flight.flare * 0.12),
-        flapOuter * 0.55 - flight.wingR * 0.18 + foldR * 0.34
+        flapOuter * 0.55 + whipR - flight.wingR * 0.16 + foldR * 0.34
       );
 
       this.tailPivot.rotation.x = -flight.flare * 0.45 + flight.tuck * 0.18;
