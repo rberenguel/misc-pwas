@@ -317,24 +317,52 @@ body.theme-dark .takeoff-hint {
   transform: translate(1px, 1px);
 }
 
-/* Breakthrough Journal (in pause menu) */
-.breakthrough-list {
+/* Persistent Flight Log (shown in pause menu & returning title screen) */
+.flight-log {
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--ink-faint);
   display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.log-stats {
+  display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: 6px 14px;
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.log-stats.subtle {
+  font-size: 0.68rem;
+  color: var(--ink-soft);
+}
+
+.log-stats strong {
+  font-weight: 600;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
 }
 
 .bt-chip {
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  padding: 3px 8px;
+  display: inline-block;
+  white-space: nowrap;
+  font-size: 0.65rem;
+  letter-spacing: 0.07em;
+  padding: 2px 7px;
   border: 1px solid var(--ink-faint);
   color: var(--ink-soft);
-  opacity: 0.55;
+  opacity: 0.52;
 }
 
 .bt-chip.unlocked {
@@ -343,6 +371,35 @@ body.theme-dark .takeoff-hint {
   background: rgba(255, 255, 255, 0.72);
   opacity: 1;
   font-weight: 500;
+}
+
+.bt-chip.biome.unlocked {
+  background: rgba(61, 100, 117, 0.14);
+}
+
+.log-foot {
+  display: flex;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.text-btn {
+  background: none;
+  border: none;
+  padding: 2px 6px;
+  font-family: inherit;
+  font-size: 0.65rem;
+  letter-spacing: 0.12em;
+  text-transform: lowercase;
+  color: var(--ink-soft);
+  cursor: pointer;
+  opacity: 0.65;
+}
+
+.text-btn:hover,
+.text-btn.armed {
+  opacity: 1;
+  color: #a83226;
 }
 
 /* Palette Picker */

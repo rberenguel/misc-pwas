@@ -6,11 +6,14 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Gavina" />
-  <meta name="theme-color" content="#ede8dc" />
+  <meta name="theme-color" content="#ede6d6" />
   <title>Gavina</title>
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./favicon.ico" sizes="any" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./icon.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="./icon.png" />
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
     {
@@ -30,7 +33,7 @@
   <!-- iOS Require Install gate (shown only in non-standalone iOS Safari) -->
   <div id="install-overlay" class="overlay hidden" aria-label="Install Gavina">
     <div class="sheet-card install-card">
-      <img src="./icon.svg" alt="Gavina" class="install-icon" />
+      <img src="./icon.png" alt="Gavina" class="install-icon" />
       <h1>GAVINA</h1>
       <p class="sheet-copy">Install to your Home Screen for full-screen landscape flight without browser bars.</p>
       <div class="install-steps">
@@ -83,7 +86,7 @@
           <div class="gesture-pill"><strong>glide</strong><span>hold level</span></div>
           <div class="gesture-pill"><strong>carve</strong><span>tilt L / R</span></div>
           <div class="gesture-pill"><strong>flap</strong><span>sweep down</span></div>
-          <div class="gesture-pill"><strong>stoop</strong><span>hold low</span></div>
+          <div class="gesture-pill"><strong>stoop</strong><span>pinch inward</span></div>
           <div class="gesture-pill"><strong>flare</strong><span>lift high</span></div>
         </div>
 
@@ -92,8 +95,16 @@
           <button id="btn-reset" class="secondary-btn hidden" type="button">RELAUNCH</button>
         </div>
 
-        <!-- Subtle Breakthrough Journal (shown in pause menu once flying) -->
-        <div id="breakthrough-list" class="breakthrough-list hidden"></div>
+        <!-- Persistent Flight Log (records, lifetime totals, biomes, & discoveries) -->
+        <div id="flight-log" class="flight-log hidden">
+          <div id="log-records" class="log-stats"></div>
+          <div id="log-totals" class="log-stats subtle"></div>
+          <div id="biome-list" class="chip-row"></div>
+          <div id="breakthrough-list" class="chip-row"></div>
+          <div class="log-foot">
+            <button id="btn-clear-log" class="text-btn" type="button">clear log</button>
+          </div>
+        </div>
 
         <!-- Sky palette selector (shown in pause menu) -->
         <div id="palette-bar" class="palette-bar hidden">

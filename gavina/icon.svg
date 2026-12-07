@@ -1,12 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#ede8dc"/>
-  <circle cx="256" cy="212" r="126" fill="#e6b87d" stroke="#181c22" stroke-width="10"/>
-  <path d="M0 356 Q128 326 256 356 T512 356 L512 512 L0 512 Z" fill="#466c7c"/>
-  <path d="M0 356 Q128 326 256 356 T512 356" fill="none" stroke="#181c22" stroke-width="10"/>
-  <path d="M0 416 Q128 392 256 416 T512 416" fill="none" stroke="#f6f3ea" stroke-width="8" opacity="0.85"/>
-  <!-- Stylized cel/ink seagull silhouette -->
-  <path d="M74 218 C132 152 204 166 256 226 C308 166 380 152 438 218 C384 196 318 206 256 262 C194 206 128 196 74 218 Z"
-        fill="#faf8f2" stroke="#181c22" stroke-width="12" stroke-linejoin="round"/>
-  <path d="M74 218 C100 190 124 180 144 178 L128 202 Z" fill="#181c22"/>
-  <path d="M438 218 C412 190 388 180 368 178 L384 202 Z" fill="#181c22"/>
+  <!-- Alba cel/ink sky -->
+  <rect width="512" height="512" fill="#ede6d6"/>
+  <rect width="512" height="230" fill="#a8c1d1" opacity="0.45"/>
+
+  <!-- Graphic oversized cel sun halo & disc -->
+  <circle cx="256" cy="218" r="168" fill="#f3d8b0" opacity="0.65"/>
+  <circle cx="256" cy="218" r="122" fill="#eb9f5b" stroke="#181c22" stroke-width="10"/>
+
+  <!-- Distant cel sea-stack & arch silhouette -->
+  <path d="M58 352 L74 282 L114 276 L132 352 Z" fill="#cfc6b4" stroke="#181c22" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M366 352 L380 286 L432 282 L448 352 L420 352 L416 314 L394 314 L390 352 Z" fill="#cfc6b4" stroke="#181c22" stroke-width="8" stroke-linejoin="round"/>
+
+  <!-- Stylized cel ocean & crisp white wave ribbons -->
+  <path d="M0 348 Q128 326 256 348 T512 348 L512 512 L0 512 Z" fill="#355b6d"/>
+  <path d="M0 398 Q128 378 256 398 T512 398 L512 512 L0 512 Z" fill="#274757"/>
+  <path d="M0 348 Q128 326 256 348 T512 348" fill="none" stroke="#181c22" stroke-width="10"/>
+  <path d="M36 392 Q140 374 244 392" fill="none" stroke="#f6f3ea" stroke-width="9" stroke-linecap="round"/>
+  <path d="M276 446 Q378 430 476 446" fill="none" stroke="#f6f3ea" stroke-width="8" stroke-linecap="round" opacity="0.85"/>
+
+  <!-- Bold cel/ink gull banking cleanly across the sun disc -->
+  <path d="M54 222 C126 138 202 154 256 226 C310 154 386 138 458 222 C398 196 326 208 256 274 C186 208 114 196 54 222 Z"
+        fill="#faf8f2" stroke="#181c22" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Stark charcoal primary wingtips -->
+  <path d="M54 222 C86 184 118 168 148 166 L126 204 C98 205 74 212 54 222 Z"
+        fill="#1c2129" stroke="#181c22" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M458 222 C426 184 394 168 364 166 L386 204 C414 205 438 212 458 222 Z"
+        fill="#1c2129" stroke="#181c22" stroke-width="8" stroke-linejoin="round"/>
 </svg>

@@ -1,13 +1,19 @@
-const CACHE_NAME = 'gavina-v2';
+const CACHE_NAME = 'gavina-v7';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './manifest.json',
+  './favicon.ico',
   './icon.svg',
+  './icon-192.png',
+  './icon.png',
   './app.js',
+  './storage.js',
   './input.js',
   './flight.js',
+  './elder.js',
+  './marine.js',
   './scene.js',
   './audio.js'
 ];
@@ -32,19 +38,17 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin === self.location.origin) {
+    // Network-first so updates land immediately when online, with seamless offline cache fallback
     event.respondWith(
-      caches.match(event.request).then((cached) => {
-        const fetched = fetch(event.request)
-          .then((res) => {
-            if (res && res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-            }
-            return res;
-          })
-          .catch(() => cached);
-        return cached || fetched;
-      })
+      fetch(event.request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request))
     );
   }
 });

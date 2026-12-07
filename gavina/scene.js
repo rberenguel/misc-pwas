@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { getWaveHeight } from './flight.js';
+import { getWaveHeight, WIND } from './flight.js';
+import { MarineLife } from './marine.js';
 
 export const PALETTES = [
   {
@@ -294,15 +295,32 @@ export class GavinaScene {
     this._buildSkyDome();
     this._buildOcean();
     this._buildGull();
+    this._buildWaterShadow();
+    this._buildElderRig();
     this._buildRibbons();
     this._buildSprayPool();
+    this._buildWindStreaks();
     this._buildCloudDeck();
     this._buildFlock();
+
+    // Living ocean actors (surfacing whales, leaping dolphins, shimmering fish boils)
+    this.marine = new MarineLife(this.scene, this.toonGrad, this.outlineMat, this.edgeMat, this.foamRingMat);
 
     // Chunked procedural coastal archipelago
     this.chunkSize = 230;
     this.chunks = new Map();
-    this.worldQuery = { obstacles: [], arches: [], updrafts: [] };
+    this.worldQuery = {
+      obstacles: [],
+      arches: [],
+      updrafts: [],
+      ridges: [],
+      perches: [],
+      bells: [],
+      streamers: [],
+      fishBoils: [],
+      whales: []
+    };
+    this.staticUpdrafts = [];
     this.lastChunkX = null;
     this.lastChunkZ = null;
 
@@ -702,6 +720,148 @@ export class GavinaScene {
     this.scene.add(this.ribbonR.mesh);
   }
 
+  _buildWaterShadow() {
+    // Crisp dark gull silhouette projected straight down onto ocean swells for height perception
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0.9);
+    shape.lineTo(0.28, 0.22);
+    shape.lineTo(2.8, -0.05);
+    shape.lineTo(2.4, -0.45);
+    shape.lineTo(0.25, -0.35);
+    shape.lineTo(0.32, -1.05);
+    shape.lineTo(-0.32, -1.05);
+    shape.lineTo(-0.25, -0.35);
+    shape.lineTo(-2.4, -0.45);
+    shape.lineTo(-2.8, -0.05);
+    shape.lineTo(-0.28, 0.22);
+    shape.closePath();
+
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      color: 0x0b121c,
+      transparent: true,
+      opacity: 0.4,
+      depthWrite: false
+    });
+    this.waterShadow = new THREE.Mesh(geo, this.shadowMat);
+    this.waterShadow.frustumCulled = false;
+    this.scene.add(this.waterShadow);
+  }
+
+  _buildWindStreaks() {
+    // Subtle 3D cel wind dashes drifting in prevailing wind & rising inside updrafts
+    const count = 64;
+    this.windBox = 110;
+    this.windHeight = 68;
+    const geo = new THREE.BoxGeometry(0.06, 0.06, 1.0);
+    this.windStreakMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false
+    });
+    this.windMesh = new THREE.InstancedMesh(geo, this.windStreakMat, count);
+    this.windMesh.frustumCulled = false;
+    this.windParticles = [];
+    this.windDummy = new THREE.Object3D();
+
+    for (let i = 0; i < count; i++) {
+      this.windParticles.push({
+        x: (Math.random() - 0.5) * this.windBox,
+        y: (Math.random() - 0.5) * this.windHeight,
+        z: (Math.random() - 0.5) * this.windBox,
+        len: 1.8 + Math.random() * 2.8,
+        speedMul: 0.8 + Math.random() * 0.5
+      });
+    }
+    this.scene.add(this.windMesh);
+  }
+
+  _buildElderRig() {
+    // The Elder Gull: slightly larger, warm ivory & vermilion-gold primary feathers, long golden ribbon
+    this.elderGroup = new THREE.Group();
+    this.elderGroup.rotation.order = 'YXZ';
+    this.elderGroup.scale.setScalar(1.22);
+
+    const ivoryMat = new THREE.MeshToonMaterial({
+      color: 0xfff8e8,
+      gradientMap: this.toonGrad,
+      flatShading: true
+    });
+    const goldTipMat = new THREE.MeshToonMaterial({
+      color: 0xd96b2b,
+      gradientMap: this.toonGrad,
+      flatShading: true
+    });
+    const crestMat = new THREE.MeshToonMaterial({
+      color: 0xf4bd4f,
+      gradientMap: this.toonGrad,
+      flatShading: true
+    });
+
+    const bodyGeo = new THREE.OctahedronGeometry(0.42, 1);
+    bodyGeo.scale(0.82, 0.62, 2.45);
+    const body = new THREE.Mesh(bodyGeo, ivoryMat);
+    this._addInkOutline(body, 1.08);
+    this.elderGroup.add(body);
+
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24, 0), ivoryMat);
+    head.position.set(0, 0.08, -0.98);
+    this._addInkOutline(head, 1.1);
+    this.elderGroup.add(head);
+
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.45, 4).rotateX(-Math.PI / 2), crestMat);
+    beak.position.set(0, 0.05, -1.32);
+    this._addInkOutline(beak, 1.14);
+    this.elderGroup.add(beak);
+
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.05, 0.72), goldTipMat);
+    tail.position.set(0, 0.02, 1.02);
+    this._addInkOutline(tail, 1.08);
+    this.elderGroup.add(tail);
+
+    const makeElderWing = (side) => {
+      const innerPivot = new THREE.Group();
+      innerPivot.position.set(side * 0.14, 0.06, -0.2);
+      const inner = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.07, 0.66), ivoryMat);
+      inner.position.set(side * 0.81, 0, 0.04);
+      this._addInkOutline(inner, 1.06);
+      innerPivot.add(inner);
+
+      const outerPivot = new THREE.Group();
+      outerPivot.position.set(side * 1.62, 0, 0.1);
+      const outer = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.055, 0.48), goldTipMat);
+      outer.position.set(side * 0.76, 0, 0.12);
+      this._addInkOutline(outer, 1.08);
+      outerPivot.add(outer);
+
+      const tip = new THREE.Object3D();
+      tip.position.set(side * 1.52, 0, 0.28);
+      outerPivot.add(tip);
+
+      innerPivot.add(outerPivot);
+      this.elderGroup.add(innerPivot);
+      return { innerPivot, outerPivot, tip };
+    };
+
+    this.elderWingL = makeElderWing(-1);
+    this.elderWingR = makeElderWing(1);
+    this.elderTailMarker = new THREE.Object3D();
+    this.elderTailMarker.position.set(0, 0.02, 1.35);
+    this.elderGroup.add(this.elderTailMarker);
+
+    this.scene.add(this.elderGroup);
+
+    // Long unmistakable golden slipstream ribbon streaming across the horizon
+    this.elderMainRibbon = new WingRibbon(78, 0.75, 0xf2b94b);
+    this.elderRibbonL = new WingRibbon(44, 0.2, 0xffe49e);
+    this.elderRibbonR = new WingRibbon(44, 0.2, 0xffe49e);
+    this.scene.add(this.elderMainRibbon.mesh);
+    this.scene.add(this.elderRibbonL.mesh);
+    this.scene.add(this.elderRibbonR.mesh);
+  }
+
   _buildSprayPool() {
     const count = 90;
     const geo = new THREE.OctahedronGeometry(0.24, 0);
@@ -883,8 +1043,8 @@ export class GavinaScene {
       rTop: rTop * 1.06
     });
 
-    // Windward ridge lift envelope alongside taller sea stacks
-    if (height > 26) {
+    // Windward ridge lift envelope alongside taller sea stacks + summit perch
+    if (height > 24) {
       chunkData.updrafts.push({
         x: x + rBottom * 0.75,
         z: z + rBottom * 0.45,
@@ -892,6 +1052,14 @@ export class GavinaScene {
         bottomY: 2,
         topY: height + 26,
         strength: 6.5
+      });
+      chunkData.perches.push({
+        id: `stack_${Math.round(x)}_${Math.round(z)}`,
+        x,
+        y: height - 2.6,
+        z,
+        radius: Math.max(2.5, rTop * 0.85),
+        label: 'sea stack'
       });
     }
   }
@@ -1056,25 +1224,468 @@ export class GavinaScene {
     lh.add(cap);
 
     group.add(lh);
+
+    // Perchable lighthouse lantern finial!
+    chunkData.perches.push({
+      id: `lh_${Math.round(x)}_${Math.round(z)}`,
+      x,
+      y: baseH - 3.5 + 19.35,
+      z,
+      radius: 2.6,
+      label: 'lighthouse'
+    });
+  }
+
+  _createBellBuoy(group, x, z, id, chunkData) {
+    // Weathered iron & vermilion floating sea bell buoy (graze close to ring!)
+    const buoy = new THREE.Group();
+    buoy.position.set(x, 0.5, z);
+
+    const redMat = new THREE.MeshToonMaterial({ color: 0xc24334, gradientMap: this.toonGrad, flatShading: true });
+    const ironMat = new THREE.MeshToonMaterial({ color: 0x2c333d, gradientMap: this.toonGrad, flatShading: true });
+    const brassMat = new THREE.MeshToonMaterial({ color: 0xe6b44c, gradientMap: this.toonGrad, flatShading: true });
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.8, 1.9, 8), redMat);
+    base.position.y = 0.6;
+    this._addRockEdges(base);
+    buoy.add(base);
+
+    // 4-leg iron bell tower frame
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 5.4, 0.2), ironMat);
+      leg.position.set(Math.cos(a) * 1.15, 3.9, Math.sin(a) * 1.15);
+      leg.rotation.z = Math.cos(a) * 0.16;
+      leg.rotation.x = -Math.sin(a) * 0.16;
+      buoy.add(leg);
+    }
+
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.5, 8), redMat);
+    crown.position.y = 6.5;
+    this._addRockEdges(crown);
+    buoy.add(crown);
+
+    // Hanging brass sea bell inside lattice
+    const bellMesh = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.4, 8), brassMat);
+    bellMesh.position.y = 4.6;
+    this._addRockEdges(bellMesh);
+    buoy.add(bellMesh);
+
+    const collar = new THREE.Mesh(new THREE.RingGeometry(2.9, 4.1, 12).rotateX(-Math.PI / 2), this.foamRingMat);
+    collar.position.y = 0.12;
+    buoy.add(collar);
+
+    // Expanding acoustic ring shown when grazed!
+    const pulseMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const pulseRing = new THREE.Mesh(new THREE.RingGeometry(3.2, 4.2, 18).rotateX(-Math.PI / 2), pulseMat);
+    pulseRing.position.y = 0.55;
+    buoy.add(pulseRing);
+
+    group.add(buoy);
+    const record = {
+      id,
+      x,
+      z,
+      mesh: buoy,
+      bellMesh,
+      pulseRing,
+      pulseMat,
+      ringTimer: 0,
+      phase: x * 0.13 + z * 0.09
+    };
+    chunkData.bells.push(record);
+    chunkData.perches.push({
+      id: `perch_${id}`,
+      x,
+      y: 7.2,
+      z,
+      radius: 2.0,
+      label: 'bell buoy',
+      getPos: (t) => ({
+        x,
+        y: getWaveHeight(x, z, t) + 7.25,
+        z
+      })
+    });
+  }
+
+  _createArchStreamers(group, x, y, z, yaw, halfSpan, id, chunkData) {
+    // Festive weathered cloth pennants draped across an arch opening (ruffle wildly when grazed!)
+    const holder = new THREE.Group();
+    holder.position.set(x, y, z);
+    holder.rotation.y = yaw;
+
+    const colors = [0xe8b24c, 0xc94a3a, 0xfaf6ec, 0x3b6e82];
+    const flags = [];
+    const flagGeo = new THREE.ConeGeometry(0.68, 1.65, 3);
+    flagGeo.rotateX(Math.PI);
+
+    const count = 9;
+    for (let i = 0; i < count; i++) {
+      const u = (i + 1) / (count + 1); // 0..1 across span
+      const lx = (u - 0.5) * halfSpan * 1.92;
+      const sag = -Math.sin(u * Math.PI) * 3.2;
+      const mat = new THREE.MeshToonMaterial({
+        color: colors[i % colors.length],
+        gradientMap: this.toonGrad,
+        flatShading: true
+      });
+      const flag = new THREE.Mesh(flagGeo, mat);
+      flag.position.set(lx, sag - 0.7, 0);
+      holder.add(flag);
+      flags.push({ mesh: flag, phase: i * 0.7 });
+    }
+
+    // Thin catenary rope
+    const ropePts = [];
+    for (let i = 0; i <= 10; i++) {
+      const u = i / 10;
+      ropePts.push(new THREE.Vector3((u - 0.5) * halfSpan * 2.05, -Math.sin(u * Math.PI) * 3.2, 0));
+    }
+    const ropeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ropePts), 14, 0.08, 3, false);
+    holder.add(new THREE.Mesh(ropeGeo, this.outlineMat));
+
+    group.add(holder);
+    chunkData.streamers.push({
+      id,
+      x,
+      y: y - 2.2,
+      z,
+      radius: halfSpan + 1.5,
+      flags,
+      ruffle: 0
+    });
+  }
+
+  _createShipwreck(group, x, z, yaw, chunkData) {
+    // Rust Reef biome: tilted cel/ink freighter hull + broken perchable mast jutting from white surf!
+    const wreck = new THREE.Group();
+    wreck.position.set(x, 0, z);
+    wreck.rotation.y = yaw;
+
+    const rustMat = new THREE.MeshToonMaterial({ color: 0x8f4634, gradientMap: this.toonGrad, flatShading: true });
+    const hullDarkMat = new THREE.MeshToonMaterial({ color: 0x383d46, gradientMap: this.toonGrad, flatShading: true });
+    const deckMat = new THREE.MeshToonMaterial({ color: 0xc9bfa8, gradientMap: this.toonGrad, flatShading: true });
+
+    // Listing broken hull tilted into the sea
+    const hullPivot = new THREE.Group();
+    hullPivot.rotation.set(0.24, 0, 0.28);
+
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(11.5, 9.5, 36), rustMat);
+    hull.position.set(0, 2.2, 0);
+    this._addRockEdges(hull);
+    hullPivot.add(hull);
+
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(8.5, 7.5, 9.2), deckMat);
+    bridge.position.set(0, 9.8, 7.5);
+    this._addRockEdges(bridge);
+    hullPivot.add(bridge);
+
+    const funnel = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 6.2, 7), hullDarkMat);
+    funnel.position.set(0, 15.2, 8.2);
+    this._addRockEdges(funnel);
+    hullPivot.add(funnel);
+
+    // Tall broken crane mast (tricky perch!)
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.55, 22, 6), hullDarkMat);
+    mast.position.set(0, 14.5, -8.5);
+    this._addRockEdges(mast);
+    hullPivot.add(mast);
+
+    const mastTip = new THREE.Object3D();
+    mastTip.position.set(0, 25.8, -8.5);
+    hullPivot.add(mastTip);
+
+    wreck.add(hullPivot);
+
+    // Wide churning reef foam ring
+    const foam = new THREE.Mesh(new THREE.RingGeometry(15, 21, 14).rotateX(-Math.PI / 2), this.foamRingMat);
+    foam.position.y = 0.35;
+    wreck.add(foam);
+
+    group.add(wreck);
+    wreck.updateMatrixWorld(true);
+    const tipWorld = new THREE.Vector3();
+    mastTip.getWorldPosition(tipWorld);
+
+    chunkData.obstacles.push({
+      x,
+      z,
+      bottomY: -4,
+      topY: 16,
+      rBottom: 15,
+      rTop: 10
+    });
+    chunkData.perches.push({
+      id: `wreck_mast_${Math.round(x)}_${Math.round(z)}`,
+      x: tipWorld.x,
+      y: tipWorld.y,
+      z: tipWorld.z,
+      radius: 2.5,
+      label: 'shipwreck mast'
+    });
+  }
+
+  _createCloudSpire(group, x, z, chunkData) {
+    // Macro landmark visible from >1km away: a 152m monumental cel stone needle piercing ABOVE the cloud deck!
+    const height = 154;
+    const rBottom = 30;
+    const rTop = 7.5;
+    const geo = new THREE.CylinderGeometry(rTop, rBottom, height, 7, 7);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const ang = Math.atan2(vz, vx);
+      const stepShelf = 1 + Math.sin(vy * 0.09) * 0.08 + Math.cos(ang * 3 + vy * 0.05) * 0.12;
+      pos.setX(i, vx * stepShelf);
+      pos.setZ(i, vz * stepShelf);
+    }
+    geo.computeVertexNormals();
+
+    const spire = new THREE.Mesh(geo, this.rockMat);
+    spire.position.set(x, height * 0.5 - 4, z);
+    this._addRockEdges(spire);
+    group.add(spire);
+
+    // Dramatic wide surf collar
+    const collar = new THREE.Mesh(new THREE.RingGeometry(rBottom * 0.96, rBottom * 1.35, 14).rotateX(-Math.PI / 2), this.foamRingMat);
+    collar.position.set(x, 0.5, z);
+    group.add(collar);
+
+    // Massive spiral wind updraft wrapping the Cloud Spire so you can climb all the way above the clouds!
+    this._createThermalColumn(group, x, z, 42, height + 24, chunkData);
+
+    // Serene crown flock of 6 gulls wheeling peacefully around the summit above the clouds!
+    const crownPivot = new THREE.Group();
+    crownPivot.position.set(x, height + 2, z);
+    const gullMat = new THREE.MeshBasicMaterial({ color: 0xfaf8f2 });
+    const miniGeo = new THREE.BoxGeometry(2.1, 0.08, 0.48);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const g = new THREE.Mesh(miniGeo, gullMat);
+      g.position.set(Math.cos(a) * (18 + (i % 2) * 6), (i % 3) * 3.5, Math.sin(a) * (18 + (i % 2) * 6));
+      g.rotation.y = -a;
+      crownPivot.add(g);
+    }
+    group.add(crownPivot);
+    chunkData.thermals.push(crownPivot); // reuses gentle rotation update!
+
+    chunkData.obstacles.push({
+      x,
+      z,
+      bottomY: -4,
+      topY: height - 4,
+      rBottom: rBottom * 1.05,
+      rTop: rTop * 1.05
+    });
+    chunkData.perches.push({
+      id: 'cloud_spire_summit',
+      x,
+      y: height - 3.4,
+      z,
+      radius: rTop + 1.5,
+      isCloudSpire: true,
+      label: 'Cloud Spire'
+    });
+  }
+
+  getBiomeAt(x, z) {
+    const cx = Math.round(x / this.chunkSize);
+    const cz = Math.round(z / this.chunkSize);
+    return this._getBiome(cx, cz);
+  }
+
+  _getBiome(cx, cz) {
+    if (cx === 0 && cz === 0) return 'shoals';
+    if (cx === -1 && cz === -2) return 'cloud_spire';
+    // Smooth macro-regions using low-frequency chunk coordinates (2x2+ chunk blocks)
+    const rx = Math.floor(cx / 2);
+    const rz = Math.floor(cz / 2);
+    const v = hash2D(rx, rz, 77);
+    if (v < 0.28) return 'cathedral';
+    if (v < 0.52) return 'rust_reef';
+    if (v < 0.72) return 'whale_sea';
+    return 'shoals';
+  }
+
+  _createCliffRidge(group, x, z, halfLen, height, chunkData) {
+    // Elongated headland cliff aligned crosswise to coastal WIND so windward face lifts strongly!
+    const windwardNx = -WIND.dirX; // faces INTO oncoming wind
+    const windwardNz = -WIND.dirZ;
+    const tx = -windwardNz;
+    const tz = windwardNx;
+    const yaw = Math.atan2(tx, tz);
+    const halfThick = 11;
+
+    const geo = new THREE.BoxGeometry(halfThick * 2, height, halfLen * 2, 3, 4, 6);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const topFrac = (vy + height * 0.5) / height;
+      const taper = 1 - topFrac * 0.36;
+      const endFrac = Math.abs(vz) / halfLen;
+      const crag = 1 + Math.sin(vz * 0.09 + vy * 0.11) * 0.14;
+      pos.setX(i, vx * taper * crag);
+      pos.setY(i, vy - endFrac * endFrac * height * 0.22);
+    }
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, this.rockMat);
+    mesh.position.set(x, height * 0.5 - 3, z);
+    mesh.rotation.y = yaw;
+    this._addRockEdges(mesh);
+    group.add(mesh);
+
+    // Subtle rising white wind-wisps hugging the windward cliff face so you can read ridge lift
+    const wispGroup = new THREE.Group();
+    for (let s = -1; s <= 1; s++) {
+      const pts = [];
+      for (let i = 0; i <= 10; i++) {
+        const u = i / 10;
+        const along = s * halfLen * 0.45 + Math.sin(u * 4 + s) * 3;
+        const out = halfThick + 6 + (1 - u) * 7;
+        pts.push(new THREE.Vector3(
+          x + tx * along + windwardNx * out,
+          4 + u * (height + 16),
+          z + tz * along + windwardNz * out
+        ));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tube = new THREE.TubeGeometry(curve, 18, 0.09, 3, false);
+      wispGroup.add(new THREE.Mesh(tube, this.thermalLineMat));
+    }
+    group.add(wispGroup);
+
+    chunkData.ridges.push({
+      x,
+      z,
+      topY: height - 3,
+      halfLen,
+      halfThick,
+      nx: windwardNx,
+      nz: windwardNz,
+      tx,
+      tz
+    });
+  }
+
+  _createFishingBoat(group, x, z, yaw, chunkData) {
+    // Chapter 1 JLS coastal trawler bobbing on swells with circling white gulls overhead
+    const boatGroup = new THREE.Group();
+    boatGroup.position.set(x, 0.5, z);
+    boatGroup.rotation.y = yaw;
+
+    const hullMat = new THREE.MeshToonMaterial({ color: 0x6b3e2e, gradientMap: this.toonGrad, flatShading: true });
+    const cabinMat = new THREE.MeshToonMaterial({ color: 0xf4efe4, gradientMap: this.toonGrad, flatShading: true });
+    const gullMat = new THREE.MeshBasicMaterial({ color: 0xfaf8f2 });
+
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.2, 14.5), hullMat);
+    hull.position.y = 0.6;
+    this._addRockEdges(hull);
+    boatGroup.add(hull);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.0, 4.4), cabinMat);
+    cabin.position.set(0, 2.9, -1.8);
+    this._addRockEdges(cabin);
+    boatGroup.add(cabin);
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, 8.5, 5), this.outlineMat);
+    mast.position.set(0, 5.4, 2.4);
+    boatGroup.add(mast);
+
+    const wake = new THREE.Mesh(new THREE.RingGeometry(7.2, 9.0, 12).rotateX(-Math.PI / 2), this.foamRingMat);
+    wake.position.y = 0.1;
+    boatGroup.add(wake);
+
+    // 3 distant coastal gulls wheeling lazily over the trawler
+    const gullsPivot = new THREE.Group();
+    gullsPivot.position.y = 14;
+    const miniGeo = new THREE.BoxGeometry(1.9, 0.08, 0.45);
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const g = new THREE.Mesh(miniGeo, gullMat);
+      g.position.set(Math.cos(a) * (10 + i * 3), i * 2.5, Math.sin(a) * (10 + i * 3));
+      g.rotation.y = -a;
+      gullsPivot.add(g);
+    }
+    boatGroup.add(gullsPivot);
+
+    group.add(boatGroup);
+    chunkData.boats.push({ mesh: boatGroup, gulls: gullsPivot, x, z, phase: x * 0.07 });
+    chunkData.obstacles.push({
+      x,
+      z,
+      bottomY: -2,
+      topY: 9.2,
+      rBottom: 7.5,
+      rTop: 5.5
+    });
+    // Perchable rocking trawler mast!
+    chunkData.perches.push({
+      id: `boat_mast_${Math.round(x)}_${Math.round(z)}`,
+      x,
+      y: 10.6,
+      z,
+      radius: 2.2,
+      label: 'trawler mast',
+      getPos: (t) => {
+        const wy = getWaveHeight(x, z, t);
+        const mx = Math.sin(yaw) * 2.4;
+        const mz = Math.cos(yaw) * 2.4;
+        return { x: x + mx, y: wy + 10.4, z: z + mz };
+      }
+    });
   }
 
   _buildChunk(cx, cz) {
     const group = new THREE.Group();
     const ox = cx * this.chunkSize;
     const oz = cz * this.chunkSize;
-    const chunkData = { group, obstacles: [], arches: [], updrafts: [], thermals: [] };
+    const biome = this._getBiome(cx, cz);
+    const chunkData = {
+      group,
+      biome,
+      obstacles: [],
+      arches: [],
+      updrafts: [],
+      thermals: [],
+      ridges: [],
+      boats: [],
+      perches: [],
+      bells: [],
+      streamers: []
+    };
 
     if (cx === 0 && cz === 0) {
-      // Opening hero coastal vista: inviting sea arch straight ahead + flanking stacks + thermal + distant lighthouse
+      // Opening hero coastal vista: sea arch with cloth pennants, bell buoy, cliff ridge, trawler, lighthouse
       this._createSeaArch(group, 0, -68, 0.08, 15.5, 29, 'hero-arch', chunkData);
-      this._createSeaStack(group, -62, -48, 22, 9, 48, 0.25, chunkData);
+      this._createArchStreamers(group, 0, 21.5, -68, 0.08, 15.5, 'hero-streamers', chunkData);
+      this._createBellBuoy(group, 22, -108, 'hero-bell', chunkData);
+      this._createCliffRidge(group, -82, -112, 42, 44, chunkData);
+      this._createSeaStack(group, -62, -38, 20, 8.5, 44, 0.25, chunkData);
       this._createSeaStack(group, 68, -94, 24, 11, 56, 0.72, chunkData);
       this._createThermalColumn(group, -46, -12, 22, 118, chunkData);
       this._createThermalColumn(group, 48, -118, 24, 126, chunkData);
+      this._createFishingBoat(group, 96, -42, 0.55, chunkData);
       this._createLighthouse(group, 92, -162, 28, chunkData);
+    } else if (biome === 'cloud_spire') {
+      // The Cloud Spire sanctuary: monumental 154m stone needle piercing through the clouds!
+      this._createCloudSpire(group, ox, oz, chunkData);
+      this._createSeaArch(group, ox + 68, oz + 54, 0.7, 16, 32, 'spire-arch', chunkData);
+      this._createArchStreamers(group, ox + 68, 24.5, oz + 54, 0.7, 16, 'spire-streamers', chunkData);
+      this._createBellBuoy(group, ox - 64, oz + 62, 'spire-bell', chunkData);
     } else {
       const rng = makeRng(cx, cz);
-      const stackCount = 2 + Math.floor(rng() * 3);
       const placed = [];
 
       const farEnough = (px, pz, minD) => {
@@ -1084,46 +1695,131 @@ export class GavinaScene {
         return true;
       };
 
-      // Sea arch (~50% of chunks)
-      if (rng() < 0.52) {
-        const ax = ox + (rng() - 0.5) * this.chunkSize * 0.55;
-        const az = oz + (rng() - 0.5) * this.chunkSize * 0.55;
-        const yaw = rng() * Math.PI;
-        const halfSpan = 13 + rng() * 6;
-        const height = 24 + rng() * 14;
-        this._createSeaArch(group, ax, az, yaw, halfSpan, height, `arch_${cx}_${cz}`, chunkData);
-        placed.push({ x: ax, z: az });
-      }
-
-      // Occasional distant lighthouse landmark
-      if (rng() < 0.16) {
-        const lx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
-        const lz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
-        if (farEnough(lx, lz, 58)) {
-          this._createLighthouse(group, lx, lz, 24 + rng() * 14, chunkData);
-          placed.push({ x: lx, z: lz });
+      if (biome === 'cathedral') {
+        // The Basalt Cathedral: dense towering needles (52-92m) + canyon arches + fierce updrafts
+        if (rng() < 0.75) {
+          const ax = ox + (rng() - 0.5) * this.chunkSize * 0.45;
+          const az = oz + (rng() - 0.5) * this.chunkSize * 0.45;
+          const yaw = rng() * Math.PI;
+          const halfSpan = 14 + rng() * 5;
+          const height = 36 + rng() * 18;
+          this._createSeaArch(group, ax, az, yaw, halfSpan, height, `arch_${cx}_${cz}`, chunkData);
+          this._createArchStreamers(group, ax, height - 7.5, az, yaw, halfSpan, `st_${cx}_${cz}`, chunkData);
+          placed.push({ x: ax, z: az });
         }
-      }
-
-      // Faceted cel sea stacks
-      for (let i = 0; i < stackCount; i++) {
-        const sx = ox + (rng() - 0.5) * this.chunkSize * 0.82;
-        const sz = oz + (rng() - 0.5) * this.chunkSize * 0.82;
-        if (!farEnough(sx, sz, 50)) continue;
-        const rBottom = 13 + rng() * 16;
-        const rTop = rBottom * (0.28 + rng() * 0.35);
-        const height = 22 + rng() * 54;
-        this._createSeaStack(group, sx, sz, rBottom, rTop, height, rng(), chunkData);
-        placed.push({ x: sx, z: sz });
-      }
-
-      // 1-2 Thermal mist columns
-      const thermals = 1 + (rng() < 0.45 ? 1 : 0);
-      for (let t = 0; t < thermals; t++) {
-        const tx = ox + (rng() - 0.5) * this.chunkSize * 0.8;
-        const tz = oz + (rng() - 0.5) * this.chunkSize * 0.8;
-        if (!farEnough(tx, tz, 34)) continue;
-        this._createThermalColumn(group, tx, tz, 20 + rng() * 9, 108 + rng() * 28, chunkData);
+        const pillars = 5 + Math.floor(rng() * 3);
+        for (let i = 0; i < pillars; i++) {
+          const sx = ox + (rng() - 0.5) * this.chunkSize * 0.84;
+          const sz = oz + (rng() - 0.5) * this.chunkSize * 0.84;
+          if (!farEnough(sx, sz, 42)) continue;
+          const rBottom = 10 + rng() * 8;
+          const rTop = rBottom * (0.52 + rng() * 0.25);
+          const height = 52 + rng() * 44;
+          this._createSeaStack(group, sx, sz, rBottom, rTop, height, rng(), chunkData);
+          placed.push({ x: sx, z: sz });
+        }
+        this._createThermalColumn(group, ox, oz, 28, 134, chunkData);
+      } else if (biome === 'rust_reef') {
+        // The Rust Reef: tilted cel/ink shipwrecks, broken perchable masts, bell buoys & jagged shoals
+        const wrecks = 1 + (rng() < 0.55 ? 1 : 0);
+        for (let w = 0; w < wrecks; w++) {
+          const wx = ox + (rng() - 0.5) * this.chunkSize * 0.6;
+          const wz = oz + (rng() - 0.5) * this.chunkSize * 0.6;
+          if (!farEnough(wx, wz, 64)) continue;
+          this._createShipwreck(group, wx, wz, rng() * Math.PI * 2, chunkData);
+          placed.push({ x: wx, z: wz });
+        }
+        const bx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
+        const bz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
+        if (farEnough(bx, bz, 36)) {
+          this._createBellBuoy(group, bx, bz, `bell_${cx}_${cz}`, chunkData);
+          placed.push({ x: bx, z: bz });
+        }
+        for (let i = 0; i < 2; i++) {
+          const sx = ox + (rng() - 0.5) * this.chunkSize * 0.8;
+          const sz = oz + (rng() - 0.5) * this.chunkSize * 0.8;
+          if (!farEnough(sx, sz, 48)) continue;
+          this._createSeaStack(group, sx, sz, 11 + rng() * 10, 4 + rng() * 4, 16 + rng() * 20, rng(), chunkData);
+          placed.push({ x: sx, z: sz });
+        }
+        if (rng() < 0.6) {
+          this._createThermalColumn(group, ox + (rng() - 0.5) * 90, oz + (rng() - 0.5) * 90, 22, 110, chunkData);
+        }
+      } else if (biome === 'whale_sea') {
+        // Open Whale Sea: wide rolling swells, lone bell buoys, occasional trawler (whales & dolphins thrive here!)
+        if (rng() < 0.65) {
+          this._createBellBuoy(group, ox + (rng() - 0.5) * 110, oz + (rng() - 0.5) * 110, `bell_${cx}_${cz}`, chunkData);
+        }
+        if (rng() < 0.35) {
+          this._createFishingBoat(group, ox + (rng() - 0.5) * 120, oz + (rng() - 0.5) * 120, rng() * Math.PI * 2, chunkData);
+        }
+        if (rng() < 0.4) {
+          this._createThermalColumn(group, ox + (rng() - 0.5) * 100, oz + (rng() - 0.5) * 100, 24, 115, chunkData);
+        }
+      } else {
+        // Archway Shoals: balanced coastal arches with pennants, cliff ridges, lighthouses & trawlers
+        if (rng() < 0.58) {
+          const ax = ox + (rng() - 0.5) * this.chunkSize * 0.55;
+          const az = oz + (rng() - 0.5) * this.chunkSize * 0.55;
+          const yaw = rng() * Math.PI;
+          const halfSpan = 13 + rng() * 6;
+          const height = 24 + rng() * 14;
+          this._createSeaArch(group, ax, az, yaw, halfSpan, height, `arch_${cx}_${cz}`, chunkData);
+          if (rng() < 0.7) {
+            this._createArchStreamers(group, ax, height - 7.2, az, yaw, halfSpan, `st_${cx}_${cz}`, chunkData);
+          }
+          placed.push({ x: ax, z: az });
+        }
+        if (rng() < 0.45) {
+          const rx = ox + (rng() - 0.5) * this.chunkSize * 0.55;
+          const rz = oz + (rng() - 0.5) * this.chunkSize * 0.55;
+          if (farEnough(rx, rz, 68)) {
+            this._createCliffRidge(group, rx, rz, 34 + rng() * 18, 30 + rng() * 20, chunkData);
+            placed.push({ x: rx, z: rz });
+          }
+        }
+        if (rng() < 0.22) {
+          const lx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
+          const lz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
+          if (farEnough(lx, lz, 58)) {
+            this._createLighthouse(group, lx, lz, 24 + rng() * 14, chunkData);
+            placed.push({ x: lx, z: lz });
+          }
+        }
+        if (rng() < 0.35) {
+          const bx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
+          const bz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
+          if (farEnough(bx, bz, 42)) {
+            this._createBellBuoy(group, bx, bz, `bell_${cx}_${cz}`, chunkData);
+            placed.push({ x: bx, z: bz });
+          }
+        }
+        if (rng() < 0.25) {
+          const bx = ox + (rng() - 0.5) * this.chunkSize * 0.72;
+          const bz = oz + (rng() - 0.5) * this.chunkSize * 0.72;
+          if (farEnough(bx, bz, 54)) {
+            this._createFishingBoat(group, bx, bz, rng() * Math.PI * 2, chunkData);
+            placed.push({ x: bx, z: bz });
+          }
+        }
+        const stackCount = 2 + Math.floor(rng() * 3);
+        for (let i = 0; i < stackCount; i++) {
+          const sx = ox + (rng() - 0.5) * this.chunkSize * 0.82;
+          const sz = oz + (rng() - 0.5) * this.chunkSize * 0.82;
+          if (!farEnough(sx, sz, 50)) continue;
+          const rBottom = 13 + rng() * 16;
+          const rTop = rBottom * (0.28 + rng() * 0.35);
+          const height = 22 + rng() * 54;
+          this._createSeaStack(group, sx, sz, rBottom, rTop, height, rng(), chunkData);
+          placed.push({ x: sx, z: sz });
+        }
+        const thermals = 1 + (rng() < 0.45 ? 1 : 0);
+        for (let t = 0; t < thermals; t++) {
+          const tx = ox + (rng() - 0.5) * this.chunkSize * 0.8;
+          const tz = oz + (rng() - 0.5) * this.chunkSize * 0.8;
+          if (!farEnough(tx, tz, 34)) continue;
+          this._createThermalColumn(group, tx, tz, 20 + rng() * 9, 108 + rng() * 28, chunkData);
+        }
       }
     }
 
@@ -1164,24 +1860,81 @@ export class GavinaScene {
       }
     }
 
-    // Rebuild flat active collision/arch/updraft query arrays
+    // Rebuild flat active collision/arch/updraft/ridge/perch/bell/streamer query arrays
     this.worldQuery.obstacles.length = 0;
     this.worldQuery.arches.length = 0;
-    this.worldQuery.updrafts.length = 0;
+    this.staticUpdrafts.length = 0;
+    this.worldQuery.ridges.length = 0;
+    this.worldQuery.perches.length = 0;
+    this.worldQuery.bells.length = 0;
+    this.worldQuery.streamers.length = 0;
     for (const chunk of this.chunks.values()) {
       for (const o of chunk.obstacles) this.worldQuery.obstacles.push(o);
       for (const a of chunk.arches) this.worldQuery.arches.push(a);
-      for (const u of chunk.updrafts) this.worldQuery.updrafts.push(u);
+      for (const u of chunk.updrafts) this.staticUpdrafts.push(u);
+      for (const r of chunk.ridges) this.worldQuery.ridges.push(r);
+      for (const p of chunk.perches) this.worldQuery.perches.push(p);
+      for (const b of chunk.bells) this.worldQuery.bells.push(b);
+      for (const s of chunk.streamers) this.worldQuery.streamers.push(s);
     }
+    this._syncDynamicWorldQuery();
+  }
+
+  _syncDynamicWorldQuery() {
+    this.worldQuery.updrafts.length = 0;
+    for (let i = 0; i < this.staticUpdrafts.length; i++) {
+      this.worldQuery.updrafts.push(this.staticUpdrafts[i]);
+    }
+    for (let i = 0; i < this.marine.updrafts.length; i++) {
+      this.worldQuery.updrafts.push(this.marine.updrafts[i]);
+    }
+    this.worldQuery.fishBoils = this.marine.fishBoils;
+    this.worldQuery.whales = this.marine.whales;
+  }
+
+  triggerBellRing(bell) {
+    if (!bell) return;
+    bell.ringTimer = 2.4;
+    this.spawnSplashBurst(bell.x, getWaveHeight(bell.x, bell.z, this.time) + 0.4, bell.z);
+  }
+
+  triggerStreamerBurst(x, y, z, streamer) {
+    if (streamer) streamer.ruffle = 2.2;
+    for (let i = 0; i < 16; i++) {
+      this.spawnSpray(
+        x + (Math.random() - 0.5) * 4,
+        y + (Math.random() - 0.5) * 2,
+        z + (Math.random() - 0.5) * 4,
+        (Math.random() - 0.5) * 9,
+        1.5 + Math.random() * 4.5,
+        (Math.random() - 0.5) * 9,
+        0.9 + Math.random() * 0.7,
+        0.9 + Math.random() * 0.4
+      );
+    }
+  }
+
+  triggerFishCatch(boilId, x, y, z, playerPos, playerYaw) {
+    this.marine.catchBoil(boilId, playerPos, playerYaw);
+    this.spawnSplashBurst(x, y + 0.3, z);
   }
 
   resetVisuals(flight) {
     this.ribbonL.reset();
     this.ribbonR.reset();
+    this.elderMainRibbon.reset();
+    this.elderRibbonL.reset();
+    this.elderRibbonR.reset();
     this.updateChunks(flight.pos.x, flight.pos.z);
     this.camPos.set(flight.pos.x, flight.pos.y + 3.4, flight.pos.z + 9.5);
     this.camLook.set(flight.pos.x, flight.pos.y, flight.pos.z - 12);
     this.camRoll = 0;
+  }
+
+  resetElderRibbons() {
+    this.elderMainRibbon.reset();
+    this.elderRibbonL.reset();
+    this.elderRibbonR.reset();
   }
 
   handleResize() {
@@ -1192,7 +1945,7 @@ export class GavinaScene {
     this.camera.updateProjectionMatrix();
   }
 
-  update(dt, flight, isTitleOrbit = false) {
+  update(dt, flight, isTitleOrbit = false, elder = null) {
     this.time += dt;
     this._lerpPalette(dt);
     this.updateChunks(flight.pos.x, flight.pos.z);
@@ -1209,12 +1962,50 @@ export class GavinaScene {
     // Keep sky dome centered on camera
     this.skyMesh.position.copy(this.camera.position);
 
-    // Animate rising thermal wind-ribbons
+    // Animate rising thermal wind-ribbons, trawlers, bell buoys, and arch cloth pennants
     for (const chunk of this.chunks.values()) {
       for (const th of chunk.thermals) {
         th.rotation.y += dt * 0.42;
       }
+      for (const b of chunk.boats) {
+        const wy = getWaveHeight(b.x, b.z, flight.time);
+        b.mesh.position.y = wy + 0.35;
+        b.mesh.rotation.z = Math.sin(flight.time * 1.1 + b.phase) * 0.07;
+        b.mesh.rotation.x = Math.cos(flight.time * 0.85 + b.phase) * 0.04;
+        b.gulls.rotation.y += dt * 0.65;
+      }
+      for (const bell of chunk.bells) {
+        const wy = getWaveHeight(bell.x, bell.z, flight.time);
+        bell.mesh.position.y = wy + 0.35;
+        let sway = 0.09;
+        if (bell.ringTimer > 0) {
+          bell.ringTimer = Math.max(0, bell.ringTimer - dt);
+          const u = 1 - bell.ringTimer / 2.4;
+          sway = 0.09 + (1 - u) * 0.32;
+          bell.bellMesh.rotation.z = Math.sin(this.time * 16) * (1 - u) * 0.55;
+          bell.pulseRing.scale.setScalar(1 + u * 6.5);
+          bell.pulseMat.opacity = (1 - u) * 0.75;
+        } else {
+          bell.bellMesh.rotation.z = Math.sin(flight.time * 1.7 + bell.phase) * 0.08;
+          bell.pulseMat.opacity = 0;
+        }
+        bell.mesh.rotation.z = Math.sin(flight.time * 1.45 + bell.phase) * sway;
+        bell.mesh.rotation.x = Math.cos(flight.time * 1.15 + bell.phase) * sway * 0.65;
+      }
+      for (const st of chunk.streamers) {
+        st.ruffle = Math.max(0, st.ruffle - dt * 1.1);
+        const amp = 0.22 + st.ruffle * 0.48;
+        const freq = 3.8 + st.ruffle * 8.5;
+        for (const f of st.flags) {
+          f.mesh.rotation.x = 0.3 + Math.sin(this.time * freq + f.phase) * amp;
+          f.mesh.rotation.z = Math.cos(this.time * (freq * 0.8) + f.phase) * amp * 0.6;
+        }
+      }
     }
+
+    // Update living ocean (surfacing whales, leaping dolphins, shimmering fish boils)
+    this.marine.update(dt, flight.pos, flight.yaw, flight.time);
+    this._syncDynamicWorldQuery();
 
     // Wrap cel cloud deck seamlessly around the bird
     const halfSpan = this.cloudSpan * 0.5;
@@ -1226,7 +2017,32 @@ export class GavinaScene {
       c.mesh.position.set(wx, c.by, wz);
     }
 
-    // --- Position & Articulate Seagull (1:1 Wing Mirroring!) ---
+    // --- 3D Wind Streamlines (show prevailing breeze, rising updrafts, & stoop speed) ---
+    const halfWB = this.windBox * 0.5;
+    const halfWH = this.windHeight * 0.5;
+    const windPitch = flight.inUpdraft ? 0.55 : 0.0;
+    const windYaw = Math.atan2(-WIND.dirX, -WIND.dirZ);
+    const speedStretch = 1 + Math.max(0, (flight.airspeed - 20) / 36) * 2.1;
+
+    for (let i = 0; i < this.windParticles.length; i++) {
+      const wp = this.windParticles[i];
+      wp.x += WIND.x * 1.8 * wp.speedMul * dt;
+      wp.z += WIND.z * 1.8 * wp.speedMul * dt;
+      if (flight.inUpdraft) wp.y += 7.5 * wp.speedMul * dt;
+
+      const rx = flight.pos.x + ((((wp.x - flight.pos.x) % this.windBox) + this.windBox + halfWB) % this.windBox - halfWB);
+      const ry = Math.max(flight.waveY + 1.2, flight.pos.y + ((((wp.y - flight.pos.y) % this.windHeight) + this.windHeight + halfWH) % this.windHeight - halfWH));
+      const rz = flight.pos.z + ((((wp.z - flight.pos.z) % this.windBox) + this.windBox + halfWB) % this.windBox - halfWB);
+
+      this.windDummy.position.set(rx, ry, rz);
+      this.windDummy.rotation.set(windPitch, windYaw, 0);
+      this.windDummy.scale.set(1, 1, wp.len * speedStretch);
+      this.windDummy.updateMatrix();
+      this.windMesh.setMatrixAt(i, this.windDummy.matrix);
+    }
+    this.windMesh.instanceMatrix.needsUpdate = true;
+
+    // --- Position & Articulate Seagull (1:1 Wing Mirroring + Stall Buffet) ---
     this.gull.position.set(flight.pos.x, flight.pos.y, flight.pos.z);
     this.gull.rotation.set(flight.pitch, flight.yaw, flight.roll);
 
@@ -1235,65 +2051,135 @@ export class GavinaScene {
     let flapOuter = 0;
     if (flight.flapTimer > 0) {
       const u = 1 - flight.flapTimer / flight.flapDuration;
-      const amp = 0.65 * Math.min(1.15, flight.flapStrength);
+      const amp = 0.72 * Math.min(1.2, flight.flapStrength);
       flapInner = Math.sin(u * Math.PI * 2 - 0.35) * amp;
-      flapOuter = Math.sin(u * Math.PI * 2 - 0.95) * amp * 1.15;
+      flapOuter = Math.sin(u * Math.PI * 2 - 0.95) * amp * 1.18;
     }
 
-    // Gentle cruise breathing flex when hands-off
     const idleFlex = Math.sin(this.time * 2.1) * 0.04;
+    const stallBuffet = (flight.stallAmount || 0) * Math.sin(this.time * 34) * 0.09;
 
-    // Direct thumb-to-wing articulation!
-    // Left wing is along -X: positive rotation.z dips left tip down, negative raises it up.
-    // Right wing is along +X: positive rotation.z raises right tip up, negative dips it down.
-    const lAngle = -flight.wingL * 0.42 - flapInner - idleFlex;
-    const rAngle = flight.wingR * 0.42 + flapInner + idleFlex;
+    // Fold wings cleanly along body when perched!
+    if (flight.perched) {
+      const breathe = Math.sin(this.time * 2.2) * 0.025;
+      this.leftWingRig.innerPivot.scale.set(0.72, 1, 1);
+      this.leftWingRig.outerPivot.scale.set(0.78, 1, 1);
+      this.rightWingRig.innerPivot.scale.set(0.72, 1, 1);
+      this.rightWingRig.outerPivot.scale.set(0.78, 1, 1);
+      this.leftWingRig.innerPivot.rotation.set(0.15, 1.15, 0.38 + breathe);
+      this.leftWingRig.outerPivot.rotation.set(0, 0.38, -0.32);
+      this.rightWingRig.innerPivot.rotation.set(0.15, -1.15, -0.38 - breathe);
+      this.rightWingRig.outerPivot.rotation.set(0, -0.38, 0.32);
+      this.tailPivot.rotation.x = 0.14;
+      this.tailPivot.scale.set(0.75, 1, 1);
+    } else {
+      const foldL = Math.max(flight.retractL || 0, flight.tuck * 0.9);
+      const foldR = Math.max(flight.retractR || 0, flight.tuck * 0.9);
 
-    // Sweep wings sharply back during stoop tuck!
-    const innerSweep = flight.tuck * 0.72 - flight.flare * 0.16;
-    const outerSweep = flight.tuck * 0.55 - flight.flare * 0.12;
+      const lAngle = -flight.wingL * 0.42 - flapInner - idleFlex + stallBuffet;
+      const rAngle = flight.wingR * 0.42 + flapInner + idleFlex - stallBuffet;
 
-    this.leftWingRig.innerPivot.rotation.set(
-      flight.flare * 0.28 - flight.wingL * 0.12,
-      innerSweep,
-      lAngle + flight.tuck * 0.25
-    );
-    this.leftWingRig.outerPivot.rotation.set(
-      0,
-      outerSweep,
-      -flapOuter * 0.55 + flight.wingL * 0.18 - flight.tuck * 0.35
-    );
+      // Physically retract/shorten & sweep each wing independently as thumbs pinch inward!
+      this.leftWingRig.innerPivot.scale.set(1 - foldL * 0.34, 1, 1);
+      this.leftWingRig.outerPivot.scale.set(1 - foldL * 0.24, 1, 1);
+      this.rightWingRig.innerPivot.scale.set(1 - foldR * 0.34, 1, 1);
+      this.rightWingRig.outerPivot.scale.set(1 - foldR * 0.24, 1, 1);
 
-    this.rightWingRig.innerPivot.rotation.set(
-      flight.flare * 0.28 - flight.wingR * 0.12,
-      -innerSweep,
-      rAngle - flight.tuck * 0.25
-    );
-    this.rightWingRig.outerPivot.rotation.set(
-      0,
-      -outerSweep,
-      flapOuter * 0.55 - flight.wingR * 0.18 + flight.tuck * 0.35
-    );
+      this.leftWingRig.innerPivot.rotation.set(
+        flight.flare * 0.28 - flight.wingL * 0.12,
+        foldL * 0.92 - flight.flare * 0.16,
+        lAngle + foldL * 0.26
+      );
+      this.leftWingRig.outerPivot.rotation.set(
+        0,
+        foldL * 0.68 - flight.flare * 0.12,
+        -flapOuter * 0.55 + flight.wingL * 0.18 - foldL * 0.34
+      );
 
-    // Tail fan spreads & pitches on flare
-    this.tailPivot.rotation.x = -flight.flare * 0.45 + flight.tuck * 0.18;
-    this.tailPivot.scale.set(1 + flight.flare * 0.55 - flight.tuck * 0.25, 1, 1);
+      this.rightWingRig.innerPivot.rotation.set(
+        flight.flare * 0.28 - flight.wingR * 0.12,
+        -(foldR * 0.92 - flight.flare * 0.16),
+        rAngle - foldR * 0.26
+      );
+      this.rightWingRig.outerPivot.rotation.set(
+        0,
+        -(foldR * 0.68 - flight.flare * 0.12),
+        flapOuter * 0.55 - flight.wingR * 0.18 + foldR * 0.34
+      );
 
+      this.tailPivot.rotation.x = -flight.flare * 0.45 + flight.tuck * 0.18;
+      this.tailPivot.scale.set(1 + flight.flare * 0.55 - flight.tuck * 0.28, 1, 1);
+    }
     this.gull.updateMatrixWorld(true);
 
-    // --- Wingtip Air-Ribbons ---
-    const speedFactor = Math.max(0, Math.min(1, (flight.speed - 20) / 38));
+    // --- Projected Cel Gull Shadow on Ocean Waves ---
+    const shY = getWaveHeight(flight.pos.x, flight.pos.z, flight.time);
+    const alt = Math.max(0, flight.pos.y - shY);
+    const shVis = flight.inWater ? 0 : Math.max(0, 1 - alt / 48);
+    this.waterShadow.visible = shVis > 0.02;
+    if (this.waterShadow.visible) {
+      this.waterShadow.position.set(flight.pos.x, shY + 0.22, flight.pos.z);
+      this.waterShadow.rotation.y = flight.yaw;
+      const shScale = (0.95 + alt * 0.032) * (1 - flight.tuck * 0.38);
+      this.waterShadow.scale.set(shScale, 1, 0.95 + alt * 0.02);
+      this.shadowMat.opacity = shVis * shVis * 0.44;
+    }
+
+    // --- Wingtip Air-Ribbons (softly tint gold when drafting in Elder's slipstream!) ---
+    const speedFactor = Math.max(0, Math.min(1, (flight.airspeed - 18) / 38));
     const bankFactor = Math.abs(Math.sin(flight.roll));
-    const ribbonVis = flight.inWater ? 0 : Math.min(0.85, 0.08 + speedFactor * 0.48 + bankFactor * 0.22 + flight.flow * 0.35);
+    const wakeGlow = elder ? elder.wakeStrength : 0;
+    const ribbonVis = flight.inWater
+      ? 0
+      : Math.min(0.92, 0.08 + speedFactor * 0.48 + bankFactor * 0.22 + flight.flow * 0.35 + wakeGlow * 0.45);
+
+    this.ribbonL.material.uniforms.uColor.value.setRGB(
+      1.0,
+      1.0 - wakeGlow * 0.18,
+      1.0 - wakeGlow * 0.62
+    );
+    this.ribbonR.material.uniforms.uColor.value.copy(this.ribbonL.material.uniforms.uColor.value);
 
     this._right.set(1, 0, 0).applyQuaternion(this.gull.quaternion);
     this.leftWingRig.tipMarker.getWorldPosition(this._v1);
     this.rightWingRig.tipMarker.getWorldPosition(this._v2);
 
-    if (!flight.inWater) {
-      const wScale = 0.65 + flight.flow * 0.75 + speedFactor * 0.5;
+    if (!flight.inWater && !flight.perched) {
+      const wScale = 0.65 + flight.flow * 0.75 + speedFactor * 0.5 + wakeGlow * 0.45;
       this.ribbonL.push(this._v1, this._right, wScale, ribbonVis);
       this.ribbonR.push(this._v2, this._right, wScale, ribbonVis);
+    } else if (flight.perched) {
+      this.ribbonL.reset();
+      this.ribbonR.reset();
+    }
+
+    // --- Animate Autonomous Elder Gull & Golden Horizon Ribbon ---
+    if (elder) {
+      this.elderGroup.visible = true;
+      this.elderGroup.position.set(elder.pos.x, elder.pos.y, elder.pos.z);
+      this.elderGroup.rotation.set(elder.pitch, elder.yaw, elder.roll);
+
+      const eBeat = Math.sin(elder.flapPhase) * 0.52;
+      const eOuterBeat = Math.sin(elder.flapPhase - 0.65) * 0.42;
+      const eSweep = elder.tuck * 0.76 - elder.flare * 0.14;
+
+      this.elderWingL.innerPivot.rotation.set(elder.flare * 0.22, eSweep, -eBeat + elder.tuck * 0.24);
+      this.elderWingL.outerPivot.rotation.set(0, elder.tuck * 0.52, -eOuterBeat - elder.tuck * 0.32);
+      this.elderWingR.innerPivot.rotation.set(elder.flare * 0.22, -eSweep, eBeat - elder.tuck * 0.24);
+      this.elderWingR.outerPivot.rotation.set(0, -elder.tuck * 0.52, eOuterBeat + elder.tuck * 0.32);
+      this.elderGroup.updateMatrixWorld(true);
+
+      this._v3.set(1, 0, 0).applyQuaternion(this.elderGroup.quaternion);
+      this.elderTailMarker.getWorldPosition(this._v1);
+      const syncBoost = elder.state === 'running' ? (0.55 + elder.sync * 0.45) : 0.42;
+      this.elderMainRibbon.push(this._v1, this._v3, 0.9 + elder.sync * 0.65, syncBoost);
+
+      this.elderWingL.tip.getWorldPosition(this._v1);
+      this.elderWingR.tip.getWorldPosition(this._v2);
+      this.elderRibbonL.push(this._v1, this._v3, 0.8 + elder.wakeStrength * 0.6, 0.32 + elder.sync * 0.45);
+      this.elderRibbonR.push(this._v2, this._v3, 0.8 + elder.wakeStrength * 0.6, 0.32 + elder.sync * 0.45);
+    } else {
+      this.elderGroup.visible = false;
     }
 
     // --- Wave-Skim Spray Particles ---
@@ -1383,6 +2269,23 @@ export class GavinaScene {
       this.camera.lookAt(flight.pos.x, flight.pos.y + 0.6, flight.pos.z - 22);
       this.camera.fov += (58 - this.camera.fov) * (1 - Math.exp(-4 * dt));
       this.camera.updateProjectionMatrix();
+    } else if (flight.perched) {
+      // Calm scenic overlook camera gently drifting behind your perched gull
+      const drift = Math.sin(flight.perchTime * 0.32) * 0.42;
+      const camYaw = flight.yaw + drift;
+      const targetCamX = flight.pos.x + Math.sin(camYaw) * 8.2;
+      const targetCamY = flight.pos.y + 2.6;
+      const targetCamZ = flight.pos.z + Math.cos(camYaw) * 8.2;
+      this.camPos.lerp(this._v1.set(targetCamX, targetCamY, targetCamZ), 1 - Math.exp(-3.2 * dt));
+      this.camLook.lerp(
+        this._v2.set(flight.pos.x + fwdX * 18, flight.pos.y + 0.4, flight.pos.z + fwdZ * 18),
+        1 - Math.exp(-4.0 * dt)
+      );
+      this.camera.position.copy(this.camPos);
+      this.camera.lookAt(this.camLook);
+      this.camRoll += (0 - this.camRoll) * (1 - Math.exp(-4.0 * dt));
+      this.camera.fov += (54 - this.camera.fov) * (1 - Math.exp(-3.0 * dt));
+      this.camera.updateProjectionMatrix();
     } else {
       const distBack = 8.4 + flight.tuck * 2.2 - flight.flare * 1.1;
       const heightUp = 2.65 - flight.pitch * 1.65 + (flight.inWater ? 0.8 : 0);
@@ -1401,11 +2304,12 @@ export class GavinaScene {
       const lz = flight.pos.z + fwdZ * lookAhead;
       this.camLook.lerp(this._v2.set(lx, ly, lz), 1 - Math.exp(-9.0 * dt));
 
-      // Subtle dive wind vibration at terminal stoop speed
-      const stoopShake = Math.max(0, (flight.speed - 48) / 28) * 0.14;
+      // Subtle dive wind vibration & visceral wingbeat vertical heave
+      const stoopShake = Math.max(0, (flight.airspeed - 46) / 28) * 0.15;
+      const heave = (flight.flapHeave || 0) * 0.85;
       this.camera.position.set(
         this.camPos.x + (Math.random() - 0.5) * stoopShake,
-        this.camPos.y + (Math.random() - 0.5) * stoopShake,
+        this.camPos.y - heave + (Math.random() - 0.5) * stoopShake,
         this.camPos.z
       );
       this.camera.lookAt(this.camLook);
@@ -1415,7 +2319,7 @@ export class GavinaScene {
       this.camera.rotateZ(this.camRoll);
 
       // Dynamic FOV widens in high-speed stoops!
-      const targetFov = 58 + Math.max(0, (flight.speed - 22) / 52) * 20 + flight.tuck * 4;
+      const targetFov = 58 + Math.max(0, (flight.airspeed - 20) / 52) * 20 + flight.tuck * 4;
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-4.5 * dt));
       this.camera.updateProjectionMatrix();
     }

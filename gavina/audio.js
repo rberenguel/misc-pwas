@@ -137,7 +137,7 @@ export class FlightAudio {
     return this.muted;
   }
 
-  update(flight, active = true) {
+  update(flight, active = true, elder = null) {
     if (!this.ready || !this.ctx) return;
     const now = this.ctx.currentTime;
 
@@ -149,11 +149,12 @@ export class FlightAudio {
       return;
     }
 
-    const speedNorm = clamp((flight.speed - 10) / 62, 0, 1);
+    const airspeed = flight.airspeed || flight.speed;
+    const speedNorm = clamp((airspeed - 10) / 62, 0, 1);
     const cloudHush = flight.aboveClouds ? 0.65 : 1.0;
 
     // Wind pitch & rush rise dramatically in a stoop
-    const windFreq = 220 + speedNorm * 920 + flight.tuck * 380;
+    const windFreq = 210 + speedNorm * 950 + flight.tuck * 380;
     const windVol = (flight.inWater ? 0.02 : (0.04 + speedNorm * 0.28 + flight.tuck * 0.12)) * cloudHush;
     this.windFilter.frequency.setTargetAtTime(windFreq, now, 0.08);
     this.windGain.gain.setTargetAtTime(windVol, now, 0.08);
@@ -164,16 +165,17 @@ export class FlightAudio {
     this.surfGain.gain.setTargetAtTime(surfVol, now, 0.12);
 
     // Crisp spray hiss when skimming inches above waves
-    const skimVol = flight.skimming ? clamp((flight.speed - 16) / 36, 0.25, 1) * 0.11 : 0.0001;
+    const skimVol = flight.skimming ? clamp((airspeed - 15) / 36, 0.25, 1) * 0.12 : 0.0001;
     this.skimGain.gain.setTargetAtTime(skimVol, now, 0.08);
 
-    // Ethereal harmonic swell blooms with high flow or above the cloud deck
+    // Ethereal harmonic swell blooms with flow, Elder slipstream, or above the cloud deck
     const flowBloom = clamp((flight.flow - 0.3) / 0.7, 0, 1);
-    const padVol = Math.max(flowBloom * 0.08, flight.aboveClouds ? 0.075 : 0) + 0.0001;
-    this.padGain.gain.setTargetAtTime(padVol, now, 0.45);
+    const wakeBloom = elder ? elder.wakeStrength * 0.085 : 0;
+    const padVol = Math.max(flowBloom * 0.075, wakeBloom, flight.aboveClouds ? 0.075 : 0) + 0.0001;
+    this.padGain.gain.setTargetAtTime(padVol, now, 0.35);
   }
 
-  playFlap(strength = 0.8) {
+  playFlap(strength = 0.8, fatigue = 0) {
     if (!this.ready || !this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -181,20 +183,56 @@ export class FlightAudio {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.Q.value = 1.6;
-    filter.frequency.setValueAtTime(240, now);
-    filter.frequency.exponentialRampToValueAtTime(95, now + 0.24);
+    filter.Q.value = 1.45;
+    // Slightly deeper, heavier whoosh as wings tire
+    const startFreq = 265 - fatigue * 70;
+    const endFreq = 98 - fatigue * 24;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(endFreq, now + 0.26);
 
     const g = this.ctx.createGain();
-    const peak = 0.18 * clamp(strength, 0.4, 1.2);
+    const peak = 0.25 * clamp(strength, 0.4, 1.25);
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(peak, now + 0.045);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.27);
+    g.gain.linearRampToValueAtTime(peak, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.29);
 
     src.connect(filter);
     filter.connect(g);
     g.connect(this.masterGain);
-    src.start(now, Math.random() * 1.5, 0.3);
+    src.start(now, Math.random() * 1.5, 0.32);
+  }
+
+  playGullCall(bright = false) {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const base = bright ? 1320 : 1080;
+
+    // Two soft distant seagull cry glides
+    [0, 0.24].forEach((offset, idx) => {
+      const t0 = now + offset;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      const f0 = base * (idx === 0 ? 1.0 : 0.9);
+      osc.frequency.setValueAtTime(f0 * 0.92, t0);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 1.18, t0 + 0.07);
+      osc.frequency.exponentialRampToValueAtTime(f0 * 0.72, t0 + 0.22);
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f0;
+      bp.Q.value = 3.2;
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.055, t0 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.24);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.26);
+    });
   }
 
   playSplash() {
@@ -273,5 +311,130 @@ export class FlightAudio {
       osc.start(t0);
       osc.stop(t0 + 2.3);
     });
+  }
+
+  playSeaBell() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Resonant weathered brass buoy bell (inharmonic metallic partials)
+    const partials = [
+      { f: 246.9, gain: 0.13, dec: 3.4 },
+      { f: 498.5, gain: 0.09, dec: 2.6 },
+      { f: 742.0, gain: 0.055, dec: 1.9 },
+      { f: 1188.0, gain: 0.03, dec: 1.1 }
+    ];
+    partials.forEach((p) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = p.f;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(p.gain, now + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + p.dec);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + p.dec + 0.05);
+    });
+  }
+
+  playFishCatch() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Crisp surface splash snatch + bright silver glint harmonic
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1800, now);
+    bp.frequency.exponentialRampToValueAtTime(720, now + 0.25);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.2, now + 0.02);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    src.connect(bp);
+    bp.connect(ng);
+    ng.connect(this.masterGain);
+    src.start(now, Math.random(), 0.32);
+
+    [587.33, 880.0].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.055;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.075, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.65);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.7);
+    });
+  }
+
+  playStreamerSnap() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 2.0;
+    bp.frequency.setValueAtTime(920, now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + 0.16);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random(), 0.2);
+  }
+
+  playPerchSettle() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Soft flutter settle
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 340;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random(), 0.25);
+  }
+
+  playWhaleSong() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Haunting distant deep ocean whale resonance
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(148, now + 0.75);
+    osc.frequency.exponentialRampToValueAtTime(84, now + 2.8);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 3.1);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 3.2);
   }
 }

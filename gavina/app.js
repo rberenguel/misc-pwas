@@ -1,7 +1,9 @@
 import { WingInput } from './input.js';
 import { FlightEngine, BREAKTHROUGHS } from './flight.js';
+import { ElderGull, ELDER_TIERS } from './elder.js';
 import { GavinaScene, PALETTES } from './scene.js';
 import { FlightAudio } from './audio.js';
+import { FlightStorage, BIOME_CATALOG } from './storage.js';
 
 const stageEl = document.getElementById('stage');
 const sceneCanvas = document.getElementById('scene-canvas');
@@ -16,7 +18,12 @@ const btnReset = document.getElementById('btn-reset');
 const btnMute = document.getElementById('btn-mute');
 const btnMenu = document.getElementById('btn-menu');
 const btnPalette = document.getElementById('btn-palette');
+const flightLogEl = document.getElementById('flight-log');
+const logRecordsEl = document.getElementById('log-records');
+const logTotalsEl = document.getElementById('log-totals');
+const biomeListEl = document.getElementById('biome-list');
 const breakthroughListEl = document.getElementById('breakthrough-list');
+const btnClearLog = document.getElementById('btn-clear-log');
 const paletteBarEl = document.getElementById('palette-bar');
 const whisperLayer = document.getElementById('whisper-layer');
 const whisperTitle = document.getElementById('whisper-title');
@@ -27,15 +34,27 @@ const updateBanner = document.getElementById('update-banner');
 const updateLink = document.getElementById('update-link');
 const updateClose = document.getElementById('update-close');
 
+const storage = new FlightStorage();
 const scene = new GavinaScene(sceneCanvas);
 const flight = new FlightEngine();
+const elder = new ElderGull();
 const input = new WingInput(stageEl);
 const audio = new FlightAudio();
 
+// Hydrate unlocked breakthroughs, Elder tier & saved preferences from storage
+flight.unlocked = new Set(storage.data.breakthroughs);
+elder.tier = storage.data.elderTier;
+
 let started = false;
 let paused = true;
-let manualPalettePicked = false;
+let manualPalettePicked = storage.data.prefs.manualPalette;
 let flightElapsed = 0;
+let autoSaveTimer = 0;
+let clearArmed = false;
+
+scene.setPalette(storage.data.prefs.paletteIndex);
+audio.setMuted(storage.data.prefs.muted);
+btnMute?.classList.toggle('muted', storage.data.prefs.muted);
 
 // --- iOS Require Install Gate (from tsuba) ---
 (function checkIosInstallGate() {
@@ -108,15 +127,64 @@ function flushWhisper() {
   }, 4200);
 }
 
-function renderBreakthroughJournal() {
-  if (!breakthroughListEl) return;
-  breakthroughListEl.innerHTML = '';
-  for (const bt of BREAKTHROUGHS) {
-    const chip = document.createElement('span');
-    const isUnlocked = flight.unlocked.has(bt.id);
-    chip.className = 'bt-chip' + (isUnlocked ? ' unlocked' : '');
-    chip.textContent = isUnlocked ? bt.title : '· · ·';
-    breakthroughListEl.appendChild(chip);
+function formatDuration(sec) {
+  const s = Math.floor(sec || 0);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m > 0 ? `${m}m ${r}s` : `${r}s`;
+}
+
+function renderFlightLog() {
+  const d = storage.data;
+  const showLog = started || storage.hasProgress();
+  flightLogEl?.classList.toggle('hidden', !showLog);
+  if (!showLog) return;
+
+  if (logRecordsEl) {
+    const distKm = (d.totals.distanceM / 1000).toFixed(1);
+    logRecordsEl.innerHTML =
+      `<span>peak <strong>${d.records.topSpeedKt || '—'} kt</strong></span>` +
+      `<span>max alt <strong>${d.records.maxAltM || '—'} m</strong></span>` +
+      `<span>best skim <strong>${d.records.longestSkimSec ? `${d.records.longestSkimSec}s` : '—'}</strong></span>` +
+      `<span>flown <strong>${distKm} km</strong> · ${formatDuration(d.totals.flightSec)}</span>`;
+  }
+
+  if (logTotalsEl) {
+    const tierLabel = `${d.elderTier + 1}/${ELDER_TIERS.length}`;
+    logTotalsEl.innerHTML =
+      `<span>arches <strong>${d.totals.arches}</strong></span>` +
+      `<span>fish <strong>${d.totals.fish}</strong></span>` +
+      `<span>bells <strong>${d.totals.bells}</strong></span>` +
+      `<span>perches <strong>${d.totals.perches}</strong></span>` +
+      `<span>elder <strong>${tierLabel}</strong></span>`;
+  }
+
+  if (biomeListEl) {
+    biomeListEl.innerHTML = '';
+    for (const b of BIOME_CATALOG) {
+      const chip = document.createElement('span');
+      const seen = d.biomes.includes(b.id);
+      chip.className = 'bt-chip biome' + (seen ? ' unlocked' : '');
+      chip.textContent = seen ? b.label : '· · ·';
+      biomeListEl.appendChild(chip);
+    }
+  }
+
+  if (breakthroughListEl) {
+    breakthroughListEl.innerHTML = '';
+    for (const bt of BREAKTHROUGHS) {
+      const chip = document.createElement('span');
+      const isUnlocked = d.breakthroughs.includes(bt.id);
+      chip.className = 'bt-chip' + (isUnlocked ? ' unlocked' : '');
+      chip.textContent = isUnlocked ? bt.title : '· · ·';
+      breakthroughListEl.appendChild(chip);
+    }
+  }
+
+  clearArmed = false;
+  if (btnClearLog) {
+    btnClearLog.textContent = 'clear log';
+    btnClearLog.classList.remove('armed');
   }
 }
 
@@ -133,6 +201,7 @@ function applyPalette(idx, isManual = false) {
   if (isManual) manualPalettePicked = true;
   scene.setPalette(idx);
   syncPaletteButtons();
+  storage.setPrefs({ paletteIndex: scene.paletteIndex, manualPalette: manualPalettePicked });
 }
 
 // --- Start / Pause / Relaunch ---
@@ -144,23 +213,25 @@ function startFlight() {
   cornerControls.classList.remove('hidden');
   btnFly.textContent = 'RESUME';
   btnReset.classList.remove('hidden');
-  breakthroughListEl.classList.remove('hidden');
   paletteBarEl.classList.remove('hidden');
   input.setEnabled(true);
-  renderBreakthroughJournal();
+  renderFlightLog();
   syncPaletteButtons();
 }
 
 function openMenu() {
   paused = true;
   input.setEnabled(false);
-  renderBreakthroughJournal();
+  storage.save(true);
+  renderFlightLog();
   syncPaletteButtons();
   titleOverlay.classList.remove('hidden');
 }
 
 function relaunch() {
+  storage.save(true);
   flight.reset();
+  elder.reset(flight.pos);
   scene.resetVisuals(flight);
   startFlight();
 }
@@ -175,9 +246,24 @@ btnMute.addEventListener('click', () => {
   audio.unlock();
   const muted = audio.toggleMute();
   btnMute.classList.toggle('muted', muted);
+  storage.setPrefs({ muted });
 });
 btnPalette.addEventListener('click', () => {
   applyPalette((scene.paletteIndex + 1) % PALETTES.length, true);
+});
+btnClearLog?.addEventListener('click', () => {
+  if (!clearArmed) {
+    clearArmed = true;
+    btnClearLog.textContent = 'tap again to clear';
+    btnClearLog.classList.add('armed');
+    return;
+  }
+  storage.resetAll();
+  flight.unlocked = new Set();
+  elder.tier = 0;
+  manualPalettePicked = false;
+  applyPalette(0, false);
+  renderFlightLog();
 });
 
 paletteBarEl.addEventListener('click', (e) => {
@@ -185,6 +271,15 @@ paletteBarEl.addEventListener('click', (e) => {
   if (!btn) return;
   applyPalette(Number(btn.dataset.palette), true);
 });
+
+window.addEventListener('pagehide', () => storage.save(true));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) storage.save(true);
+});
+
+// Show Flight Log immediately on returning title screen if player already has progress
+renderFlightLog();
+syncPaletteButtons();
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && started) {
@@ -195,6 +290,7 @@ window.addEventListener('keydown', (e) => {
     audio.unlock();
     const muted = audio.toggleMute();
     btnMute.classList.toggle('muted', muted);
+    storage.setPrefs({ muted });
   } else if (e.code === 'KeyC' && !e.repeat) {
     applyPalette((scene.paletteIndex + 1) % PALETTES.length, true);
   } else if (e.code === 'KeyR' && started && !paused && !e.repeat) {
@@ -243,10 +339,15 @@ function drawWingGuides() {
     return neutralY - val * (botY - neutralY);
   };
 
-  const drawRail = (x, val, alpha, isLeft) => {
+  const drawRail = (x, val, retract, alpha, isLeft) => {
     guidesCtx.save();
-    guidesCtx.strokeStyle = `rgba(${strokeRgb}, ${alpha.toFixed(3)})`;
-    guidesCtx.fillStyle = `rgba(${strokeRgb}, ${Math.min(0.65, alpha * 1.45).toFixed(3)})`;
+    // Subtle diegetic cue: rail gently tints warm amber only when wings get tired
+    const tired = Math.max(0, (0.55 - flight.energy) / 0.55);
+    const boostAlpha = Math.max(alpha, tired * 0.42, retract * 0.35);
+    guidesCtx.strokeStyle = tired > 0.15
+      ? `rgba(217, 107, 43, ${(boostAlpha + 0.12).toFixed(3)})`
+      : `rgba(${strokeRgb}, ${boostAlpha.toFixed(3)})`;
+    guidesCtx.fillStyle = `rgba(${strokeRgb}, ${Math.min(0.68, boostAlpha * 1.45).toFixed(3)})`;
     guidesCtx.lineWidth = 1.5;
     guidesCtx.lineCap = 'round';
 
@@ -257,32 +358,72 @@ function drawWingGuides() {
     guidesCtx.quadraticCurveTo(x + curve, neutralY, x, botY);
     guidesCtx.stroke();
 
+    // Subtle wing-freshness segment along lower-to-upper rail when effort is spent
+    if (flight.energy < 0.92) {
+      const energyTop = botY - (botY - topY) * flight.energy;
+      guidesCtx.save();
+      guidesCtx.strokeStyle = tired > 0.2
+        ? `rgba(217, 107, 43, ${(0.35 + tired * 0.35).toFixed(3)})`
+        : `rgba(${strokeRgb}, ${(boostAlpha * 1.3).toFixed(3)})`;
+      guidesCtx.lineWidth = 3.0;
+      guidesCtx.beginPath();
+      guidesCtx.moveTo(x, botY);
+      guidesCtx.lineTo(x, energyTop);
+      guidesCtx.stroke();
+      guidesCtx.restore();
+    }
+
     // Faint neutral glide tick
     guidesCtx.beginPath();
     guidesCtx.moveTo(x + curve * 0.5 - 4, neutralY);
     guidesCtx.lineTo(x + curve * 0.5 + 4, neutralY);
     guidesCtx.stroke();
 
-    // Current wing position marker
+    // Current wing position marker (slides inward toward center as thumb pinches to fold wing!)
+    const dir = isLeft ? 1 : -1;
     const py = wingToY(val);
     const t = (py - topY) / Math.max(1, botY - topY);
-    const px = x + 2 * (1 - t) * t * curve;
+    const pinchOffset = dir * retract * Math.min(48, w * 0.065);
+    const px = x + 2 * (1 - t) * t * curve + pinchOffset;
     guidesCtx.beginPath();
     guidesCtx.arc(px, py, 4.5, 0, Math.PI * 2);
     guidesCtx.fill();
 
-    // Subtle wing-bar indicator pointing inward
-    const dir = isLeft ? 1 : -1;
+    // Subtle wing-bar indicator pointing inward (visibly shortens as you retract/fold!)
+    const barLen = 15 * (1 - retract * 0.6);
     guidesCtx.beginPath();
     guidesCtx.moveTo(px, py);
-    guidesCtx.lineTo(px + dir * 14, py - val * 5);
+    guidesCtx.lineTo(px + dir * barLen, py - val * 5);
     guidesCtx.stroke();
 
     guidesCtx.restore();
   };
 
-  drawRail(margin, flight.wingL, alphaL, true);
-  drawRail(w - margin, flight.wingR, alphaR, false);
+  drawRail(margin, flight.wingL, flight.retractL || 0, alphaL, true);
+  drawRail(w - margin, flight.wingR, flight.retractR || 0, alphaR, false);
+
+  // Hairline golden slipstream resonance arc at top edge ONLY while chasing the Elder
+  if (elder.state === 'running' && elder.sync > 0.02) {
+    const barW = Math.min(220, w * 0.28);
+    const bx = (w - barW) * 0.5;
+    const by = 14;
+    guidesCtx.save();
+    guidesCtx.strokeStyle = `rgba(${strokeRgb}, 0.18)`;
+    guidesCtx.lineWidth = 2;
+    guidesCtx.lineCap = 'round';
+    guidesCtx.beginPath();
+    guidesCtx.moveTo(bx, by);
+    guidesCtx.lineTo(bx + barW, by);
+    guidesCtx.stroke();
+
+    guidesCtx.strokeStyle = elder.inWake ? 'rgba(242, 185, 75, 0.92)' : 'rgba(242, 185, 75, 0.58)';
+    guidesCtx.lineWidth = elder.inWake ? 3 : 2;
+    guidesCtx.beginPath();
+    guidesCtx.moveTo(bx, by);
+    guidesCtx.lineTo(bx + barW * elder.sync, by);
+    guidesCtx.stroke();
+    guidesCtx.restore();
+  }
 }
 
 // --- Main Animation Loop ---
@@ -298,13 +439,27 @@ function loop(now) {
 
   if (isFlying) {
     flightElapsed += dt;
-    flight.update(dt, input, scene.worldQuery);
+    autoSaveTimer += dt;
+    elder.update(dt, flight, scene.worldQuery);
+    flight.update(dt, input, scene.worldQuery, {
+      active: elder.inWake,
+      strength: elder.wakeStrength
+    });
 
-    // Handle flight events (audio, splash FX, breakthroughs)
+    // Continuously sample distance, time, personal records & visited biomes
+    storage.sampleFlight(dt, flight, scene.getBiomeAt(flight.pos.x, flight.pos.z));
+    if (autoSaveTimer >= 4.0) {
+      autoSaveTimer = 0;
+      storage.save();
+    }
+
+    // Handle flight events (audio, splash FX, breakthroughs, & persistent totals)
     const events = flight.consumeEvents();
     for (const ev of events) {
       if (ev.type === 'flap') {
-        audio.playFlap(ev.strength);
+        audio.playFlap(ev.strength, ev.fatigue || 0);
+      } else if (ev.type === 'water_stroke') {
+        scene.spawnSpray(ev.x, ev.y + 0.3, ev.z, (Math.random() - 0.5) * 6, 3.2, (Math.random() - 0.5) * 6, 1.0, 0.55);
       } else if (ev.type === 'splash') {
         audio.playSplash();
         scene.spawnSplashBurst(ev.x, ev.y, ev.z);
@@ -312,8 +467,32 @@ function loop(now) {
         audio.playBump();
       } else if (ev.type === 'arch') {
         audio.playArchChime();
+        storage.increment('arches');
+        storage.save(true);
+      } else if (ev.type === 'perch') {
+        audio.playPerchSettle();
+        storage.increment('perches');
+        storage.save(true);
+      } else if (ev.type === 'bell_ring') {
+        audio.playSeaBell();
+        scene.triggerBellRing(ev.bell);
+        storage.increment('bells');
+        storage.save(true);
+      } else if (ev.type === 'streamer_graze') {
+        audio.playStreamerSnap();
+        scene.triggerStreamerBurst(ev.x, ev.y, ev.z, ev.streamer);
+        storage.increment('streamers');
+      } else if (ev.type === 'fish_catch') {
+        audio.playFishCatch();
+        scene.triggerFishCatch(ev.boilId, ev.x, ev.y, ev.z, flight.pos, flight.yaw);
+        storage.increment('fish');
+        storage.save(true);
+      } else if (ev.type === 'whale_song') {
+        audio.playWhaleSong();
+        storage.increment('whales');
       } else if (ev.type === 'breakthrough') {
         audio.playBreakthrough();
+        storage.unlockBreakthrough(ev.breakthrough.id);
         queueWhisper(ev.breakthrough.title, ev.breakthrough.line);
         if (ev.breakthrough.palette !== null && !manualPalettePicked) {
           applyPalette(ev.breakthrough.palette, false);
@@ -321,18 +500,44 @@ function loop(now) {
       }
     }
 
-    // Show subtle takeoff hint only when bobbing in waves
-    takeoffHint.classList.toggle('hidden', !flight.inWater);
+    // Handle autonomous Elder events
+    const elderEvents = elder.consumeEvents();
+    for (const ev of elderEvents) {
+      if (ev.type === 'elder_engage') {
+        audio.playGullCall(false);
+      } else if (ev.type === 'elder_relocated') {
+        scene.resetElderRibbons();
+      } else if (ev.type === 'elder_complete') {
+        audio.playBreakthrough();
+        audio.playGullCall(true);
+        storage.recordElderComplete(elder.tier);
+        queueWhisper(ev.tierInfo.whisperTitle, ev.tierInfo.whisperLine);
+        if (ev.tierInfo.palette !== null && !manualPalettePicked) {
+          applyPalette(ev.tierInfo.palette, false);
+        }
+      }
+    }
+
+    // Show subtle takeoff/launch hint only when bobbing on waves or perched
+    if (flight.inWater) {
+      takeoffHint.textContent = 'sweep both thumbs down (or space) to launch';
+      takeoffHint.classList.remove('hidden');
+    } else if (flight.perched) {
+      takeoffHint.textContent = 'flap to launch · hold low (or shift) to dive off';
+      takeoffHint.classList.remove('hidden');
+    } else {
+      takeoffHint.classList.add('hidden');
+    }
   } else {
     takeoffHint.classList.add('hidden');
   }
 
-  scene.update(dt, flight, !started);
-  audio.update(flight, isFlying);
+  scene.update(dt, flight, !started, elder);
+  audio.update(flight, isFlying, elder);
   drawWingGuides();
 }
 
 // Expose lightweight debug handle for inspection
-window.__GAVINA__ = { flight, input, scene, audio, startFlight, applyPalette };
+window.__GAVINA__ = { flight, elder, storage, input, scene, audio, startFlight, applyPalette };
 
 scene.renderer.setAnimationLoop(loop);
