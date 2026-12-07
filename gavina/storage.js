@@ -32,6 +32,7 @@ function defaultLog() {
       bells: 0,
       streamers: 0,
       perches: 0,
+      rolls: 0,
       whales: 0
     },
     records: {

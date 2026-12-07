@@ -61,9 +61,15 @@ export class WingInput {
     this.tuck = 0;
     this.flare = 0;
 
-    // Discrete flap pulse (for desktop Space key) & single-wing steering torque
+    // Discrete flap pulse (for desktop Space key), single-wing torque, & barrel roll trigger
     this.pendingFlap = 0;
     this.pendingSideKick = 0;
+    this.pendingRoll = 0; // +1 = left barrel roll, -1 = right barrel roll
+    this.extremeBankHold = 0;
+    this.extremeBankDir = 0;
+    this.lastTapLeft = -10;
+    this.lastTapRight = -10;
+    this.rollTriggerCooldown = 0;
 
     // Keyboard state for desktop play/testing
     this.keys = new Set();
@@ -105,12 +111,12 @@ export class WingInput {
   _clientXToRetract(clientX, isLeft) {
     const w = Math.max(1, window.innerWidth);
     const nx = clientX / w;
-    // Outer ergonomic thumb zones (<= 18% left, >= 82% right) = full wingspan (0).
-    // Sliding / pinching inward toward center (42% left, 58% right) = folded speed dive (1).
+    // Outer ergonomic thumb zones (<= 22% left, >= 78% right) = full wingspan (0).
+    // Sliding / pinching inward toward center (44% left, 56% right) = folded speed dive (1).
     if (isLeft) {
-      return clamp((nx - 0.18) / (0.42 - 0.18), 0, 1);
+      return clamp((nx - 0.22) / (0.44 - 0.22), 0, 1);
     }
-    return clamp((0.82 - nx) / (0.82 - 0.58), 0, 1);
+    return clamp((0.78 - nx) / (0.78 - 0.56), 0, 1);
   }
 
   _bindEvents() {
@@ -188,6 +194,32 @@ export class WingInput {
       if (code === 'Space' && !e.repeat) {
         this._triggerKbFlap(1.0);
       }
+      // Barrel roll shortcuts: Z / X or double-tap A/Left or D/Right
+      if (!e.repeat && this.rollTriggerCooldown <= 0) {
+        if (code === 'KeyZ') {
+          this.pendingRoll = 1;
+          this.rollTriggerCooldown = 0.78;
+        } else if (code === 'KeyX') {
+          this.pendingRoll = -1;
+          this.rollTriggerCooldown = 0.78;
+        } else if (code === 'KeyA' || code === 'ArrowLeft') {
+          if (this.time - this.lastTapLeft < 0.3) {
+            this.pendingRoll = 1;
+            this.rollTriggerCooldown = 0.78;
+            this.lastTapLeft = -10;
+          } else {
+            this.lastTapLeft = this.time;
+          }
+        } else if (code === 'KeyD' || code === 'ArrowRight') {
+          if (this.time - this.lastTapRight < 0.3) {
+            this.pendingRoll = -1;
+            this.rollTriggerCooldown = 0.78;
+            this.lastTapRight = -10;
+          } else {
+            this.lastTapRight = this.time;
+          }
+        }
+      }
       this.keys.add(code);
     });
 
@@ -222,9 +254,16 @@ export class WingInput {
     return k;
   }
 
+  consumeRoll() {
+    const r = this.pendingRoll;
+    this.pendingRoll = 0;
+    return r;
+  }
+
   update(dt, currentPitch = 0) {
     this.time += dt;
     this.downstrokeAudioCooldown = Math.max(0, this.downstrokeAudioCooldown - dt);
+    this.rollTriggerCooldown = Math.max(0, this.rollTriggerCooldown - dt);
 
     let kbL = null;
     let kbR = null;
@@ -283,56 +322,59 @@ export class WingInput {
     const desiredRetL = this.leftActive ? this.retractLTarget : (kbRetL !== null ? kbRetL : 0);
     const desiredRetR = this.rightActive ? this.retractRTarget : (kbRetR !== null ? kbRetR : 0);
 
-    // Snappy tracking while touching so thumb strokes feel immediate & physical
-    const rateL = hasL ? 22 : 4.5;
-    const rateR = hasR ? 22 : 4.5;
+    // Weighted, smooth tracking so thumb micro-jitter never twitches the gull
+    const rateL = hasL ? 14 : 3.8;
+    const rateR = hasR ? 14 : 3.8;
 
     const prevL = this.left;
     const prevR = this.right;
 
     this.left += (desiredL - this.left) * (1 - Math.exp(-rateL * dt));
     this.right += (desiredR - this.right) * (1 - Math.exp(-rateR * dt));
-    this.retractL += (desiredRetL - this.retractL) * (1 - Math.exp(-12 * dt));
-    this.retractR += (desiredRetR - this.retractR) * (1 - Math.exp(-12 * dt));
+    this.retractL += (desiredRetL - this.retractL) * (1 - Math.exp(-8.5 * dt));
+    this.retractR += (desiredRetR - this.retractR) * (1 - Math.exp(-8.5 * dt));
 
     // Only measure active user-driven vertical velocity (releasing thumbs back to 0 must NOT trigger flaps!)
     const instVelL = hasL ? (this.left - prevL) / Math.max(0.004, dt) : 0;
     const instVelR = hasR ? (this.right - prevR) / Math.max(0.004, dt) : 0;
-    this.velL += (instVelL - this.velL) * (1 - Math.exp(-18 * dt));
-    this.velR += (instVelR - this.velR) * (1 - Math.exp(-18 * dt));
+    this.velL += (instVelL - this.velL) * (1 - Math.exp(-15 * dt));
+    this.velR += (instVelR - this.velR) * (1 - Math.exp(-15 * dt));
 
     // --- Continuous Aerodynamic Downstroke Power! ---
-    // Pushing a spread wing DOWN (vel < -0.25) generates direct, continuous thrust & lift.
+    // Pushing a spread wing DOWN (vel < -0.22) generates direct, continuous thrust & lift.
     // Lifting a wing UP (vel > 0) is a clean feathered recovery stroke (0 power, 0 penalty!).
     const spreadL = clamp(1 - this.retractL * 1.15, 0, 1);
     const spreadR = clamp(1 - this.retractR * 1.15, 0, 1);
 
-    const rawDownL = hasL ? clamp((-this.velL - 0.22) / 2.2, 0, 1.35) * spreadL : 0;
-    const rawDownR = hasR ? clamp((-this.velR - 0.22) / 2.2, 0, 1.35) * spreadR : 0;
+    const rawDownL = hasL ? clamp((-this.velL - 0.2) / 2.0, 0, 1.35) * spreadL : 0;
+    const rawDownR = hasR ? clamp((-this.velR - 0.2) / 2.0, 0, 1.35) * spreadR : 0;
 
     // Slight smooth sustain so each downstroke feels full-bodied and meaty
-    this.downPowerL += (rawDownL - this.downPowerL) * (1 - Math.exp(-(rawDownL > this.downPowerL ? 26 : 9) * dt));
-    this.downPowerR += (rawDownR - this.downPowerR) * (1 - Math.exp(-(rawDownR > this.downPowerR ? 26 : 9) * dt));
+    this.downPowerL += (rawDownL - this.downPowerL) * (1 - Math.exp(-(rawDownL > this.downPowerL ? 24 : 9) * dt));
+    this.downPowerR += (rawDownR - this.downPowerR) * (1 - Math.exp(-(rawDownR > this.downPowerR ? 24 : 9) * dt));
 
     // Any active vertical wing pumping raises flapActivity (prevents up/down from triggering flare/dive!)
     const vertMotion = (hasL ? Math.abs(this.velL) : 0) + (hasR ? Math.abs(this.velR) : 0);
     const activeDown = this.downPowerL + this.downPowerR;
-    if (activeDown > 0.22 || vertMotion > 1.15) {
+    if (activeDown > 0.2 || vertMotion > 1.05) {
       this.flapActivity = clamp(this.flapActivity + dt * 7.5, 0, 1);
     } else {
       this.flapActivity = Math.max(0, this.flapActivity - dt * 2.1);
     }
 
     // Trigger natural feathered wingbeat audio whoosh on crisp downstroke onset
-    if (activeDown > 0.42 && this.downstrokeAudioCooldown <= 0) {
+    if (activeDown > 0.4 && this.downstrokeAudioCooldown <= 0) {
       this.pendingStrokeSound = clamp(activeDown * 0.65, 0.45, 1.15);
       this.downstrokeAudioCooldown = 0.34;
     }
 
-    // Asymmetric single-wing downstroke adds crisp yaw pivot (rowing through air!)
-    const strokeDiff = this.downPowerL - this.downPowerR;
-    if (Math.abs(strokeDiff) > 0.35) {
-      this.pendingSideKick = clamp(strokeDiff * 0.7, -1, 1);
+    // Only apply solo-wing yaw pivot when ONE wing is clearly stroking and the other is still
+    const soloL = this.downPowerL > 0.65 && this.downPowerR < 0.15;
+    const soloR = this.downPowerR > 0.65 && this.downPowerL < 0.15;
+    if (soloL) {
+      this.pendingSideKick = clamp(this.downPowerL * 0.45, 0, 0.65);
+    } else if (soloR) {
+      this.pendingSideKick = -clamp(this.downPowerR * 0.45, 0, 0.65);
     }
 
     // --- Steady-Pose Detection (Tuck & Flare) ---
@@ -372,5 +414,38 @@ export class WingInput {
       ? clamp((avgY - 0.32) / 0.58, 0, 1) * (0.65 + 0.35 * symY) * spreadGate
       : 0;
     this.flare += (flareTarget - this.flare) * (1 - Math.exp(-8.5 * dt));
+
+    // --- Touch Barrel Roll Triggers ---
+    // 1) Pinch ONE thumb sharply inward toward center while keeping the other wing open (snap tuck-roll!)
+    // 2) Or push thumbs to full extreme opposite heights (one all the way up, one all the way down) briefly
+    if (this.rollTriggerCooldown <= 0 && hasL && hasR) {
+      const onePinchL = this.retractL > 0.62 && this.retractR < 0.2;
+      const onePinchR = this.retractR > 0.62 && this.retractL < 0.2;
+      if (onePinchL) {
+        this.pendingRoll = 1;
+        this.rollTriggerCooldown = 0.88;
+      } else if (onePinchR) {
+        this.pendingRoll = -1;
+        this.rollTriggerCooldown = 0.88;
+      } else {
+        const diff = this.right - this.left;
+        if (Math.abs(diff) > 1.48 && this.flapActivity < 0.35) {
+          const dir = diff > 0 ? 1 : -1;
+          if (dir === this.extremeBankDir) {
+            this.extremeBankHold += dt;
+          } else {
+            this.extremeBankDir = dir;
+            this.extremeBankHold = dt;
+          }
+          if (this.extremeBankHold > 0.22) {
+            this.pendingRoll = dir;
+            this.rollTriggerCooldown = 0.92;
+            this.extremeBankHold = 0;
+          }
+        } else {
+          this.extremeBankHold = 0;
+        }
+      }
+    }
   }
 }

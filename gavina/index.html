@@ -67,6 +67,12 @@
       <div id="whisper-line"></div>
     </div>
 
+    <!-- Subtle Alto-style repeatable feat callout (fades gently in ~1.9s) -->
+    <div id="feat-callout" class="feat-callout" aria-live="polite">
+      <span id="feat-label"></span>
+      <span id="feat-meta" class="feat-meta"></span>
+    </div>
+
     <!-- Subtle water-takeoff prompt (only appears when resting on waves) -->
     <div id="takeoff-hint" class="takeoff-hint hidden">sweep both thumbs down (or space) to launch</div>
 
@@ -86,8 +92,9 @@
           <div class="gesture-pill"><strong>glide</strong><span>hold level</span></div>
           <div class="gesture-pill"><strong>carve</strong><span>tilt L / R</span></div>
           <div class="gesture-pill"><strong>flap</strong><span>sweep down</span></div>
-          <div class="gesture-pill"><strong>stoop</strong><span>pinch inward</span></div>
-          <div class="gesture-pill"><strong>flare</strong><span>lift high</span></div>
+          <div class="gesture-pill"><strong>stoop</strong><span>pinch both</span></div>
+          <div class="gesture-pill"><strong>roll</strong><span>pinch one</span></div>
+          <div class="gesture-pill"><strong>flare</strong><span>hold high</span></div>
         </div>
 
         <div class="title-actions">
@@ -119,7 +126,7 @@
         </p>
 
         <p class="desktop-hint">
-          desktop: <code>W/S</code> left wing · <code>↑/↓</code> right wing · <code>Space</code> flap · <code>Shift</code> stoop · <code>C</code> sky
+          desktop: <code>W/S</code> left wing · <code>↑/↓</code> right wing · <code>Space</code> flap · <code>Shift</code> stoop · <code>Z/X</code> roll · <code>E</code> flare · <code>C</code> sky
         </p>
       </div>
     </div>

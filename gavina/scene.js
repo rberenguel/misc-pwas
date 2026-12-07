@@ -296,6 +296,7 @@ export class GavinaScene {
     this._buildOcean();
     this._buildGull();
     this._buildWaterShadow();
+    this._buildPerchHalo();
     this._buildElderRig();
     this._buildRibbons();
     this._buildSprayPool();
@@ -749,6 +750,23 @@ export class GavinaScene {
     this.scene.add(this.waterShadow);
   }
 
+  _buildPerchHalo() {
+    // Subtle diegetic cel landing ring shown on the nearest summit/mast when you fly close
+    const geo = new THREE.RingGeometry(0.85, 1.0, 20);
+    geo.rotateX(-Math.PI / 2);
+    this.perchHaloMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    this.perchHalo = new THREE.Mesh(geo, this.perchHaloMat);
+    this.perchHalo.visible = false;
+    this.perchHalo.frustumCulled = false;
+    this.scene.add(this.perchHalo);
+  }
+
   _buildWindStreaks() {
     // Subtle 3D cel wind dashes drifting in prevailing wind & rising inside updrafts
     const count = 64;
@@ -1150,6 +1168,15 @@ export class GavinaScene {
       nz,
       tx,
       tz
+    });
+    // Perchable top crown of every stone sea arch!
+    chunkData.perches.push({
+      id: `arch_top_${id}`,
+      x,
+      y: height + 5.0,
+      z,
+      radius: 4.5,
+      label: 'sea arch'
     });
   }
 
@@ -2042,9 +2069,21 @@ export class GavinaScene {
     }
     this.windMesh.instanceMatrix.needsUpdate = true;
 
-    // --- Position & Articulate Seagull (1:1 Wing Mirroring + Stall Buffet) ---
-    this.gull.position.set(flight.pos.x, flight.pos.y, flight.pos.z);
-    this.gull.rotation.set(flight.pitch, flight.yaw, flight.roll);
+    // --- Position & Articulate Seagull (1:1 Wing Mirroring + 360° Barrel Roll Corkscrew + Stall Buffet) ---
+    const rVecX = Math.cos(flight.yaw);
+    const rVecZ = -Math.sin(flight.yaw);
+    const bOffX = flight.barrelOffsetX || 0;
+    const bOffY = flight.barrelOffsetY || 0;
+    this.gull.position.set(
+      flight.pos.x + rVecX * bOffX,
+      flight.pos.y + bOffY,
+      flight.pos.z + rVecZ * bOffX
+    );
+    this.gull.rotation.set(
+      flight.pitch,
+      flight.yaw,
+      flight.visualRoll !== undefined ? flight.visualRoll : flight.roll
+    );
 
     // Flap phase (phase-lagged inner/outer gull wingbeat)
     let flapInner = 0;
@@ -2131,13 +2170,29 @@ export class GavinaScene {
       this.shadowMat.opacity = shVis * shVis * 0.44;
     }
 
-    // --- Wingtip Air-Ribbons (softly tint gold when drafting in Elder's slipstream!) ---
+    // --- Subtle Diegetic Landing Halo on Nearest Summit/Mast ---
+    if (!flight.perched && !flight.inWater && flight.nearbyPerch) {
+      const np = flight.nearbyPerch;
+      const prox = Math.max(0, 1 - np.dist / 44);
+      this.perchHalo.visible = prox > 0.05;
+      if (this.perchHalo.visible) {
+        const pulse = 1 + Math.sin(this.time * 4.2) * 0.08;
+        this.perchHalo.position.set(np.x, np.y + 0.15, np.z);
+        this.perchHalo.scale.setScalar(Math.max(2.2, np.radius) * pulse);
+        this.perchHaloMat.opacity = prox * (0.35 + flight.flare * 0.45);
+      }
+    } else {
+      this.perchHalo.visible = false;
+    }
+
+    // --- Wingtip Air-Ribbons (softly tint gold in slipstream, flare vivid during barrel roll corkscrew!) ---
     const speedFactor = Math.max(0, Math.min(1, (flight.airspeed - 18) / 38));
     const bankFactor = Math.abs(Math.sin(flight.roll));
     const wakeGlow = elder ? elder.wakeStrength : 0;
+    const rollBoost = flight.barrelRollDir ? 0.55 : 0;
     const ribbonVis = flight.inWater
       ? 0
-      : Math.min(0.92, 0.08 + speedFactor * 0.48 + bankFactor * 0.22 + flight.flow * 0.35 + wakeGlow * 0.45);
+      : Math.min(0.95, 0.08 + speedFactor * 0.48 + bankFactor * 0.22 + flight.flow * 0.35 + wakeGlow * 0.45 + rollBoost);
 
     this.ribbonL.material.uniforms.uColor.value.setRGB(
       1.0,

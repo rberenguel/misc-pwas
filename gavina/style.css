@@ -160,9 +160,43 @@ body {
 }
 
 body.theme-dark #whisper-title,
-body.theme-dark #whisper-line {
+body.theme-dark #whisper-line,
+body.theme-dark .feat-callout {
   color: #f4efe6;
   text-shadow: 0 1px 12px rgba(10, 14, 24, 0.85);
+}
+
+/* Subtle Alto-style repeatable feat callout */
+.feat-callout {
+  position: fixed;
+  top: max(68px, calc(env(safe-area-inset-top) + 56px));
+  left: 50%;
+  transform: translateX(-50%) translateY(6px);
+  z-index: 11;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  opacity: 0;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.65);
+  transition: opacity 0.35s ease, transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  white-space: nowrap;
+}
+
+.feat-callout.show {
+  opacity: 0.86;
+  transform: translateX(-50%) translateY(0);
+}
+
+.feat-meta {
+  font-weight: 300;
+  opacity: 0.72;
+  letter-spacing: 0.14em;
 }
 
 body.theme-dark .ghost-btn {

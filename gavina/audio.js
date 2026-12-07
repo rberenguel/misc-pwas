@@ -412,6 +412,47 @@ export class FlightAudio {
     src.start(now, Math.random(), 0.25);
   }
 
+  playBarrelRoll() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Silky rising-and-falling aerodynamic corkscrew whoosh
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 1.9;
+    bp.frequency.setValueAtTime(340, now);
+    bp.frequency.exponentialRampToValueAtTime(1120, now + 0.32);
+    bp.frequency.exponentialRampToValueAtTime(380, now + 0.68);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now, Math.random(), 0.76);
+  }
+
+  playTrickPing(chain = 1) {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Delicate Alto-style pentatonic note rising softly with unbroken flow chain
+    const scale = [392.0, 440.0, 493.88, 587.33, 659.25, 783.99];
+    const freq = scale[Math.min(scale.length - 1, Math.max(0, chain - 1))];
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.9);
+  }
+
   playWhaleSong() {
     if (!this.ready || !this.ctx || this.muted) return;
     const now = this.ctx.currentTime;

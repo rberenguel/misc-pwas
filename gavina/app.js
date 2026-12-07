@@ -28,6 +28,9 @@ const paletteBarEl = document.getElementById('palette-bar');
 const whisperLayer = document.getElementById('whisper-layer');
 const whisperTitle = document.getElementById('whisper-title');
 const whisperLine = document.getElementById('whisper-line');
+const featCallout = document.getElementById('feat-callout');
+const featLabel = document.getElementById('feat-label');
+const featMeta = document.getElementById('feat-meta');
 const takeoffHint = document.getElementById('takeoff-hint');
 const multitouchNote = document.getElementById('multitouch-note');
 const updateBanner = document.getElementById('update-banner');
@@ -127,6 +130,42 @@ function flushWhisper() {
   }, 4200);
 }
 
+// --- Subtle Alto-Style Repeatable Feat Callouts & Flow Chain ---
+let featTimer = null;
+let chainCount = 0;
+let lastFeatTime = -99;
+
+function showFeat(label, detail = '', playPing = true) {
+  if (!featCallout || !featLabel || !featMeta) return;
+  const nowSec = performance.now() * 0.001;
+  if (nowSec - lastFeatTime < 7.5) {
+    chainCount++;
+  } else {
+    chainCount = 1;
+  }
+  lastFeatTime = nowSec;
+
+  if (playPing) {
+    audio.playTrickPing(chainCount);
+  }
+
+  const parts = [];
+  if (detail) parts.push(detail);
+  if (chainCount >= 2) parts.push(`flow ×${chainCount}`);
+
+  featLabel.textContent = label;
+  featMeta.textContent = parts.length ? `· ${parts.join(' · ')}` : '';
+  featCallout.classList.remove('show');
+  // Trigger fresh gentle rise animation on back-to-back feats
+  void featCallout.offsetWidth;
+  featCallout.classList.add('show');
+
+  clearTimeout(featTimer);
+  featTimer = setTimeout(() => {
+    featCallout.classList.remove('show');
+  }, 1900);
+}
+
 function formatDuration(sec) {
   const s = Math.floor(sec || 0);
   const m = Math.floor(s / 60);
@@ -156,6 +195,7 @@ function renderFlightLog() {
       `<span>fish <strong>${d.totals.fish}</strong></span>` +
       `<span>bells <strong>${d.totals.bells}</strong></span>` +
       `<span>perches <strong>${d.totals.perches}</strong></span>` +
+      `<span>rolls <strong>${d.totals.rolls}</strong></span>` +
       `<span>elder <strong>${tierLabel}</strong></span>`;
   }
 
@@ -463,33 +503,54 @@ function loop(now) {
       } else if (ev.type === 'splash') {
         audio.playSplash();
         scene.spawnSplashBurst(ev.x, ev.y, ev.z);
+        chainCount = 0;
       } else if (ev.type === 'bump') {
         audio.playBump();
       } else if (ev.type === 'arch') {
         audio.playArchChime();
         storage.increment('arches');
         storage.save(true);
+        showFeat('Arch Threaded', `×${storage.data.totals.arches}`, false);
       } else if (ev.type === 'perch') {
         audio.playPerchSettle();
         storage.increment('perches');
         storage.save(true);
+        showFeat('Perched', ev.label || 'spire', true);
       } else if (ev.type === 'bell_ring') {
         audio.playSeaBell();
         scene.triggerBellRing(ev.bell);
         storage.increment('bells');
         storage.save(true);
+        showFeat('Iron Bell', `×${storage.data.totals.bells}`, false);
       } else if (ev.type === 'streamer_graze') {
         audio.playStreamerSnap();
         scene.triggerStreamerBurst(ev.x, ev.y, ev.z, ev.streamer);
         storage.increment('streamers');
+        showFeat('Pennants', '', true);
       } else if (ev.type === 'fish_catch') {
         audio.playFishCatch();
         scene.triggerFishCatch(ev.boilId, ev.x, ev.y, ev.z, flight.pos, flight.yaw);
         storage.increment('fish');
         storage.save(true);
+        showFeat('Silver Catch', `×${storage.data.totals.fish}`, false);
+      } else if (ev.type === 'barrel_roll_start') {
+        audio.playBarrelRoll();
+      } else if (ev.type === 'barrel_roll_done') {
+        storage.increment('rolls');
+        storage.save(true);
+        showFeat('Barrel Roll', `×${storage.data.totals.rolls}`, true);
+      } else if (ev.type === 'skim_tick') {
+        showFeat('Wave Skim', `${ev.seconds.toFixed(1)}s`, true);
+      } else if (ev.type === 'stoop_pullout') {
+        showFeat('Stoop', `${ev.speedKt} kt`, true);
+      } else if (ev.type === 'updraft_climb') {
+        showFeat('Updraft Climb', `+${ev.gainedM}m`, true);
+      } else if (ev.type === 'cloud_break') {
+        showFeat('Above the Clouds', '', true);
       } else if (ev.type === 'whale_song') {
         audio.playWhaleSong();
         storage.increment('whales');
+        showFeat('Leviathan', '', false);
       } else if (ev.type === 'breakthrough') {
         audio.playBreakthrough();
         storage.unlockBreakthrough(ev.breakthrough.id);

@@ -16,6 +16,17 @@ function clamp(v, lo, hi) {
 }
 
 /**
+ * Smooth deadzone + gentle power curve so tiny natural thumb offsets stay rock-steady
+ * while deliberate tilts carve smooth, graceful arcs.
+ */
+function shapedAxis(val, deadzone, maxVal, power = 1.45) {
+  const abs = Math.abs(val);
+  if (abs <= deadzone) return 0;
+  const norm = clamp((abs - deadzone) / Math.max(0.01, maxVal - deadzone), 0, 1);
+  return Math.sign(val) * Math.pow(norm, power);
+}
+
+/**
  * Exact wave surface height shared with scene.js ocean vertex shader.
  */
 export function getWaveHeight(x, z, t) {
@@ -120,6 +131,12 @@ export const BREAKTHROUGHS = [
     title: 'Crown of the Sky',
     line: 'Above the cloud deck, on the highest needle of the coast.',
     palette: null
+  },
+  {
+    id: 'barrel_roll',
+    title: 'The Snap Roll',
+    line: 'A twist of one wingtip, and the sky turns beneath you.',
+    palette: null
   }
 ];
 
@@ -171,6 +188,12 @@ export class FlightEngine {
     this.yaw = 0;
     this.pitch = -0.05;
     this.roll = 0;
+    this.visualRoll = 0;
+    this.barrelRollDir = 0;
+    this.barrelRollT = 0;
+    this.barrelRollDuration = 0.72;
+    this.barrelOffsetX = 0;
+    this.barrelOffsetY = 0;
 
     // 3D ground velocity vector & derived airspeed
     this.vx = 0;
@@ -204,15 +227,19 @@ export class FlightEngine {
     this.waterTime = 0;
     this.perched = false;
     this.perchTarget = null;
+    this.nearbyPerch = null;
     this.perchTime = 0;
     this.perchCooldown = 0;
     this.skimming = false;
     this.skimStreak = 0;
+    this.nextSkimMilestone = 3.0;
     this.inUpdraft = false;
     this.draftStrength = 0;
     this.updraftNoFlapClimb = 0;
+    this.nextUpdraftMilestone = 16;
     this.nearCliff = false;
     this.aboveClouds = false;
+    this.wasAboveClouds = false;
 
     // Stoop -> flare tracking
     this.peakDiveSpeed = 0;
@@ -246,6 +273,7 @@ export class FlightEngine {
     const flapImpulse = input.consumeFlap();
     const strokeSound = input.consumeStrokeSound ? input.consumeStrokeSound() : 0;
     const sideKick = input.consumeSideKick();
+    const rollCmd = input.consumeRoll ? input.consumeRoll() : 0;
 
     this.wingL = input.left;
     this.wingR = input.right;
@@ -280,8 +308,8 @@ export class FlightEngine {
       }
 
       // Gently turn on the perch with L/R thumbs to pick launch heading
-      const wingDiff = this.wingR - this.wingL;
-      this.yaw += wingDiff * 1.45 * dt;
+      const wingDiff = shapedAxis(this.wingR - this.wingL, 0.16, 1.8, 1.35);
+      this.yaw += wingDiff * 1.15 * dt;
       this.pitch += (0.04 - this.pitch) * (1 - Math.exp(-6.0 * dt));
       this.roll += (0 - this.roll) * (1 - Math.exp(-6.0 * dt));
       this.speed = 0;
@@ -394,8 +422,8 @@ export class FlightEngine {
       this.waterTime += dt;
       this.waterSprayTimer = Math.max(0, this.waterSprayTimer - dt);
 
-      const wingDiff = this.wingR - this.wingL;
-      this.yaw += (wingDiff * 1.15 - sideKick * 0.9) * dt;
+      const wingDiff = shapedAxis(this.wingR - this.wingL, 0.16, 1.8, 1.35);
+      this.yaw += (wingDiff * 0.95 - sideKick * 0.55) * dt;
 
       // Continuous downstroke pushes strongly across the swells!
       if (continuousDown > 0.08) {
@@ -446,53 +474,93 @@ export class FlightEngine {
       return;
     }
 
-    // --- 1. Roll, Differential Wing Retraction & Coordinated Carve ---
-    const wingDiff = this.wingR - this.wingL; // [-2..2]
-    const retractDiff = this.retractL - this.retractR;
-    const tuckSteerDamp = 1 - 0.3 * this.tuck;
-    const maxRoll = 1.26;
-    const rollTarget = clamp((wingDiff * 0.78 + retractDiff * 0.85) * tuckSteerDamp, -maxRoll, maxRoll);
-    this.roll += (rollTarget - this.roll) * (1 - Math.exp(-7.4 * dt));
+    // --- 1. Roll, Differential Wing Retraction & Weighted Coordinated Carve ---
+    // Deadzone + smooth curve prevents jitter from natural thumb height differences!
+    const shapedDiff = shapedAxis(this.wingR - this.wingL, 0.15, 1.75, 1.45);
+    const shapedRetractDiff = shapedAxis(this.retractL - this.retractR, 0.12, 1.0, 1.3);
+    const flapStabilize = 1 - 0.38 * this.flapActivity;
+    const tuckSteerDamp = 1 - 0.25 * this.tuck;
+    const maxRoll = 0.96; // ~55 deg graceful deep carve (weighted, never twitchy)
+    const rollTarget = clamp((shapedDiff * 0.88 + shapedRetractDiff * 0.65) * flapStabilize * tuckSteerDamp, -maxRoll, maxRoll);
+    this.roll += (rollTarget - this.roll) * (1 - Math.exp(-4.2 * dt));
 
-    const turnAuthority = clamp(this.airspeed / 20, 0.45, 1.5);
-    const yawRate = Math.sin(this.roll) * 1.55 * turnAuthority - sideKick * 0.95;
+    const turnAuthority = clamp(this.airspeed / 22, 0.45, 1.28);
+    const yawRate = Math.sin(this.roll) * 1.05 * turnAuthority - sideKick * 0.55;
     this.yaw += yawRate * dt;
 
-    // --- 2. Pitch Control (Decoupled During Active Flapping So Up/Down Never Cancel!) ---
-    const avgWing = (this.wingL + this.wingR) * 0.5;
+    // --- 1b. Acrobatic 360° Barrel Roll ---
+    if (rollCmd !== 0 && this.barrelRollDir === 0 && this.airspeed > 15.5 && this.altAboveWave > 4.2) {
+      this.barrelRollDir = rollCmd;
+      this.barrelRollT = 0;
+      this.speed = Math.min(76, this.speed + 3.2);
+      this.flow = clamp(this.flow + 0.24, 0, 1);
+      this.eventQueue.push({ type: 'barrel_roll_start', dir: rollCmd });
+    }
+
+    if (this.barrelRollDir !== 0) {
+      this.barrelRollT += dt / this.barrelRollDuration;
+      if (this.barrelRollT >= 1.0) {
+        const doneDir = this.barrelRollDir;
+        this.barrelRollDir = 0;
+        this.barrelRollT = 0;
+        this.barrelOffsetX = 0;
+        this.barrelOffsetY = 0;
+        this.visualRoll = this.roll;
+        this.eventQueue.push({ type: 'barrel_roll_done', dir: doneDir });
+        this._unlock('barrel_roll');
+      } else {
+        // Smooth ease-in-out full 360° rotation + subtle corkscrew helical arc!
+        const u = this.barrelRollT;
+        const ease = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+        const angle = ease * Math.PI * 2;
+        this.visualRoll = this.roll + this.barrelRollDir * angle;
+        const corkscrewR = 0.85 * Math.sin(u * Math.PI);
+        this.barrelOffsetX = -this.barrelRollDir * Math.sin(angle) * corkscrewR;
+        this.barrelOffsetY = (1 - Math.cos(angle)) * corkscrewR * 0.55;
+      }
+    } else {
+      this.visualRoll = this.roll;
+      this.barrelOffsetX = 0;
+      this.barrelOffsetY = 0;
+    }
+
+    // --- 2. Pitch Control (Decoupled During Flapping + Weighted Inertia) ---
+    const avgWing = shapedAxis((this.wingL + this.wingR) * 0.5, 0.12, 1.0, 1.3);
     const steadyWeight = clamp(1 - this.flapActivity * 1.2, 0, 1);
 
     // While flapping: hold clean positive climbing/cruising attitude regardless of thumb Y!
-    // While holding steady: full direct thumb-height pitch trim, flare, & dive-tuck.
-    let pitchTarget = -0.055 * steadyWeight + this.flapActivity * 0.14;
-    pitchTarget += avgWing * 0.36 * steadyWeight;
-    pitchTarget -= this.tuck * 0.92;
+    // While holding steady: smooth weighted pitch trim, flare, & dive-tuck.
+    let pitchTarget = -0.055 * steadyWeight + this.flapActivity * 0.13;
+    pitchTarget += avgWing * 0.28 * steadyWeight;
+    pitchTarget -= this.tuck * 0.88;
 
-    const flareAuthority = clamp((this.airspeed - 11) / 22, 0.15, 1.2);
-    pitchTarget += this.flare * 0.76 * flareAuthority;
+    const flareAuthority = clamp((this.airspeed - 11) / 22, 0.15, 1.15);
+    // If flaring right above a perch summit, keep pitch gentle so you settle onto it instead of rocketing over it!
+    const perchBrake = this.nearbyPerch && this.nearbyPerch.horiz < this.nearbyPerch.radius + 12 && this.flare > 0.12;
+    pitchTarget += this.flare * (perchBrake ? 0.12 : 0.68) * flareAuthority;
 
-    pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.14 * steadyWeight;
+    pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.11 * steadyWeight;
 
     // Active wingbeats lift the nose gently into the climb
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
-      pitchTarget += Math.sin(u * Math.PI) * 0.16 * this.flapStrength;
+      pitchTarget += Math.sin(u * Math.PI) * 0.14 * this.flapStrength;
     }
     if (continuousDown > 0.1) {
-      pitchTarget += continuousDown * freshness * 0.12;
+      pitchTarget += continuousDown * freshness * 0.1;
     }
 
     // True aerodynamic stall below ~15 m/s airspeed (less nose-drop while actively flapping out of stall!)
     const STALL_SPEED = 15.0;
     const stallTarget = clamp((STALL_SPEED - this.airspeed) / 6.0, 0, 1);
-    this.stallAmount += (stallTarget - this.stallAmount) * (1 - Math.exp(-6.0 * dt));
+    this.stallAmount += (stallTarget - this.stallAmount) * (1 - Math.exp(-5.0 * dt));
 
     if (this.stallAmount > 0.05 && this.flapActivity < 0.35) {
-      pitchTarget = Math.min(pitchTarget, 0.04 - this.stallAmount * 0.62);
+      pitchTarget = Math.min(pitchTarget, 0.04 - this.stallAmount * 0.56);
     }
 
-    pitchTarget = clamp(pitchTarget, -1.16, 0.86);
-    const pitchRate = this.flare > 0.35 ? 5.8 : 4.8;
+    pitchTarget = clamp(pitchTarget, -1.12, 0.82);
+    const pitchRate = this.flare > 0.35 ? 4.2 : 3.2;
     this.pitch += (pitchTarget - this.pitch) * (1 - Math.exp(-pitchRate * dt));
 
     // --- 3. True Airspeed, Lift (v^2), Drag & Continuous/Discrete Wingbeat Power ---
@@ -724,8 +792,11 @@ export class FlightEngine {
         }
       }
 
-      // Perch Landing check (flare or fly gently over a lighthouse, spire summit, or boat mast)
-      if (this.perchCooldown <= 0 && worldQuery.perches && (this.flare > 0.2 || this.airspeed < 22.5)) {
+      // Perch Landing & Flare-Assisted Approach (lighthouses, sea stacks, arches, masts, Cloud Spire)
+      this.nearbyPerch = null;
+      if (this.perchCooldown <= 0 && worldQuery.perches) {
+        let bestP = null;
+        let bestDist = 46;
         for (let i = 0; i < worldQuery.perches.length; i++) {
           const p = worldQuery.perches[i];
           const pt = p.getPos ? p.getPos(this.time) : p;
@@ -733,18 +804,48 @@ export class FlightEngine {
           const dz = this.pos.z - pt.z;
           const dy = this.pos.y - pt.y;
           const horiz = Math.hypot(dx, dz);
-          if (horiz < (p.radius || 3.2) + 3.6 && dy > -1.6 && dy < 4.6) {
+          const dist3 = Math.hypot(horiz, dy);
+          if (dist3 < bestDist) {
+            bestDist = dist3;
+            bestP = { p, pt, dx, dy, dz, horiz, dist: dist3 };
+          }
+        }
+
+        if (bestP) {
+          const r = bestP.p.radius || 3.2;
+          this.nearbyPerch = {
+            x: bestP.pt.x,
+            y: bestP.pt.y,
+            z: bestP.pt.z,
+            radius: r,
+            horiz: bestP.horiz,
+            dist: bestP.dist,
+            label: bestP.p.label || 'spire'
+          };
+
+          // Gentle flare-assisted approach braking: flaring near a summit pulls you cleanly toward landing!
+          if (this.flare > 0.12 && bestP.horiz < r + 11.5 && bestP.dy > -2.5 && bestP.dy < 10.5) {
+            const pull = clamp(this.flare * 3.8 * dt, 0, 0.22);
+            this.pos.x += (bestP.pt.x - this.pos.x) * pull;
+            this.pos.z += (bestP.pt.z - this.pos.z) * pull;
+            this.pos.y += (bestP.pt.y + 0.5 - this.pos.y) * pull * 1.1;
+            this.speed *= Math.exp(-2.8 * dt);
+          }
+
+          const slowEnough = this.flare > 0.12 || (this.airspeed < 26.5 && this.tuck < 0.2);
+          if (slowEnough && bestP.horiz < r + 5.2 && bestP.dy > -2.0 && bestP.dy < 5.6) {
             this.perched = true;
-            this.perchTarget = p;
+            this.perchTarget = bestP.p;
+            this.nearbyPerch = null;
             this.perchTime = 0;
-            this.pos.x = pt.x;
-            this.pos.y = pt.y;
-            this.pos.z = pt.z;
+            this.pos.x = bestP.pt.x;
+            this.pos.y = bestP.pt.y;
+            this.pos.z = bestP.pt.z;
             this.speed = 0;
             this.vy = 0;
-            this.eventQueue.push({ type: 'perch', label: p.label || 'spire' });
+            this.eventQueue.push({ type: 'perch', label: bestP.p.label || 'spire' });
             this._unlock('perch');
-            if (p.isCloudSpire) {
+            if (bestP.p.isCloudSpire) {
               this._unlock('cloud_spire');
             }
             return;
@@ -849,38 +950,58 @@ export class FlightEngine {
     this.skimming = this.altAboveWave < 5.4 && this.airspeed > 16;
     if (this.skimming) {
       this.skimStreak += dt;
+      if (this.skimStreak >= this.nextSkimMilestone) {
+        this.eventQueue.push({ type: 'skim_tick', seconds: Number(this.skimStreak.toFixed(1)) });
+        this.nextSkimMilestone += 4.0;
+        this.flow = clamp(this.flow + 0.14, 0, 1);
+      }
       if (this.skimStreak >= 3.8) {
         this._unlock('skim');
       }
     } else {
-      this.skimStreak = Math.max(0, this.skimStreak - dt * 1.5);
+      if (this.skimStreak > 0) {
+        this.skimStreak = Math.max(0, this.skimStreak - dt * 1.8);
+        if (this.skimStreak < 1.0) this.nextSkimMilestone = 3.0;
+      }
     }
 
-    // --- 7. Breakthroughs & Flow ---
-    if (this.airspeed > 46 && this.tuck > 0.4) {
+    // --- 7. Breakthroughs, Repeatable Feats & Flow ---
+    if (this.airspeed > 39 && this.tuck > 0.35) {
       this.peakDiveSpeed = Math.max(this.peakDiveSpeed, this.airspeed);
       this.diveWindowTimer = 3.2;
     } else if (this.diveWindowTimer > 0) {
       this.diveWindowTimer -= dt;
-      if (this.peakDiveSpeed > 48 && this.pitch > 0.22 && this.altAboveWave < 30) {
-        this._unlock('stoop');
+      if (this.peakDiveSpeed > 40 && this.pitch > 0.2 && this.altAboveWave < 36) {
+        const speedKt = Math.round(this.peakDiveSpeed * 1.94384);
+        this.eventQueue.push({ type: 'stoop_pullout', speedKt });
+        if (this.peakDiveSpeed > 46) {
+          this._unlock('stoop');
+        }
         this.flow = clamp(this.flow + 0.28, 0, 1);
         this.peakDiveSpeed = 0;
         this.diveWindowTimer = 0;
       }
     }
 
-    if (this.inUpdraft && this.vy > 1.2) {
+    if (this.inUpdraft && this.vy > 1.0) {
       this.updraftNoFlapClimb += this.vy * dt;
-      if (this.updraftNoFlapClimb >= 16) {
+      if (this.updraftNoFlapClimb >= this.nextUpdraftMilestone) {
+        this.eventQueue.push({ type: 'updraft_climb', gainedM: Math.round(this.updraftNoFlapClimb) });
+        this.nextUpdraftMilestone += 18;
+        this.flow = clamp(this.flow + 0.14, 0, 1);
         this._unlock('updraft');
       }
+    } else if (!this.inUpdraft && this.updraftNoFlapClimb > 0 && this.flapTimer > 0) {
+      this.updraftNoFlapClimb = 0;
+      this.nextUpdraftMilestone = 16;
     }
 
     this.aboveClouds = this.pos.y > 112;
-    if (this.aboveClouds) {
+    if (this.aboveClouds && !this.wasAboveClouds) {
+      this.eventQueue.push({ type: 'cloud_break' });
       this._unlock('clouds');
     }
+    this.wasAboveClouds = this.aboveClouds;
 
     let flowDelta = -0.028;
     if (this.skimming) flowDelta += 0.14;
