@@ -137,6 +137,18 @@ export const BREAKTHROUGHS = [
     title: 'The Snap Roll',
     line: 'A twist of one wingtip, and the sky turns beneath you.',
     palette: null
+  },
+  {
+    id: 'transcendence',
+    title: 'Being There',
+    line: 'Perfect speed, my son, is being there.',
+    palette: null
+  },
+  {
+    id: 'phase_rock',
+    title: 'Beyond Stone',
+    line: 'Solid rock is only an idea you have not yet flown through.',
+    palette: null
   }
 ];
 
@@ -226,6 +238,12 @@ export class FlightEngine {
     this.inWater = false;
     this.waterTime = 0;
     this.perched = false;
+    this.landing = false;
+    this.landingT = 0;
+    this.landingDuration = 0.48;
+    this.landingStartPos = null;
+    this.landingStartRoll = 0;
+    this.landingStartPitch = 0;
     this.perchTarget = null;
     this.nearbyPerch = null;
     this.perchTime = 0;
@@ -245,8 +263,13 @@ export class FlightEngine {
     this.peakDiveSpeed = 0;
     this.diveWindowTimer = 0;
 
-    // Diegetic flow (0..1) and companion flock count (0..5)
+    // Diegetic flow (0..1), companion flock (0..5), Radiant Flight & Neuromancer Transcendence!
     this.flow = 0.06;
+    this.radiant = 0;          // 0..1 silver-gull grace (flow >= 0.68)
+    this.transcendent = false; // hysteresis latch for JLS Part 3 "Being There" Neuromancer mode
+    this.transcendence = 0;    // 0..1 smooth visual & physical crossfade into cyberspace!
+    this.transcendHold = 0;
+    this.phaseCooldown = 0;
     this.flockCount = 0;
     this.flapCount = 0;
     this.archesThreaded = 0;
@@ -266,6 +289,7 @@ export class FlightEngine {
     this.time += dt;
     this.bumpCooldown = Math.max(0, this.bumpCooldown - dt);
     this.perchCooldown = Math.max(0, this.perchCooldown - dt);
+    this.phaseCooldown = Math.max(0, this.phaseCooldown - dt);
     this.flapHeave *= Math.exp(-9.0 * dt);
 
     input.update(dt, this.pitch);
@@ -284,12 +308,56 @@ export class FlightEngine {
     this.tuck = input.tuck;
     this.flare = input.flare;
 
-    // Continuous downstroke power from thumb sweeps (0..1.35)
-    const continuousDown = ((input.downPowerL || 0) + (input.downPowerR || 0)) * 0.5;
+    // Continuous symmetric two-wing downstroke power (pulling one thumb down is pure banking!)
+    const continuousDown = input.flapPower !== undefined
+      ? input.flapPower
+      : ((input.downPowerL || 0) + (input.downPowerR || 0)) * 0.5;
     const kbActivity = this.flapTimer > 0 ? 1 : 0;
     this.flapActivity = Math.max(input.flapActivity || 0, kbActivity);
 
     this.waveY = getWaveHeight(this.pos.x, this.pos.z, this.time);
+
+    // --- Smooth 0.48s Animated Landing Touchdown (Zero Abrupt Teleport!) ---
+    if (this.landing && this.perchTarget) {
+      this.landingT += dt / this.landingDuration;
+      const p = this.perchTarget;
+      const pt = p.getPos ? p.getPos(this.time) : p;
+      const u = clamp(this.landingT, 0, 1);
+      // Smooth cubic-out glide down onto the stone
+      const ease = 1 - Math.pow(1 - u, 3);
+      const sp = this.landingStartPos;
+      this.pos.x = sp.x + (pt.x - sp.x) * ease;
+      this.pos.z = sp.z + (pt.z - sp.z) * ease;
+      // Gentle arched touchdown curve that settles cleanly onto the summit
+      this.pos.y = sp.y + (pt.y - sp.y) * ease + Math.sin(u * Math.PI) * 0.45;
+      this.roll = this.landingStartRoll * (1 - ease);
+      this.visualRoll = this.roll;
+      // Classic gull landing flare: pitch nose up briefly to brake, then settle level
+      const flareArch = Math.sin(u * Math.PI) * 0.32;
+      this.pitch = this.landingStartPitch * (1 - ease) + flareArch + 0.04 * ease;
+      this.speed *= Math.exp(-6.5 * dt);
+      this.airspeed = this.speed;
+      this.vy = 0;
+      this.altAboveWave = Math.max(0, this.pos.y - this.waveY);
+
+      if (u >= 1) {
+        this.landing = false;
+        this.perched = true;
+        this.perchTime = 0;
+        this.pos.x = pt.x;
+        this.pos.y = pt.y;
+        this.pos.z = pt.z;
+        this.speed = 0;
+        this.roll = 0;
+        this.visualRoll = 0;
+        this.eventQueue.push({ type: 'perch', label: p.label || 'spire' });
+        this._unlock('perch');
+        if (p.isCloudSpire) {
+          this._unlock('cloud_spire');
+        }
+      }
+      return;
+    }
 
     // --- Perched on a Lighthouse, Spire, or Boat Mast! ---
     if (this.perched && this.perchTarget) {
@@ -461,6 +529,13 @@ export class FlightEngine {
       this.pitch += (0.14 - this.pitch) * (1 - Math.exp(-4.0 * dt));
       this.roll += (wingDiff * 0.16 - this.roll) * (1 - Math.exp(-5.0 * dt));
 
+      // Resting on the waves smoothly exits Transcendence
+      if (this.transcendent) {
+        this.transcendent = false;
+        this.eventQueue.push({ type: 'transcend_exit' });
+      }
+      this.transcendence = Math.max(0, this.transcendence - dt * 1.4);
+      this.radiant = Math.max(0, this.radiant - dt * 1.4);
       if (continuousDown < 0.08) {
         this.energy = clamp(this.energy + dt * 0.34, 0, 1);
       }
@@ -534,10 +609,13 @@ export class FlightEngine {
     pitchTarget += avgWing * 0.28 * steadyWeight;
     pitchTarget -= this.tuck * 0.88;
 
-    const flareAuthority = clamp((this.airspeed - 11) / 22, 0.15, 1.15);
-    // If flaring right above a perch summit, keep pitch gentle so you settle onto it instead of rocketing over it!
-    const perchBrake = this.nearbyPerch && this.nearbyPerch.horiz < this.nearbyPerch.radius + 12 && this.flare > 0.12;
-    pitchTarget += this.flare * (perchBrake ? 0.12 : 0.68) * flareAuthority;
+    // Flare behavior adapts naturally to airspeed:
+    // - High dive speed (> 28 m/s): converts kinetic energy into a dramatic climbing swoop!
+    // - Cruise / approach speed (<= 28 m/s): acts as a steady, controllable cupped-wing airbrake!
+    const swoopFactor = clamp((this.airspeed - 24) / 22, 0, 1);
+    const brakePitch = 0.16 + swoopFactor * 0.56;
+    const perchBrake = this.nearbyPerch && this.nearbyPerch.horiz < this.nearbyPerch.radius + 14 && this.flare > 0.15;
+    pitchTarget += this.flare * (perchBrake ? 0.12 : brakePitch);
 
     pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.11 * steadyWeight;
 
@@ -550,9 +628,9 @@ export class FlightEngine {
       pitchTarget += continuousDown * freshness * 0.1;
     }
 
-    // True aerodynamic stall below ~15 m/s airspeed (less nose-drop while actively flapping out of stall!)
-    const STALL_SPEED = 15.0;
-    const stallTarget = clamp((STALL_SPEED - this.airspeed) / 6.0, 0, 1);
+    // True aerodynamic stall below ~14.5 m/s (vanishes completely in Transcendence!)
+    const stallThreshold = (15.0 - this.flare * 4.5) * (1 - this.transcendence * 0.85);
+    const stallTarget = clamp((stallThreshold - this.airspeed) / 5.5, 0, 1) * (1 - this.transcendence);
     this.stallAmount += (stallTarget - this.stallAmount) * (1 - Math.exp(-5.0 * dt));
 
     if (this.stallAmount > 0.05 && this.flapActivity < 0.35) {
@@ -581,11 +659,15 @@ export class FlightEngine {
     const targetAirspeed = Math.max(5.5, this.speed + headwind * 0.42);
     this.airspeed += (targetAirspeed - this.airspeed) * (1 - Math.exp(-6.0 * dt));
 
-    const cdParasitic = 0.022 * (0.11 + 0.89 * wingSpread) + this.flare * 0.044;
+    // Strong progressive airbrake drag when flaring; Radiant & Transcendence soften drag into pure thought-speed!
+    const flowDragRelief = 1 - this.radiant * 0.22 - this.transcendence * 0.56;
+    const cdParasitic = (0.022 * (0.11 + 0.89 * wingSpread) * flowDragRelief) + this.flare * 0.095;
     const parasiticDrag = cdParasitic * this.airspeed * this.airspeed * 0.165;
+    // Extra linear airbrake bleed at slow approach speeds when actively flaring
+    const flareLinearBrake = this.flare * clamp((this.airspeed - 9.5) / 14, 0, 1) * 4.8;
 
     const bankLoad = 1 / Math.max(0.42, Math.cos(this.roll));
-    const inducedDrag = (1 - 0.55 * groundEffect) * (2.1 * bankLoad) / Math.max(7, this.airspeed * 0.45);
+    const inducedDrag = (1 - 0.55 * groundEffect) * (1 - 0.65 * this.transcendence) * (2.1 * bankLoad) / Math.max(7, this.airspeed * 0.45);
 
     const gravityAlongPath = -GRAVITY * Math.sin(this.pitch);
 
@@ -602,7 +684,6 @@ export class FlightEngine {
       flapLift += env * this.flapStrength * 23.0 * liftEff;
     }
     if (continuousDown > 0.04) {
-      // Direct continuous downstroke thrust & climb lift — upstroke gives 0 penalty!
       const pwr = continuousDown * freshness;
       flapThrust += pwr * 28.0 * thrustEff;
       flapLift += pwr * 17.5 * liftEff;
@@ -613,19 +694,23 @@ export class FlightEngine {
     const slipstreamThrust = wakeDraft * 3.8;
     const slipstreamLift = wakeDraft * 2.8;
 
-    this.speed += (gravityAlongPath - parasiticDrag * (1 - 0.32 * wakeDraft) - inducedDrag + flapThrust + slipstreamThrust) * dt;
-    this.speed = clamp(this.speed, 6.5, 78);
+    // Thought-Speed warp acceleration when pinching inward inside Neuromancer Transcendence!
+    const warpThrust = this.transcendence * (2.6 + this.tuck * 14.5) * (1 - this.flare);
+    const maxSpeed = 78 + this.transcendence * 20;
+
+    this.speed += (gravityAlongPath - parasiticDrag * (1 - 0.32 * wakeDraft) - flareLinearBrake - inducedDrag + flapThrust + slipstreamThrust + warpThrust) * dt;
+    this.speed = clamp(this.speed, 6.5, maxSpeed);
 
     // --- 4. Aerodynamic Lift vs. Gravity (No Phantom Antigravity While Coasting!) ---
     const V_REF = 20.5;
     const liftRatio = Math.pow(this.airspeed / V_REF, 2) * wingSpread * Math.max(0.32, Math.cos(this.roll));
-    const flareLiftBonus = this.flare * clamp((this.airspeed - 13) / 18, 0, 1.45) * 0.82;
-    const effectiveLift = (liftRatio + flareLiftBonus) * (1 - 0.6 * this.stallAmount);
+    const flareHoverCushion = this.flare * clamp((this.airspeed - 8.5) / 10, 0, 1) * 0.42;
+    const flareSwoopBonus = this.flare * swoopFactor * clamp((this.airspeed - 20) / 18, 0, 1.4) * 0.88;
+    const effectiveLift = (liftRatio + flareHoverCushion + flareSwoopBonus) * (1 - 0.6 * this.stallAmount);
 
-    // Upper cap stays low (+1.2) during level/neutral glide so you can't levitate forever;
-    // flaring at high speed opens the cap (+15) for dramatic dive-to-climb swoops!
-    const liftForce = clamp((effectiveLift - 1.0) * 6.4, -13.5, 1.2 + this.flare * 14.0);
-    const baseSink = (1.65 + 1.25 * Math.abs(Math.sin(this.roll))) * (1 - 0.68 * groundEffect);
+    const liftForce = clamp((effectiveLift - 1.0) * 6.4, -13.5, 1.2 + this.flare * swoopFactor * 14.0);
+    // Radiant & Transcendence grant effortless buoyant glide across cyberspace!
+    const baseSink = (1.65 + 1.25 * Math.abs(Math.sin(this.roll))) * (1 - 0.68 * groundEffect) * (1 - this.radiant * 0.35 - this.transcendence * 0.62);
 
     // Wave-slope soaring cushion near swells (stretches glide, doesn't grant perpetual flight)
     let waveSlopeLift = 0;
@@ -687,9 +772,11 @@ export class FlightEngine {
     this.draftStrength += (updraftLift - this.draftStrength) * (1 - Math.exp(-5.0 * dt));
     this.inUpdraft = this.draftStrength > 2.2;
 
-    // Wing stamina recovers quickly whenever NOT actively flapping — fastest when soaring in updrafts or slipstream!
-    if (this.flapTimer <= 0 && continuousDown < 0.08) {
-      const soarBonus = (this.inUpdraft || this.skimming || this.inSlipstream) ? 0.27 : 0.14;
+    // Wing stamina recovers quickly whenever NOT actively flapping — infinite in Transcendence!
+    if (this.transcendence > 0.5) {
+      this.energy = clamp(this.energy + 0.8 * dt, 0, 1);
+    } else if (this.flapTimer <= 0 && continuousDown < 0.08) {
+      const soarBonus = (this.inUpdraft || this.skimming || this.inSlipstream || this.radiant > 0.3) ? 0.30 : 0.14;
       this.energy = clamp(this.energy + soarBonus * dt, 0, 1);
     }
 
@@ -730,6 +817,17 @@ export class FlightEngine {
 
         if (dist < effR + 10.5) nearCliff = true;
         if (dist < effR + 1.35) {
+          // JLS Part 3: In Neuromancer Transcendence, solid rock is an illusion — PHASE STRAIGHT THROUGH!
+          if (this.transcendence > 0.55) {
+            if (this.phaseCooldown <= 0) {
+              this.phaseCooldown = 1.6;
+              this.flow = clamp(this.flow + 0.14, 0, 1);
+              this.speed = Math.min(96, this.speed + 4.0);
+              this.eventQueue.push({ type: 'phase_rock', x: this.pos.x, y: this.pos.y, z: this.pos.z });
+              this._unlock('phase_rock');
+            }
+            continue;
+          }
           const nx = dist > 0.01 ? dx / dist : 1;
           const nz = dist > 0.01 ? dz / dist : 0;
           this.pos.x = ob.x + nx * (effR + 1.6);
@@ -757,6 +855,15 @@ export class FlightEngine {
           const along = dx * r.tx + dz * r.tz;
           const across = dx * r.nx + dz * r.nz;
           if (Math.abs(along) < r.halfLen + 1.2 && Math.abs(across) < r.halfThick + 1.5) {
+            if (this.transcendence > 0.55) {
+              if (this.phaseCooldown <= 0) {
+                this.phaseCooldown = 1.6;
+                this.flow = clamp(this.flow + 0.14, 0, 1);
+                this.eventQueue.push({ type: 'phase_rock', x: this.pos.x, y: this.pos.y, z: this.pos.z });
+                this._unlock('phase_rock');
+              }
+              continue;
+            }
             const side = across >= 0 ? 1 : -1;
             const push = r.halfThick + 1.8 - Math.abs(across);
             this.pos.x += r.nx * side * push;
@@ -813,6 +920,8 @@ export class FlightEngine {
 
         if (bestP) {
           const r = bestP.p.radius || 3.2;
+          // Intentional landing requires actively braking (flare > 0.25) or deliberately slow airspeed (< 15.5)
+          const intentionalSlow = (this.flare > 0.25 && this.airspeed < 19.0) || (this.airspeed < 15.5 && this.tuck < 0.15);
           this.nearbyPerch = {
             x: bestP.pt.x,
             y: bestP.pt.y,
@@ -820,34 +929,29 @@ export class FlightEngine {
             radius: r,
             horiz: bestP.horiz,
             dist: bestP.dist,
+            ready: intentionalSlow,
             label: bestP.p.label || 'spire'
           };
 
-          // Gentle flare-assisted approach braking: flaring near a summit pulls you cleanly toward landing!
-          if (this.flare > 0.12 && bestP.horiz < r + 11.5 && bestP.dy > -2.5 && bestP.dy < 10.5) {
-            const pull = clamp(this.flare * 3.8 * dt, 0, 0.22);
-            this.pos.x += (bestP.pt.x - this.pos.x) * pull;
-            this.pos.z += (bestP.pt.z - this.pos.z) * pull;
-            this.pos.y += (bestP.pt.y + 0.5 - this.pos.y) * pull * 1.1;
-            this.speed *= Math.exp(-2.8 * dt);
+          // Gentle flare-braking guidance ONLY when actively flaring near the summit (never yanks fast gliders!)
+          if (this.flare > 0.25 && bestP.horiz < r + 12.0 && bestP.dy > -2.0 && bestP.dy < 10.0) {
+            this.speed *= Math.exp(-2.4 * dt);
+            if (this.airspeed < 19.5) {
+              const pull = clamp(this.flare * 2.4 * dt, 0, 0.12);
+              this.pos.x += (bestP.pt.x - this.pos.x) * pull;
+              this.pos.z += (bestP.pt.z - this.pos.z) * pull;
+            }
           }
 
-          const slowEnough = this.flare > 0.12 || (this.airspeed < 26.5 && this.tuck < 0.2);
-          if (slowEnough && bestP.horiz < r + 5.2 && bestP.dy > -2.0 && bestP.dy < 5.6) {
-            this.perched = true;
+          // Enter silky 0.48s animated landing touchdown instead of abruptly snapping!
+          if (intentionalSlow && bestP.horiz < r + 4.4 && bestP.dy > -1.5 && bestP.dy < 5.2) {
+            this.landing = true;
+            this.landingT = 0;
+            this.landingStartPos = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
+            this.landingStartRoll = this.roll;
+            this.landingStartPitch = this.pitch;
             this.perchTarget = bestP.p;
             this.nearbyPerch = null;
-            this.perchTime = 0;
-            this.pos.x = bestP.pt.x;
-            this.pos.y = bestP.pt.y;
-            this.pos.z = bestP.pt.z;
-            this.speed = 0;
-            this.vy = 0;
-            this.eventQueue.push({ type: 'perch', label: bestP.p.label || 'spire' });
-            this._unlock('perch');
-            if (bestP.p.isCloudSpire) {
-              this._unlock('cloud_spire');
-            }
             return;
           }
         }
@@ -1003,18 +1107,44 @@ export class FlightEngine {
     }
     this.wasAboveClouds = this.aboveClouds;
 
-    let flowDelta = -0.028;
+    let flowDelta = this.transcendent ? -0.02 : -0.026;
     if (this.skimming) flowDelta += 0.14;
     if (this.nearCliff && this.airspeed > 18) flowDelta += 0.15;
     if (this.inUpdraft) flowDelta += 0.11;
     if (this.inSlipstream) flowDelta += 0.16;
     if (this.airspeed > 44) flowDelta += 0.085;
-    if (this.aboveClouds) flowDelta += 0.055;
+    if (this.aboveClouds) flowDelta += 0.06;
+    if (this.transcendent && this.flare > 0.55) flowDelta -= 0.16; // deliberately braking returns you to the coast
 
     this.flow = clamp(this.flow + flowDelta * dt, 0, 1);
     this.flockCount = Math.min(5, Math.floor(this.flow * 5.6));
     if (this.flockCount >= 5) {
       this._unlock('flock');
     }
+
+    // --- 8. Radiant Flight & Neuromancer Transcendence ("Being There") ---
+    const radTarget = clamp((this.flow - 0.66) / 0.24, 0, 1);
+    this.radiant += (radTarget - this.radiant) * (1 - Math.exp(-2.2 * dt));
+
+    if (!this.transcendent) {
+      if (this.flow >= 0.90) {
+        this.transcendHold += dt;
+        if (this.transcendHold >= 0.65) {
+          this.transcendent = true;
+          this.transcendHold = 0;
+          this.eventQueue.push({ type: 'transcend_enter' });
+          this._unlock('transcendence');
+        }
+      } else {
+        this.transcendHold = Math.max(0, this.transcendHold - dt * 1.5);
+      }
+    } else if (this.flow < 0.56) {
+      this.transcendent = false;
+      this.eventQueue.push({ type: 'transcend_exit' });
+    }
+
+    const trTarget = this.transcendent ? 1 : 0;
+    const trRate = this.transcendent ? 1.5 : 1.1;
+    this.transcendence += (trTarget - this.transcendence) * (1 - Math.exp(-trRate * dt));
   }
 }

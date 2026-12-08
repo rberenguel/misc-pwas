@@ -366,8 +366,9 @@ function drawWingGuides() {
   const alphaL = Math.max(introAlpha, activeAlphaL);
   const alphaR = Math.max(introAlpha, activeAlphaR);
 
-  const isDark = Boolean(PALETTES[scene.paletteIndex].darkTheme);
-  const strokeRgb = isDark ? '244, 239, 230' : '24, 28, 34';
+  const isCyber = (flight.transcendence || 0) > 0.35;
+  const isDark = Boolean(PALETTES[scene.paletteIndex].darkTheme) || isCyber;
+  const strokeRgb = isCyber ? '0, 245, 255' : (isDark ? '244, 239, 230' : '24, 28, 34');
 
   const topY = h * 0.16;
   const botY = h * 0.86;
@@ -547,6 +548,15 @@ function loop(now) {
         showFeat('Updraft Climb', `+${ev.gainedM}m`, true);
       } else if (ev.type === 'cloud_break') {
         showFeat('Above the Clouds', '', true);
+      } else if (ev.type === 'transcend_enter') {
+        audio.playTranscendEnter();
+        showFeat('Being There', 'cyberspace', false);
+      } else if (ev.type === 'phase_rock') {
+        audio.playPhaseThrough();
+        scene.spawnSplashBurst(ev.x, ev.y, ev.z);
+        storage.increment('phases');
+        storage.save(true);
+        showFeat('Phase Through', `×${storage.data.totals.phases}`, false);
       } else if (ev.type === 'whale_song') {
         audio.playWhaleSong();
         storage.increment('whales');
@@ -592,6 +602,10 @@ function loop(now) {
   } else {
     takeoffHint.classList.add('hidden');
   }
+
+  // Keep top whispers & ghost controls crisp white during dark palettes OR Neuromancer Transcendence!
+  const cyberDark = (flight.transcendence || 0) > 0.35;
+  document.body.classList.toggle('theme-dark', Boolean(PALETTES[scene.paletteIndex].darkTheme) || cyberDark);
 
   scene.update(dt, flight, !started, elder);
   audio.update(flight, isFlying, elder);

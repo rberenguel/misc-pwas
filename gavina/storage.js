@@ -33,6 +33,7 @@ function defaultLog() {
       streamers: 0,
       perches: 0,
       rolls: 0,
+      phases: 0,
       whales: 0
     },
     records: {

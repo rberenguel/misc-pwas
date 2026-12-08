@@ -168,10 +168,11 @@ export class FlightAudio {
     const skimVol = flight.skimming ? clamp((airspeed - 15) / 36, 0.25, 1) * 0.12 : 0.0001;
     this.skimGain.gain.setTargetAtTime(skimVol, now, 0.08);
 
-    // Ethereal harmonic swell blooms with flow, Elder slipstream, or above the cloud deck
+    // Ethereal harmonic swell blooms with flow, Elder slipstream, above clouds, or Neuromancer Transcendence!
     const flowBloom = clamp((flight.flow - 0.3) / 0.7, 0, 1);
     const wakeBloom = elder ? elder.wakeStrength * 0.085 : 0;
-    const padVol = Math.max(flowBloom * 0.075, wakeBloom, flight.aboveClouds ? 0.075 : 0) + 0.0001;
+    const cyberBloom = (flight.transcendence || 0) * 0.11;
+    const padVol = Math.max(flowBloom * 0.075, wakeBloom, cyberBloom, flight.aboveClouds ? 0.075 : 0) + 0.0001;
     this.padGain.gain.setTargetAtTime(padVol, now, 0.35);
   }
 
@@ -451,6 +452,55 @@ export class FlightAudio {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.9);
+  }
+
+  playTranscendEnter() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Deep, glassy Neuromancer / Vangelis synth fifths swell sweeping open through lowpass
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.Q.value = 3.2;
+    lp.frequency.setValueAtTime(180, now);
+    lp.frequency.exponentialRampToValueAtTime(2600, now + 1.35);
+    lp.frequency.exponentialRampToValueAtTime(520, now + 3.2);
+    lp.connect(this.masterGain);
+
+    const freqs = [110.0, 164.81, 220.0, 329.63, 493.88];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+      osc.frequency.value = f * (1 + (idx % 2 === 0 ? 0.003 : -0.003));
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(idx < 2 ? 0.032 : 0.028, now + 0.85);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 3.3);
+      osc.connect(g);
+      g.connect(lp);
+      osc.start(now);
+      osc.stop(now + 3.4);
+    });
+  }
+
+  playPhaseThrough() {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Crystalline neon shiver when slicing straight through solid wireframe stone
+    const notes = [587.33, 880.0, 1174.66, 1318.51];
+    notes.forEach((f, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.035;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.06, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.72);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.76);
+    });
   }
 
   playWhaleSong() {

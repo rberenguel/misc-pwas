@@ -426,6 +426,94 @@ export class GavinaScene {
     ou.uInk.value.copy(a.ink);
   }
 
+  _applyFlowVisuals(cyber, radiant) {
+    // Smoothly morph Moebius cel/ink coast -> Radiant Silver -> Full Neuromancer Cyberspace!
+    const c = Math.max(0, Math.min(1, cyber || 0));
+    const r = Math.max(0, Math.min(1, radiant || 0));
+
+    this.skyMat.uniforms.uCyber.value = c;
+    this.oceanMat.uniforms.uCyber.value = c;
+
+    if (c > 0.005 || r > 0.005) {
+      const a = this.activePalette;
+      const cyberFog = new THREE.Color(0x07061a);
+      const cyberCyan = new THREE.Color(0x00f5ff);
+      const cyberMagenta = new THREE.Color(0xff2bd6);
+      const cyberGlass = new THREE.Color(0x0b1026);
+      const cyberCloud = new THREE.Color(0x1f1442);
+
+      this.fog.color.copy(a.fog).lerp(cyberFog, c);
+      this.oceanMat.uniforms.uFog.value.copy(this.fog.color);
+
+      // Sea stacks, arches, cliffs, & spires dissolve into hollow translucent dark-glass ICE wireframes!
+      this.rockMat.color.copy(a.rock).lerp(cyberGlass, c);
+      this.rockAccentMat.color.copy(a.rockAccent).lerp(cyberGlass, c);
+      const isTranslucent = c > 0.04;
+      if (this.rockMat.transparent !== isTranslucent) {
+        this.rockMat.transparent = isTranslucent;
+        this.rockAccentMat.transparent = isTranslucent;
+        this.rockMat.needsUpdate = true;
+        this.rockAccentMat.needsUpdate = true;
+      }
+      this.rockMat.opacity = 1 - c * 0.78;
+      this.rockAccentMat.opacity = 1 - c * 0.78;
+      this.rockMat.depthWrite = c < 0.25;
+      this.rockAccentMat.depthWrite = c < 0.25;
+
+      // Crisp EdgesGeometry lines ignite into blazing electric cyan wireframes!
+      this.edgeMat.color.copy(a.ink).lerp(cyberCyan, c);
+      this.edgeMat.opacity = 0.82 + c * 0.18;
+
+      // Gull outlines shift from charcoal ink -> radiant silver -> glowing neon cyan
+      this.outlineMat.color.copy(a.ink).lerp(new THREE.Color(0x2a3548), r * 0.4).lerp(cyberCyan, c);
+
+      // Gull plumage shifts ivory -> pure silver-white -> chrome vector construct with magenta wingtips!
+      if (this.gullWhiteMat && this.gullTipMat) {
+        this.gullWhiteMat.color.setHex(0xfaf8f2)
+          .lerp(new THREE.Color(0xffffff), r * 0.8)
+          .lerp(new THREE.Color(0xe6ffff), c);
+        this.gullTipMat.color.setHex(0x222730)
+          .lerp(new THREE.Color(0x6e8599), r * 0.35)
+          .lerp(cyberMagenta, c);
+      }
+
+      // Thermals ignite magenta, wind streaks ignite electric cyan, foam collars glow cyan
+      this.thermalLineMat.color.setHex(0xffffff).lerp(cyberMagenta, c);
+      this.thermalLineMat.opacity = 0.34 + r * 0.14 + c * 0.48;
+      this.windStreakMat.color.setHex(0xffffff).lerp(cyberCyan, c);
+      this.windStreakMat.opacity = 0.28 + r * 0.14 + c * 0.5;
+      this.foamRingMat.color.copy(a.seaFoam).lerp(cyberCyan, c);
+      this.cloudMat.color.copy(a.cloud).lerp(new THREE.Color(0x9a4dff), c);
+      this.cloudMat.wireframe = c > 0.35;
+      if (this.cloudMat.transparent !== isTranslucent) {
+        this.cloudMat.transparent = isTranslucent;
+        this.cloudMat.needsUpdate = true;
+      }
+      this.cloudMat.opacity = 1 - c * 0.55;
+    } else if (this.rockMat.transparent) {
+      this.rockMat.transparent = false;
+      this.rockAccentMat.transparent = false;
+      this.rockMat.opacity = 1;
+      this.rockAccentMat.opacity = 1;
+      this.rockMat.depthWrite = true;
+      this.rockAccentMat.depthWrite = true;
+      this.rockMat.needsUpdate = true;
+      this.rockAccentMat.needsUpdate = true;
+      this.cloudMat.wireframe = false;
+      this.cloudMat.transparent = false;
+      this.cloudMat.opacity = 1;
+      this.cloudMat.needsUpdate = true;
+      this.thermalLineMat.color.setHex(0xffffff);
+      this.thermalLineMat.opacity = 0.34;
+      this.windStreakMat.color.setHex(0xffffff);
+      this.windStreakMat.opacity = 0.28;
+      if (this.gullWhiteMat && this.gullTipMat) {
+        this.gullWhiteMat.color.setHex(0xfaf8f2);
+        this.gullTipMat.color.setHex(0x222730);
+      }
+    }
+  }
+
   _buildSkyDome() {
     const geo = new THREE.SphereGeometry(1150, 32, 20);
     this.skyMat = new THREE.ShaderMaterial({
@@ -438,7 +526,8 @@ export class GavinaScene {
         uSunColor: { value: new THREE.Color(PALETTES[0].sunColor) },
         uSunHalo: { value: new THREE.Color(PALETTES[0].sunHalo) },
         uSunDir: { value: PALETTES[0].sunDir.clone() },
-        uInk: { value: new THREE.Color(PALETTES[0].ink) }
+        uInk: { value: new THREE.Color(PALETTES[0].ink) },
+        uCyber: { value: 0 }
       },
       vertexShader: `
         varying vec3 vDir;
@@ -454,7 +543,15 @@ export class GavinaScene {
         uniform vec3 uSunHalo;
         uniform vec3 uSunDir;
         uniform vec3 uInk;
+        uniform float uCyber;
         varying vec3 vDir;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(234.34, 435.345));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0.0, 1.0);
@@ -471,6 +568,29 @@ export class GavinaScene {
           col = mix(col, uSunHalo, halo * 0.42);
           col = mix(col, uSunColor, disc);
           col = mix(col, uInk, rim * 0.3);
+
+          // Full Neuromancer Cyberspace Sky Crossfade!
+          if (uCyber > 0.005) {
+            vec3 voidCol = mix(vec3(0.08, 0.03, 0.16), vec3(0.015, 0.02, 0.06), smoothstep(0.0, 0.55, h));
+            // Electric magenta-cyan horizon laser glow
+            float hGlow = exp(-abs(d.y) * 14.0);
+            voidCol += vec3(0.85, 0.12, 0.72) * hGlow * 0.55;
+            voidCol += vec3(0.0, 0.95, 1.0) * smoothstep(0.018, 0.0, abs(d.y)) * 0.65;
+
+            // Concentric glowing cyan & magenta geometric rings around the sun!
+            float ring1 = smoothstep(0.0022, 0.0, abs(sunDot - 0.9925));
+            float ring2 = smoothstep(0.0018, 0.0, abs(sunDot - 0.978));
+            float ring3 = smoothstep(0.0015, 0.0, abs(sunDot - 0.958));
+            voidCol += vec3(1.0, 0.2, 0.84) * (disc * 0.75 + ring1 * 0.95);
+            voidCol += vec3(0.0, 0.96, 1.0) * (ring2 * 0.9 + ring3 * 0.55);
+
+            // Subtle cyberspace data-stars in upper void
+            vec2 starUv = floor(vec2(atan(d.z, d.x) * 42.0, d.y * 55.0));
+            float star = step(0.992, hash21(starUv)) * smoothstep(0.12, 0.35, h);
+            voidCol += vec3(0.55, 0.95, 1.0) * star * 0.8;
+
+            col = mix(col, voidCol, uCyber);
+          }
 
           gl_FragColor = vec4(col, 1.0);
         }
@@ -497,10 +617,12 @@ export class GavinaScene {
         uSunDir: { value: PALETTES[0].sunDir.clone() },
         uSunColor: { value: new THREE.Color(PALETTES[0].sunColor) },
         uInk: { value: new THREE.Color(PALETTES[0].ink) },
-        uFogDensity: { value: 0.00205 }
+        uFogDensity: { value: 0.00205 },
+        uCyber: { value: 0 }
       },
       vertexShader: `
         uniform float uTime;
+        uniform float uCyber;
         varying vec3 vWorldPos;
         varying float vWaveH;
         varying vec3 vNormal;
@@ -513,13 +635,14 @@ export class GavinaScene {
 
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          float h = waveH(wp.xz, uTime);
+          float amp = mix(1.0, 0.24, uCyber);
+          float h = waveH(wp.xz, uTime) * amp;
           wp.y = h;
 
           // Analytical partial derivatives for clean cel normals
           float eps = 0.6;
-          float hx = waveH(wp.xz + vec2(eps, 0.0), uTime);
-          float hz = waveH(wp.xz + vec2(0.0, eps), uTime);
+          float hx = waveH(wp.xz + vec2(eps, 0.0), uTime) * amp;
+          float hz = waveH(wp.xz + vec2(0.0, eps), uTime) * amp;
           vec3 n = normalize(vec3(h - hx, eps, h - hz));
 
           vWorldPos = wp.xyz;
@@ -538,6 +661,7 @@ export class GavinaScene {
         uniform vec3 uInk;
         uniform float uFogDensity;
         uniform float uTime;
+        uniform float uCyber;
 
         varying vec3 vWorldPos;
         varying float vWaveH;
@@ -568,6 +692,28 @@ export class GavinaScene {
           float spec = pow(max(dot(n, halfV), 0.0), 72.0);
           float celSpec = smoothstep(0.55, 0.62, spec);
           col = mix(col, uSunColor, celSpec * 0.52);
+
+          // Neuromancer Cyberspace Glowing Vector Grid Sea!
+          if (uCyber > 0.005) {
+            vec2 coord = vWorldPos.xz / 12.0;
+            vec2 grid = abs(fract(coord - 0.5) - 0.5) / max(fwidth(coord), vec2(0.001));
+            float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+
+            vec2 majorCoord = vWorldPos.xz / 60.0;
+            vec2 majorGrid = abs(fract(majorCoord - 0.5) - 0.5) / max(fwidth(majorCoord), vec2(0.001));
+            float majorLine = 1.0 - min(min(majorGrid.x, majorGrid.y), 1.0);
+
+            // Scrolling neon pulse wave across the cyberspace matrix
+            float scan = smoothstep(0.92, 1.0, sin(vWorldPos.z * 0.045 + uTime * 3.5));
+
+            vec3 cyberSea = vec3(0.02, 0.03, 0.09);
+            cyberSea += vec3(0.0, 0.92, 1.0) * line * 0.72;
+            cyberSea += vec3(1.0, 0.18, 0.84) * majorLine * 0.92;
+            cyberSea += vec3(0.45, 0.95, 1.0) * scan * line * 0.65;
+            cyberSea += vec3(1.0, 0.2, 0.84) * celSpec * 0.4;
+
+            col = mix(col, cyberSea, uCyber);
+          }
 
           // Exponential horizon fog
           float dist = length(cameraPosition - vWorldPos);
@@ -605,6 +751,8 @@ export class GavinaScene {
       gradientMap: this.toonGrad,
       flatShading: true
     });
+    this.gullWhiteMat = whiteMat;
+    this.gullTipMat = wingTipMat;
     const beakMat = new THREE.MeshToonMaterial({
       color: 0xe6a23c,
       gradientMap: this.toonGrad,
@@ -1975,6 +2123,7 @@ export class GavinaScene {
   update(dt, flight, isTitleOrbit = false, elder = null) {
     this.time += dt;
     this._lerpPalette(dt);
+    this._applyFlowVisuals(flight.transcendence || 0, flight.radiant || 0);
     this.updateChunks(flight.pos.x, flight.pos.z);
 
     // Snap ocean plane to world grid step around bird so waves never jitter
@@ -2098,7 +2247,7 @@ export class GavinaScene {
     const idleFlex = Math.sin(this.time * 2.1) * 0.04;
     const stallBuffet = (flight.stallAmount || 0) * Math.sin(this.time * 34) * 0.09;
 
-    // Fold wings cleanly along body when perched!
+    // Fold wings cleanly when perched, or flutter briskly into folded rest during 0.48s touchdown!
     if (flight.perched) {
       const breathe = Math.sin(this.time * 2.2) * 0.025;
       this.leftWingRig.innerPivot.scale.set(0.72, 1, 1);
@@ -2111,6 +2260,21 @@ export class GavinaScene {
       this.rightWingRig.outerPivot.rotation.set(0, -0.38, 0.32);
       this.tailPivot.rotation.x = 0.14;
       this.tailPivot.scale.set(0.75, 1, 1);
+    } else if (flight.landing) {
+      // Smooth braking flutter (first 65%) -> graceful wing fold into perch (last 35%)!
+      const u = Math.min(1, Math.max(0, flight.landingT || 0));
+      const fold = Math.max(0, (u - 0.52) / 0.48);
+      const flutter = Math.sin(u * Math.PI * 5.0) * (1 - u) * 0.42;
+      this.leftWingRig.innerPivot.scale.set(1 - fold * 0.28, 1, 1);
+      this.leftWingRig.outerPivot.scale.set(1 - fold * 0.22, 1, 1);
+      this.rightWingRig.innerPivot.scale.set(1 - fold * 0.28, 1, 1);
+      this.rightWingRig.outerPivot.scale.set(1 - fold * 0.22, 1, 1);
+      this.leftWingRig.innerPivot.rotation.set(0.32 * (1 - fold) + 0.15 * fold, fold * 1.15, flutter + fold * 0.38);
+      this.leftWingRig.outerPivot.rotation.set(0, fold * 0.38, -flutter * 0.6 - fold * 0.32);
+      this.rightWingRig.innerPivot.rotation.set(0.32 * (1 - fold) + 0.15 * fold, -fold * 1.15, -flutter - fold * 0.38);
+      this.rightWingRig.outerPivot.rotation.set(0, -fold * 0.38, flutter * 0.6 + fold * 0.32);
+      this.tailPivot.rotation.x = -0.38 * (1 - fold) + 0.14 * fold;
+      this.tailPivot.scale.set(1.45 - fold * 0.7, 1, 1);
     } else {
       const foldL = Math.max(flight.retractL || 0, flight.tuck * 0.9);
       const foldR = Math.max(flight.retractR || 0, flight.tuck * 0.9);
@@ -2138,7 +2302,7 @@ export class GavinaScene {
       this.leftWingRig.outerPivot.rotation.set(
         0,
         foldL * 0.68 - flight.flare * 0.12,
-        -flapOuter * 0.55 + whipL + flight.wingL * 0.16 - foldL * 0.34
+        -flapOuter * 0.55 + whipL - flight.wingL * 0.14 - foldL * 0.34
       );
 
       this.rightWingRig.innerPivot.rotation.set(
@@ -2149,7 +2313,7 @@ export class GavinaScene {
       this.rightWingRig.outerPivot.rotation.set(
         0,
         -(foldR * 0.68 - flight.flare * 0.12),
-        flapOuter * 0.55 + whipR - flight.wingR * 0.16 + foldR * 0.34
+        flapOuter * 0.55 + whipR + flight.wingR * 0.14 + foldR * 0.34
       );
 
       this.tailPivot.rotation.x = -flight.flare * 0.45 + flight.tuck * 0.18;
@@ -2171,35 +2335,39 @@ export class GavinaScene {
     }
 
     // --- Subtle Diegetic Landing Halo on Nearest Summit/Mast ---
-    if (!flight.perched && !flight.inWater && flight.nearbyPerch) {
+    // Faint white when cruising fast; tightens & glows warm gold once you airbrake into landing speed!
+    if (!flight.perched && !flight.landing && !flight.inWater && flight.nearbyPerch) {
       const np = flight.nearbyPerch;
-      const prox = Math.max(0, 1 - np.dist / 44);
+      const prox = Math.max(0, 1 - np.dist / 46);
       this.perchHalo.visible = prox > 0.05;
       if (this.perchHalo.visible) {
-        const pulse = 1 + Math.sin(this.time * 4.2) * 0.08;
-        this.perchHalo.position.set(np.x, np.y + 0.15, np.z);
-        this.perchHalo.scale.setScalar(Math.max(2.2, np.radius) * pulse);
-        this.perchHaloMat.opacity = prox * (0.35 + flight.flare * 0.45);
+        const pulse = 1 + Math.sin(this.time * (np.ready ? 5.5 : 3.2)) * 0.07;
+        const sizeScale = np.ready ? 0.85 : 1.15;
+        this.perchHalo.position.set(np.x, np.y + 0.18, np.z);
+        this.perchHalo.scale.setScalar(Math.max(2.0, np.radius) * sizeScale * pulse);
+        this.perchHaloMat.color.setHex(np.ready ? 0xf5cc68 : 0xffffff);
+        this.perchHaloMat.opacity = prox * (np.ready ? 0.82 : 0.24);
       }
     } else {
       this.perchHalo.visible = false;
     }
 
-    // --- Wingtip Air-Ribbons (softly tint gold in slipstream, flare vivid during barrel roll corkscrew!) ---
+    // --- Wingtip Air-Ribbons (gold in slipstream, electric cyan + hot magenta in Neuromancer Transcendence!) ---
     const speedFactor = Math.max(0, Math.min(1, (flight.airspeed - 18) / 38));
     const bankFactor = Math.abs(Math.sin(flight.roll));
     const wakeGlow = elder ? elder.wakeStrength : 0;
     const rollBoost = flight.barrelRollDir ? 0.55 : 0;
+    const cyber = flight.transcendence || 0;
     const ribbonVis = flight.inWater
       ? 0
-      : Math.min(0.95, 0.08 + speedFactor * 0.48 + bankFactor * 0.22 + flight.flow * 0.35 + wakeGlow * 0.45 + rollBoost);
+      : Math.min(0.98, 0.08 + speedFactor * 0.48 + bankFactor * 0.22 + flight.flow * 0.35 + wakeGlow * 0.45 + rollBoost + cyber * 0.45);
 
-    this.ribbonL.material.uniforms.uColor.value.setRGB(
-      1.0,
-      1.0 - wakeGlow * 0.18,
-      1.0 - wakeGlow * 0.62
-    );
-    this.ribbonR.material.uniforms.uColor.value.copy(this.ribbonL.material.uniforms.uColor.value);
+    this.ribbonL.material.uniforms.uColor.value
+      .setRGB(1.0, 1.0 - wakeGlow * 0.18, 1.0 - wakeGlow * 0.62)
+      .lerp(new THREE.Color(0x00f5ff), cyber);
+    this.ribbonR.material.uniforms.uColor.value
+      .setRGB(1.0, 1.0 - wakeGlow * 0.18, 1.0 - wakeGlow * 0.62)
+      .lerp(new THREE.Color(0xff2bd6), cyber);
 
     this._right.set(1, 0, 0).applyQuaternion(this.gull.quaternion);
     this.leftWingRig.tipMarker.getWorldPosition(this._v1);
@@ -2379,8 +2547,8 @@ export class GavinaScene {
       this.camRoll += (-flight.roll * 0.24 - this.camRoll) * (1 - Math.exp(-5.0 * dt));
       this.camera.rotateZ(this.camRoll);
 
-      // Dynamic FOV widens in high-speed stoops!
-      const targetFov = 58 + Math.max(0, (flight.airspeed - 20) / 52) * 20 + flight.tuck * 4;
+      // Dynamic FOV widens in high-speed stoops & Thought-Speed Cyberspace warp!
+      const targetFov = 58 + Math.max(0, (flight.airspeed - 20) / 52) * 20 + flight.tuck * 4 + (flight.transcendence || 0) * 8;
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-4.5 * dt));
       this.camera.updateProjectionMatrix();
     }
