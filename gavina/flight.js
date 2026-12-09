@@ -194,6 +194,25 @@ export class FlightEngine {
     return out;
   }
 
+  /**
+   * Add flow with variety scaling (prevents spamming one move like barrel rolls
+   * to instantly reach Transcendence) and gentle high-end resistance.
+   */
+  _addFlow(baseAmount, actionKey = null) {
+    let mult = 1.0;
+    if (actionKey) {
+      if (actionKey === this.lastFlowAction) {
+        this.repeatActionCount++;
+        mult = this.repeatActionCount === 1 ? 0.42 : 0.16;
+      } else {
+        this.lastFlowAction = actionKey;
+        this.repeatActionCount = 0;
+      }
+    }
+    const highTaper = this.flow > 0.65 ? (1 - 0.35 * ((this.flow - 0.65) / 0.35)) : 1.0;
+    this.flow = clamp(this.flow + baseAmount * mult * highTaper, 0, 1);
+  }
+
   reset() {
     // Launch smoothly at coastal glide height facing the hero sea arch (-Z)
     this.pos = { x: 0, y: 20, z: 46 };
@@ -264,8 +283,10 @@ export class FlightEngine {
     this.diveWindowTimer = 0;
 
     // Diegetic flow (0..1), companion flock (0..5), Radiant Flight & Neuromancer Transcendence!
-    this.flow = 0.06;
-    this.radiant = 0;          // 0..1 silver-gull grace (flow >= 0.68)
+    this.flow = 0.04;
+    this.lastFlowAction = null;
+    this.repeatActionCount = 0;
+    this.radiant = 0;          // 0..1 silver-gull grace (flow >= 0.66)
     this.transcendent = false; // hysteresis latch for JLS Part 3 "Being There" Neuromancer mode
     this.transcendence = 0;    // 0..1 smooth visual & physical crossfade into cyberspace!
     this.transcendHold = 0;
@@ -568,7 +589,7 @@ export class FlightEngine {
       this.barrelRollDir = rollCmd;
       this.barrelRollT = 0;
       this.speed = Math.min(76, this.speed + 3.2);
-      this.flow = clamp(this.flow + 0.24, 0, 1);
+      this._addFlow(0.075, 'roll');
       this.eventQueue.push({ type: 'barrel_roll_start', dir: rollCmd });
     }
 
@@ -821,7 +842,7 @@ export class FlightEngine {
           if (this.transcendence > 0.55) {
             if (this.phaseCooldown <= 0) {
               this.phaseCooldown = 1.6;
-              this.flow = clamp(this.flow + 0.14, 0, 1);
+              this._addFlow(0.06, 'phase');
               this.speed = Math.min(96, this.speed + 4.0);
               this.eventQueue.push({ type: 'phase_rock', x: this.pos.x, y: this.pos.y, z: this.pos.z });
               this._unlock('phase_rock');
@@ -858,7 +879,7 @@ export class FlightEngine {
             if (this.transcendence > 0.55) {
               if (this.phaseCooldown <= 0) {
                 this.phaseCooldown = 1.6;
-                this.flow = clamp(this.flow + 0.14, 0, 1);
+                this._addFlow(0.06, 'phase');
                 this.eventQueue.push({ type: 'phase_rock', x: this.pos.x, y: this.pos.y, z: this.pos.z });
                 this._unlock('phase_rock');
               }
@@ -891,7 +912,7 @@ export class FlightEngine {
         if (Math.abs(along) < 4.5 && Math.abs(across) < arch.halfSpan && Math.abs(dy) < arch.halfHeight) {
           this.lastArchIds.set(arch.id, this.time);
           this.archesThreaded++;
-          this.flow = clamp(this.flow + 0.34, 0, 1);
+          this._addFlow(0.11, 'arch');
           this.speed = Math.min(76, this.speed + 5.0);
           this.energy = clamp(this.energy + 0.25, 0, 1);
           this.eventQueue.push({ type: 'arch', x: arch.x, y: arch.centerY, z: arch.z });
@@ -966,7 +987,7 @@ export class FlightEngine {
           const dist = Math.hypot(this.pos.x - b.x, this.pos.z - b.z);
           if (dist < 10.5 && this.pos.y < 15.5) {
             this.lastBellIds.set(b.id, this.time);
-            this.flow = clamp(this.flow + 0.24, 0, 1);
+            this._addFlow(0.09, 'bell');
             this.energy = clamp(this.energy + 0.16, 0, 1);
             this.eventQueue.push({ type: 'bell_ring', bell: b });
             this._unlock('bell');
@@ -986,7 +1007,7 @@ export class FlightEngine {
           const horiz = Math.hypot(dx, dz);
           if (horiz < st.radius && Math.abs(dy) < 5.5) {
             this.lastStreamerIds.set(st.id, this.time);
-            this.flow = clamp(this.flow + 0.2, 0, 1);
+            this._addFlow(0.045, 'pennants');
             this.eventQueue.push({ type: 'streamer_graze', streamer: st, x: this.pos.x, y: this.pos.y, z: this.pos.z });
           }
         }
@@ -1002,7 +1023,7 @@ export class FlightEngine {
             this.fishCaught++;
             this.energy = 1.0; // instant full wing stamina!
             this.speed = Math.min(74, this.speed + 6.5);
-            this.flow = clamp(this.flow + 0.3, 0, 1);
+            this._addFlow(0.11, 'fish');
             this.eventQueue.push({ type: 'fish_catch', boilId: boil.id, x: boil.x, y: boil.y, z: boil.z });
             this._unlock('fish');
           }
@@ -1057,7 +1078,7 @@ export class FlightEngine {
       if (this.skimStreak >= this.nextSkimMilestone) {
         this.eventQueue.push({ type: 'skim_tick', seconds: Number(this.skimStreak.toFixed(1)) });
         this.nextSkimMilestone += 4.0;
-        this.flow = clamp(this.flow + 0.14, 0, 1);
+        this._addFlow(0.055, 'skim');
       }
       if (this.skimStreak >= 3.8) {
         this._unlock('skim');
@@ -1081,7 +1102,7 @@ export class FlightEngine {
         if (this.peakDiveSpeed > 46) {
           this._unlock('stoop');
         }
-        this.flow = clamp(this.flow + 0.28, 0, 1);
+        this._addFlow(0.12, 'stoop');
         this.peakDiveSpeed = 0;
         this.diveWindowTimer = 0;
       }
@@ -1092,7 +1113,7 @@ export class FlightEngine {
       if (this.updraftNoFlapClimb >= this.nextUpdraftMilestone) {
         this.eventQueue.push({ type: 'updraft_climb', gainedM: Math.round(this.updraftNoFlapClimb) });
         this.nextUpdraftMilestone += 18;
-        this.flow = clamp(this.flow + 0.14, 0, 1);
+        this._addFlow(0.06, 'updraft');
         this._unlock('updraft');
       }
     } else if (!this.inUpdraft && this.updraftNoFlapClimb > 0 && this.flapTimer > 0) {
@@ -1107,14 +1128,20 @@ export class FlightEngine {
     }
     this.wasAboveClouds = this.aboveClouds;
 
-    let flowDelta = this.transcendent ? -0.02 : -0.026;
-    if (this.skimming) flowDelta += 0.14;
-    if (this.nearCliff && this.airspeed > 18) flowDelta += 0.15;
-    if (this.inUpdraft) flowDelta += 0.11;
-    if (this.inSlipstream) flowDelta += 0.16;
-    if (this.airspeed > 44) flowDelta += 0.085;
-    if (this.aboveClouds) flowDelta += 0.06;
-    if (this.transcendent && this.flare > 0.55) flowDelta -= 0.16; // deliberately braking returns you to the coast
+    // Steady continuous flow buildup (capped so overlapping bonuses never spike instantly!)
+    let flowGain = 0;
+    if (this.skimming) flowGain += 0.036;
+    if (this.nearCliff && this.airspeed > 18) flowGain += 0.032;
+    if (this.inUpdraft) flowGain += 0.028;
+    if (this.inSlipstream) flowGain += 0.052;
+    if (this.airspeed > 44) flowGain += 0.026;
+    if (this.aboveClouds) flowGain += 0.02;
+    flowGain = Math.min(0.072, flowGain);
+
+    const highTaper = this.flow > 0.65 ? (1 - 0.35 * ((this.flow - 0.65) / 0.35)) : 1.0;
+    const baseDecay = this.transcendent ? 0.034 : 0.021;
+    const brakeDecay = (this.transcendent && this.flare > 0.55) ? 0.16 : 0;
+    const flowDelta = flowGain * highTaper - baseDecay - brakeDecay;
 
     this.flow = clamp(this.flow + flowDelta * dt, 0, 1);
     this.flockCount = Math.min(5, Math.floor(this.flow * 5.6));
@@ -1127,18 +1154,18 @@ export class FlightEngine {
     this.radiant += (radTarget - this.radiant) * (1 - Math.exp(-2.2 * dt));
 
     if (!this.transcendent) {
-      if (this.flow >= 0.90) {
+      if (this.flow >= 0.94) {
         this.transcendHold += dt;
-        if (this.transcendHold >= 0.65) {
+        if (this.transcendHold >= 1.5) {
           this.transcendent = true;
           this.transcendHold = 0;
           this.eventQueue.push({ type: 'transcend_enter' });
           this._unlock('transcendence');
         }
       } else {
-        this.transcendHold = Math.max(0, this.transcendHold - dt * 1.5);
+        this.transcendHold = Math.max(0, this.transcendHold - dt * 1.2);
       }
-    } else if (this.flow < 0.56) {
+    } else if (this.flow < 0.52) {
       this.transcendent = false;
       this.eventQueue.push({ type: 'transcend_exit' });
     }
