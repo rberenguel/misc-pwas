@@ -530,11 +530,11 @@ export class FlightEngine {
       if (this.speed >= 10.6) {
         this.inWater = false;
         this.waterTime = 0;
-        this.pos.y = this.waveY + 1.55;
-        this.speed = Math.max(16.8, this.speed + 5.2);
+        this.pos.y = this.waveY + 1.35;
+        this.speed = Math.max(18.0, this.speed + 6.2);
         this.airspeed = this.speed;
-        this.pitch = 0.22;
-        this.vy = 7.4;
+        this.pitch = 0.13;
+        this.vy = 4.2;
         this.eventQueue.push({ type: 'takeoff' });
         return;
       }
@@ -624,9 +624,9 @@ export class FlightEngine {
     const avgWing = shapedAxis((this.wingL + this.wingR) * 0.5, 0.12, 1.0, 1.3);
     const steadyWeight = clamp(1 - this.flapActivity * 1.2, 0, 1);
 
-    // While flapping: hold clean positive climbing/cruising attitude regardless of thumb Y!
+    // While flapping: hold sleek forward-driving attitude (not pointing nose at the sky!)
     // While holding steady: smooth weighted pitch trim, flare, & dive-tuck.
-    let pitchTarget = -0.055 * steadyWeight + this.flapActivity * 0.13;
+    let pitchTarget = -0.055 * steadyWeight + this.flapActivity * 0.025;
     pitchTarget += avgWing * 0.28 * steadyWeight;
     pitchTarget -= this.tuck * 0.88;
 
@@ -640,13 +640,13 @@ export class FlightEngine {
 
     pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.11 * steadyWeight;
 
-    // Active wingbeats lift the nose gently into the climb
+    // Subtle physical nose nod per wingbeat (forward drive, not helicopter pitch-up)
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
-      pitchTarget += Math.sin(u * Math.PI) * 0.14 * this.flapStrength;
+      pitchTarget += Math.sin(u * Math.PI) * 0.045 * this.flapStrength;
     }
     if (continuousDown > 0.1) {
-      pitchTarget += continuousDown * freshness * 0.1;
+      pitchTarget += continuousDown * freshness * 0.035;
     }
 
     // True aerodynamic stall below ~14.5 m/s (vanishes completely in Transcendence!)
@@ -692,22 +692,22 @@ export class FlightEngine {
 
     const gravityAlongPath = -GRAVITY * Math.sin(this.pitch);
 
-    // Combined Wingbeat Thrust & Climb Lift (both desktop Space & continuous touch downstroke!)
-    const thrustEff = clamp(1.28 - (this.airspeed - 12) / 16, 0.14, 1.38);
-    const liftEff = clamp(1.28 - (this.airspeed - 12) / 30, 0.28, 1.38);
+    // Combined Wingbeat Power: primarily crisp FORWARD THRUST with modest, weighted lift (no floaty elevator!)
+    const thrustEff = clamp(1.32 - (this.airspeed - 12) / 18, 0.16, 1.4);
+    const liftEff = clamp(1.2 - (this.airspeed - 12) / 26, 0.22, 1.25);
 
     let flapThrust = 0;
     let flapLift = 0;
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
       const env = u < 0.62 ? Math.sin((u / 0.62) * Math.PI) : 0;
-      flapThrust += env * this.flapStrength * 28.0 * thrustEff;
-      flapLift += env * this.flapStrength * 23.0 * liftEff;
+      flapThrust += env * this.flapStrength * 34.0 * thrustEff;
+      flapLift += env * this.flapStrength * 7.8 * liftEff;
     }
     if (continuousDown > 0.04) {
       const pwr = continuousDown * freshness;
-      flapThrust += pwr * 28.0 * thrustEff;
-      flapLift += pwr * 17.5 * liftEff;
+      flapThrust += pwr * 34.0 * thrustEff;
+      flapLift += pwr * 6.2 * liftEff;
     }
 
     const wakeDraft = slipstream && slipstream.strength > 0 ? slipstream.strength : 0;
@@ -813,7 +813,7 @@ export class FlightEngine {
       slipstreamLift -
       baseSink -
       leewardSink;
-    this.vy += (targetVy - this.vy) * (1 - Math.exp(-7.5 * dt));
+    this.vy += (targetVy - this.vy) * (1 - Math.exp(-11.5 * dt));
 
     this.pos.x += this.vx * dt;
     this.pos.y += this.vy * dt;

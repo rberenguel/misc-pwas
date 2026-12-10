@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gavina-v16';
+const CACHE_NAME = 'gavina-v17';
 const ASSETS = [
   './',
   './index.html',
