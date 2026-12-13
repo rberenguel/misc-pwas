@@ -12,6 +12,7 @@ import {
   RELIC_PERKS,
   getUpgradeCost,
   getPerkCost,
+  getUpgradeDetails,
   formatNum,
   formatDuration,
 } from './upgrades.js';
@@ -54,6 +55,15 @@ const modalLegendariesEl = document.getElementById('modal-legendaries');
 const chkReducedShake = document.getElementById('chk-reduced-shake');
 const btnResetSave = document.getElementById('btn-reset-save');
 
+const upgradeModal = document.getElementById('upgrade-modal');
+const upgModalSwatch = document.getElementById('upg-modal-swatch');
+const upgModalName = document.getElementById('upg-modal-name');
+const upgModalMeta = document.getElementById('upg-modal-meta');
+const upgModalDesc = document.getElementById('upg-modal-desc');
+const btnUpgBuy = document.getElementById('btn-upg-buy');
+const btnUpgClose = document.getElementById('btn-upg-close');
+const btnUpgResume = document.getElementById('btn-upg-resume');
+
 const discoveryBanner = document.getElementById('discovery-banner');
 const discoveryBadge = document.getElementById('discovery-badge');
 const discoveryTitle = document.getElementById('discovery-title');
@@ -80,6 +90,7 @@ if (chkReducedShake) chkReducedShake.checked = storage.data.prefs.reducedShake;
 
 let activeTab = 'orbs';
 let deflectorMode = false;
+let inspectedUpgrade = null; // { category, id } when Upgrade Inspector modal is open
 let resetArmed = false;
 let discoveryTimer = null;
 let nudgeTimer = null;
@@ -150,10 +161,14 @@ function showDiscovery(badge, title, sub) {
   }, 3000);
 }
 
+function syncPauseState() {
+  engine.paused = Boolean(deflectorMode || inspectedUpgrade);
+}
+
 // --- Ball & Deflector Placement UI ---
 function setDeflectorMode(active) {
   deflectorMode = Boolean(active);
-  engine.paused = deflectorMode;
+  syncPauseState();
   btnDeflector?.classList.toggle('active', deflectorMode);
   if (!deflectorMode) {
     defDrag = null;
@@ -161,6 +176,81 @@ function setDeflectorMode(active) {
   }
   syncPlacementUi();
 }
+
+function getUpgradeDef(category, id) {
+  if (category === 'perk') return RELIC_PERKS.find((p) => p.id === id);
+  const list = category === 'ball' ? BALL_UPGRADES : POWER_UPGRADES;
+  return list.find((u) => u.id === id);
+}
+
+function refreshUpgradeModal() {
+  if (!inspectedUpgrade || !upgradeModal) return;
+  const { category, id } = inspectedUpgrade;
+  const def = getUpgradeDef(category, id);
+  if (!def) {
+    closeUpgradeModal();
+    return;
+  }
+  const d = storage.data;
+  const isGold = category === 'perk';
+  const lvl = isGold ? d.perks[id] || 0 : d.upgrades[id] || 0;
+  const isMax = lvl >= def.max;
+  const cost = isMax ? 0 : isGold ? getPerkCost(def, lvl) : getUpgradeCost(def, lvl, d);
+  const canAfford = !isMax && (isGold ? d.gold >= cost : d.pixels >= cost);
+
+  if (upgModalSwatch) upgModalSwatch.style.background = def.color;
+  if (upgModalName) upgModalName.textContent = def.name;
+  if (upgModalMeta) upgModalMeta.textContent = `Lv ${lvl}/${def.max} · ${def.tag}`;
+  if (upgModalDesc) upgModalDesc.textContent = getUpgradeDetails(category, def, d);
+  if (btnUpgBuy) {
+    btnUpgBuy.className = 'upg-modal-buy mono' + (isGold ? ' gold-cost' : '');
+    btnUpgBuy.disabled = !canAfford;
+    btnUpgBuy.textContent = isMax
+      ? 'MAXED'
+      : isGold
+        ? `Upgrade · ✦ ${formatNum(cost)}`
+        : category === 'ball'
+          ? `Deploy · ${formatNum(cost)} px`
+          : `Upgrade · ${formatNum(cost)} px`;
+  }
+}
+
+function openUpgradeModal(category, id) {
+  inspectedUpgrade = { category, id };
+  syncPauseState();
+  refreshUpgradeModal();
+  upgradeModal?.classList.remove('hidden');
+}
+
+function closeUpgradeModal() {
+  inspectedUpgrade = null;
+  upgradeModal?.classList.add('hidden');
+  syncPauseState();
+}
+
+btnUpgClose?.addEventListener('click', closeUpgradeModal);
+btnUpgResume?.addEventListener('click', closeUpgradeModal);
+upgradeModal?.addEventListener('click', (e) => {
+  if (e.target === upgradeModal) closeUpgradeModal();
+});
+btnUpgBuy?.addEventListener('click', () => {
+  if (!inspectedUpgrade) return;
+  sound.unlock();
+  const { category, id } = inspectedUpgrade;
+  const bought = engine.buyUpgrade(category, id);
+  if (bought) {
+    sound.playUpgrade();
+    renderUpgrades();
+    syncPlacementUi();
+    syncHud();
+    if (category === 'ball') {
+      // Close immediately so player can sling-deploy the newly bought orb!
+      closeUpgradeModal();
+    } else {
+      refreshUpgradeModal();
+    }
+  }
+});
 
 function syncPlacementUi(customMsg = null) {
   if (deflectorMode) {
@@ -264,6 +354,8 @@ function renderUpgrades() {
 
     const card = document.createElement('div');
     card.className = 'upg-card';
+    card.dataset.category = category;
+    card.dataset.id = def.id;
 
     const left = document.createElement('div');
     left.className = 'upg-left';
@@ -337,13 +429,21 @@ function updateUpgradeAffordability() {
 
 upgradeListEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.upg-buy');
-  if (!btn || btn.disabled) return;
-  sound.unlock();
-  const bought = engine.buyUpgrade(btn.dataset.category, btn.dataset.id);
-  if (bought) {
-    sound.playUpgrade();
-    renderUpgrades();
-    syncPlacementUi();
+  if (btn) {
+    if (btn.disabled) return;
+    sound.unlock();
+    const bought = engine.buyUpgrade(btn.dataset.category, btn.dataset.id);
+    if (bought) {
+      sound.playUpgrade();
+      renderUpgrades();
+      syncPlacementUi();
+    }
+    return;
+  }
+  const card = e.target.closest('.upg-card');
+  if (card && card.dataset.category && card.dataset.id) {
+    sound.unlock();
+    openUpgradeModal(card.dataset.category, card.dataset.id);
   }
 });
 

@@ -528,6 +528,13 @@ body {
   border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.upg-card:active {
+  background: var(--surface-2);
+  border-color: rgba(148, 163, 184, 0.35);
 }
 
 .upg-left {
@@ -881,4 +888,72 @@ body {
 .ver-tag {
   font-size: 0.72rem;
   color: var(--muted);
+}
+
+/* Upgrade Inspector Modal */
+.upg-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.upg-modal-swatch {
+  flex: 0 0 12px;
+  height: 36px;
+  border-radius: 6px;
+  background: var(--accent);
+}
+
+.upg-modal-meta {
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+
+.upg-modal-desc {
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.upg-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.upg-modal-buy {
+  flex: 1 1 auto;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(94, 234, 212, 0.45);
+  background: rgba(94, 234, 212, 0.18);
+  color: #5eead4;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.upg-modal-buy.gold-cost {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.16);
+  color: var(--gold);
+}
+
+.upg-modal-buy:disabled {
+  opacity: 0.4;
+  border-color: var(--border);
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--muted);
+  cursor: default;
+}
+
+.secondary-pill {
+  background: var(--surface-2);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  padding: 10px 16px;
+  border-radius: 10px;
 }

@@ -1,7 +1,7 @@
 {
   "name": "Find It",
   "short_name": "Find It",
-  "version": "4.2.1",
+  "version": "4.2.2",
   "description": "Excavate layered soil strata with autonomous dig-bots and tactical deflectors to unearth buried Relics and Legendary Artifacts.",
   "start_url": "./index.html",
   "scope": "./",

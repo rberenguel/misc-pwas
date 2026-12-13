@@ -468,6 +468,72 @@ export function getPerkCost(def, level) {
   return Math.floor(def.baseCost * Math.pow(def.growth, level));
 }
 
+export function getUpgradeDetails(category, def, saveData) {
+  const stats = computeStats(saveData);
+  const u = saveData.upgrades;
+  const p = saveData.perks;
+  const id = def.id;
+
+  if (category === 'ball') {
+    const notes = {
+      bouncer: `Agile dig-bot that ricochets off cavern walls and chips away soil blocks. After buying, drag back inside carved space to sling it in any direction.`,
+      cutter: `High-speed rotary saw bot. When it breaks a block, it slices straight through into the next layer (currently ${2 + stats.pierceBonus} pierces before bouncing).`,
+      smasher: `Heavy seismic hammer bot. Every impact sends a shockwave across surrounding blocks (blast scale ${(stats.shockMult * 100).toFixed(0)}%).`,
+      arc: `Charged probe that fires jagged chain lightning on impact, jumping across ${stats.arcJumps} nearby blocks (preferring mineral veins & relics).`,
+      corroder: `Acid spore bot that coats hit blocks in dissolving corrosion. Spreads organically for 2–4 hops and then dissipates cleanly.`,
+      laser: `Plasma beam bot that fires a straight piercing beam ${stats.laserLen} blocks deep into the wall on every bounce.`,
+      drill: `Heavy deep-boring drone. Tunnels straight forward through ${4 + stats.pierceBonus} consecutive solid blocks before deflecting.`,
+      nova: `Fusion core bot that charges on each bounce. Every ${stats.novaHitsNeeded} impacts it detonates a massive radial crater (${stats.novaDmgMult.toFixed(1)}× damage).`,
+      splitter: `Prism swarm bot. Breaking a block spawns ${stats.splitCount} temporary mini-sparks (lasting ${stats.splitLife.toFixed(1)}s) that zip around chipping extra walls.`,
+      vortex: `Slow singularity drone that continuously chews a pulsing gravity ring (${stats.vortexRadius.toFixed(1)}-block radius) around itself as it drifts.`,
+    };
+    return notes[id] || def.desc;
+  }
+
+  if (category === 'power') {
+    const notes = {
+      power: `Multiplies erosion damage of all dig-bots by +38% per level. Current base damage: ${stats.damage.toFixed(1)} per hit.`,
+      speed: `Increases movement speed of all dig-bots by +14% per level. Current speed multiplier: ${(stats.speedMult * 100).toFixed(0)}%.`,
+      tap: `Makes manual taps on lit frontier blocks hit harder (+40% per level). Current tap damage: ${stats.tapDamage.toFixed(1)}.`,
+      value: `Multiplies pixels (px) earned from every broken block by +30% per level. Current total yield multiplier: ${stats.valueMult.toFixed(2)}×.`,
+      radius: `Adds splash erosion around orb impacts so hits chip neighboring blocks too. Current splash radius: ${stats.splashRadius > 0 ? stats.splashRadius.toFixed(2) + ' blocks' : 'single block'}.`,
+      veinBonus: `Boosts pixel payout from glowing mineral veins by +50% per level. Current vein bonus: ${stats.veinMult.toFixed(1)}×.`,
+      tapSplash: `Lets manual taps splash damage onto adjacent lit blocks. Current tap splash: ${stats.tapSplash > 0 ? stats.tapSplash.toFixed(2) + ' blocks' : 'single block'}.`,
+      critDmg: `Increases critical hit damage multiplier by +0.6× per level. Current crit damage: ${stats.critMult.toFixed(1)}×.`,
+      pierce: `Adds +1 penetration charge to both Cutters and Drills before they bounce. Current bonus: +${stats.pierceBonus}.`,
+      shockSize: `Expands the blast radius of Smasher and Nova shockwaves by +25% per level. Current scale: ${(stats.shockMult * 100).toFixed(0)}%.`,
+      comboMult: `Rapid consecutive block breaks build a Momentum Chain (up to 40 stacks), boosting pixel yield. Current bonus: +${(stats.comboBonusPerStack * 100).toFixed(0)}% per stack.`,
+      arcJumps: `Adds +1 chain lightning jump and extends jump reach for Arc bots. Current jumps: ${stats.arcJumps} (range ${stats.arcRange.toFixed(1)} blocks).`,
+      echoStrike: `Gives every orb impact a chance to trigger an instant free double-hit. Current echo chance: ${(stats.echoChance * 100).toFixed(0)}%.`,
+      acidSpread: `Boosts Corroder acid damage (+35%/lvl) and spread chance while still dissipating cleanly. Current acid DPS: ${(stats.acidDpsMult * 100).toFixed(0)}%.`,
+      wallBreaker: `Deals +25% bonus damage per level against high-HP deep outer-biome strata. Current deep bonus: ${(stats.deepBreachMult * 100).toFixed(0)}%.`,
+      odPower: `Strengthens Overdrive frenzy speed and pixel yield. Current Overdrive: ${stats.odSpeedMult.toFixed(1)}× speed & ${stats.odYieldMult.toFixed(1)}× px.`,
+      laserLen: `Extends Laser bot piercing beams by +2 blocks per level. Current beam length: ${stats.laserLen} blocks.`,
+      novaCharge: `Reduces bounces needed for Nova detonation and boosts blast damage. Current: every ${stats.novaHitsNeeded} hits for ${stats.novaDmgMult.toFixed(1)}× dmg.`,
+      splitCount: `Spawns more mini-sparks from Splitter bots and extends their lifetime. Current: ${stats.splitCount} sparks for ${stats.splitLife.toFixed(1)}s.`,
+      vortexPull: `Widens and strengthens the continuous gravity-chew aura around Vortex bots. Current radius: ${stats.vortexRadius.toFixed(1)} blocks.`,
+      deflectorCap: `Increases how many single-use bounce Deflector pads you can hold at once. Current capacity: ${stats.maxDeflectors} pads.`,
+      deflectorCd: `Recharges consumed Deflector pad slots 12% faster per level. Current recharge time: ${stats.deflectorCooldown.toFixed(1)}s.`,
+    };
+    return notes[id] || def.desc;
+  }
+
+  // Relic Perks
+  const notes = {
+    crit: `Permanent +6% chance for any hit to deal ${stats.critMult.toFixed(1)}× damage and double pixels. Current crit chance: ${(stats.critChance * 100).toFixed(0)}%.`,
+    sonar: `Widens the proximity sonar radar that pings when you dig near buried Relics or the Legendary Artifact. Current range: ${stats.sonarRadius} blocks.`,
+    greed: `Permanent +35% multiplier to all mined pixels and relic payouts across all dig sites (level ${p.greed || 0}).`,
+    overdrive: `Charges the Overdrive bar 20% faster and extends Overdrive duration (+1.2s/lvl). Current duration: ${stats.overdriveDuration.toFixed(1)}s.`,
+    offline: `Increases offline virtual px efficiency (+10%/lvl) and extends the max away cap by +2 hours per level (current cap: ${8 + (p.offline || 0) * 2}h).`,
+    relicLuck: `Awards +${stats.relicGoldBonus} bonus Gold ✦ every time you unearth a Relic or Legendary Artifact.`,
+    cheapOrbs: `Permanently reduces the pixel cost of all Orb purchases by 6% per level (compounding).`,
+    cheapPower: `Permanently reduces the pixel cost of all Power upgrades by 6% per level (compounding).`,
+    goldenSight: `Periodically emits a golden beacon pulse at the dig site's Legendary Artifact so you can steer toward it with Deflectors.`,
+    starterBoost: `Grants +${stats.starterBonusOrbs} extra Bouncer dig-bots queued at the start of every new dig site.`,
+  };
+  return notes[id] || def.desc;
+}
+
 export function computeStats(saveData) {
   const u = saveData.upgrades;
   const p = saveData.perks;
