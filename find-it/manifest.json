@@ -1,0 +1,31 @@
+{
+  "name": "Find It",
+  "short_name": "Find It",
+  "version": "4.2.1",
+  "description": "Excavate layered soil strata with autonomous dig-bots and tactical deflectors to unearth buried Relics and Legendary Artifacts.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#080b12",
+  "theme_color": "#0b0e17",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

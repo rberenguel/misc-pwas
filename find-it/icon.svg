@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0b0e17"/>
+  <!-- Layered pixel strata block -->
+  <rect x="86" y="86" width="340" height="340" rx="28" fill="#1e293b"/>
+  <rect x="104" y="104" width="304" height="304" rx="18" fill="#f97316"/>
+  <rect x="136" y="136" width="240" height="240" rx="14" fill="#e11d48"/>
+  <rect x="168" y="168" width="176" height="176" rx="10" fill="#7c3aed"/>
+  <rect x="200" y="200" width="112" height="112" rx="8" fill="#0ea5e9"/>
+  <!-- Carved notch & gleaming Golden Pixel heart -->
+  <rect x="224" y="224" width="64" height="64" rx="6" fill="#facc15"/>
+  <rect x="240" y="240" width="32" height="32" rx="4" fill="#fef9c3"/>
+  <!-- Bouncing cyan kinetic orb + impact sparks -->
+  <circle cx="358" cy="154" r="32" fill="#5eead4" opacity="0.28"/>
+  <circle cx="358" cy="154" r="20" fill="#5eead4"/>
+  <circle cx="352" cy="148" r="6" fill="#ffffff" opacity="0.8"/>
+  <rect x="312" y="114" width="12" height="12" rx="2" fill="#fde047"/>
+  <rect x="386" y="186" width="10" height="10" rx="2" fill="#fb7185"/>
+  <rect x="328" y="192" width="8" height="8" rx="2" fill="#5eead4"/>
+</svg>

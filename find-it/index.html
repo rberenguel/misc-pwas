@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Find It" />
+  <meta name="theme-color" content="#0b0e17" />
+  <title>Find It</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="icon" type="image/png" sizes="512x512" href="./icon.png" />
+  <link rel="apple-touch-icon" sizes="512x512" href="./icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/pixi.js@8.6.6/dist/pixi.min.js"></script>
+</head>
+<body>
+  <!-- Service Worker Update Banner (pattern from gavina / tsuba) -->
+  <div id="update-banner" class="update-banner hidden" role="status">
+    <span>Update ready — <a href="#" id="update-link">reload</a></span>
+    <button id="update-close" type="button" aria-label="Dismiss">&times;</button>
+  </div>
+
+  <!-- Offline Progress Toast -->
+  <div id="offline-toast" class="offline-toast hidden" role="status">
+    <div class="offline-copy">
+      <strong id="offline-title">Welcome back!</strong>
+      <span id="offline-detail">+0 px mined while away</span>
+    </div>
+    <button id="offline-close" type="button" class="pill-btn">Collect</button>
+  </div>
+
+  <!-- Discovery Banner (subtle floating callout for Relics / Golden Pixel) -->
+  <div id="discovery-banner" class="discovery-banner" aria-live="polite">
+    <span id="discovery-badge" class="discovery-badge">★</span>
+    <div class="discovery-text">
+      <strong id="discovery-title"></strong>
+      <span id="discovery-sub"></span>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell">
+    <!-- Top Compact HUD -->
+    <header class="topbar">
+      <div class="currency-group">
+        <div class="stat-pill px-pill">
+          <span class="dot px-dot"></span>
+          <span id="hud-pixels" class="mono">0</span>
+          <span class="unit">px</span>
+          <span id="hud-dps" class="dps mono">0/s</span>
+        </div>
+        <div class="stat-pill gold-pill">
+          <span class="gold-star">✦</span>
+          <span id="hud-gold" class="mono">0</span>
+        </div>
+      </div>
+
+      <div class="stage-meta">
+        <div class="stage-line">
+          <span id="hud-stage" class="stage-label">S1</span>
+          <span id="hud-theme" class="theme-label">Sunset Strata</span>
+        </div>
+        <div class="progress-track">
+          <div id="hud-progress-fill" class="progress-fill"></div>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-mute" class="icon-btn" type="button" aria-label="Toggle Sound" title="Sound">♪</button>
+        <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings & Stats" title="Stats">≡</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace: Canvas Stage + Upgrade Tray (Portrait: stacked, Landscape: side-by-side) -->
+    <main class="workspace">
+      <section id="stage-wrap" class="stage-wrap">
+        <canvas id="pixi-canvas"></canvas>
+
+        <!-- Ball Placement Prompt (shown when a newly purchased orb is awaiting tap placement) -->
+        <div id="placement-banner" class="placement-banner hidden" role="status">
+          <span id="placement-dot" class="placement-dot"></span>
+          <span id="placement-text">Tap carved space to deploy Bouncer</span>
+          <button id="btn-placement-auto" type="button" class="placement-auto-btn">Auto</button>
+        </div>
+
+        <!-- Compact Camera Controls (Center / Fit Explored) -->
+        <div class="cam-controls">
+          <button id="btn-cam-center" class="cam-btn" type="button" title="Center View" aria-label="Center View">⌖</button>
+          <button id="btn-cam-fit" class="cam-btn" type="button" title="Fit Explored" aria-label="Fit Explored">⊞</button>
+        </div>
+
+        <!-- Subtle bottom-left status chips on canvas -->
+        <div class="canvas-overlay-bottom">
+          <div id="golden-status" class="golden-chip" title="Unearth the dig site's Legendary Artifact">
+            <span class="gold-dot"></span>
+            <span id="golden-status-text">Find The Sun Idol</span>
+          </div>
+
+          <div class="canvas-right-actions">
+            <button id="btn-next-stage" class="action-pill next-stage-btn hidden" type="button">
+              Next Stage &rarr;
+            </button>
+            <button id="btn-deflector" class="action-pill deflector-btn" type="button" title="Place Deflector (pauses balls)">
+              ⟋ <span id="deflector-count">0/2</span>
+            </button>
+            <button id="btn-overdrive" class="action-pill overdrive-btn" type="button" disabled>
+              <span class="od-fill" id="od-fill"></span>
+              <span class="od-label" id="od-label">⚡ 0%</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="tap-hint" class="tap-hint">Tap to carve · Drag to pan · Pinch to zoom</div>
+      </section>
+
+      <!-- Compact Upgrade Tray -->
+      <aside class="upgrade-tray">
+        <nav class="tray-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="orbs" type="button" role="tab" aria-selected="true">Orbs</button>
+          <button class="tab-btn" data-tab="power" type="button" role="tab" aria-selected="false">Power</button>
+          <button class="tab-btn" data-tab="relics" type="button" role="tab" aria-selected="false">Relics ✦</button>
+        </nav>
+        <div id="upgrade-list" class="upgrade-list"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings & Lifetime Stats Modal -->
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Stats & Settings">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>FIND IT</h2>
+        <button id="btn-settings-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <p class="modal-sub">Excavate layered soil strata with autonomous dig-bots to uncover buried Relics &amp; Legendary Artifacts.</p>
+
+      <div class="stats-grid" id="modal-stats"></div>
+      <div class="legendary-log hidden" id="modal-legendaries"></div>
+
+      <div class="modal-toggles">
+        <label class="toggle-row">
+          <span>Reduced screen shake</span>
+          <input type="checkbox" id="chk-reduced-shake" />
+        </label>
+      </div>
+
+      <div class="modal-foot">
+        <button id="btn-reset-save" class="danger-btn" type="button">Reset Progress</button>
+        <span class="ver-tag" id="ver-tag">v4.2</span>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
