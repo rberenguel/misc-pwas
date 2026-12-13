@@ -28,6 +28,7 @@ function defaultLog() {
       flightSec: 0,
       distanceM: 0,
       arches: 0,
+      interiors: 0,
       fish: 0,
       bells: 0,
       streamers: 0,
@@ -115,6 +116,7 @@ export class FlightStorage {
       this.data.breakthroughs.length > 0 ||
       this.data.elderRuns > 0 ||
       this.data.totals.arches > 0 ||
+      this.data.totals.interiors > 0 ||
       this.data.totals.fish > 0
     );
   }

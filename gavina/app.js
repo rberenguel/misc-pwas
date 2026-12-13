@@ -192,6 +192,7 @@ function renderFlightLog() {
     const tierLabel = `${d.elderTier + 1}/${ELDER_TIERS.length}`;
     logTotalsEl.innerHTML =
       `<span>arches <strong>${d.totals.arches}</strong></span>` +
+      `<span>passages <strong>${d.totals.interiors}</strong></span>` +
       `<span>fish <strong>${d.totals.fish}</strong></span>` +
       `<span>bells <strong>${d.totals.bells}</strong></span>` +
       `<span>perches <strong>${d.totals.perches}</strong></span>` +
@@ -512,6 +513,11 @@ function loop(now) {
         storage.increment('arches');
         storage.save(true);
         showFeat('Arch Threaded', `×${storage.data.totals.arches}`, false);
+      } else if (ev.type === 'passage') {
+        audio.playPassageChime(ev.kind);
+        storage.increment('interiors');
+        storage.save(true);
+        showFeat(ev.label || 'Passage', `×${storage.data.totals.interiors}`, false);
       } else if (ev.type === 'perch') {
         audio.playPerchSettle();
         storage.increment('perches');

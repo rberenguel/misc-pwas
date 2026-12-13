@@ -528,4 +528,109 @@ export class FlightAudio {
     osc.start(now);
     osc.stop(now + 3.2);
   }
+
+  playPassageChime(kind = 'grotto') {
+    if (!this.ready || !this.ctx || this.muted) return;
+    const now = this.ctx.currentTime;
+
+    if (kind === 'skygate') {
+      // Airy high pentatonic wind-harp arpeggio near the clouds
+      const notes = [440.0, 493.88, 587.33, 659.25, 880.0];
+      notes.forEach((f, i) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = f;
+        const g = this.ctx.createGain();
+        const t0 = now + i * 0.055;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.055, t0 + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.4);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 1.45);
+      });
+      return;
+    }
+
+    if (kind === 'hangar') {
+      // Hollow iron-cathedral metallic sweep + resonant steel chord
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 3.2;
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.exponentialRampToValueAtTime(160, now + 0.85);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.001, now);
+      ng.gain.linearRampToValueAtTime(0.16, now + 0.12);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(now, Math.random(), 0.95);
+
+      [164.81, 246.94, 496.0].forEach((f, i) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = i === 0 ? 'triangle' : 'sine';
+        osc.frequency.value = f;
+        const g = this.ctx.createGain();
+        const t0 = now + i * 0.05;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.065, t0 + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.9);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 2.0);
+      });
+      return;
+    }
+
+    if (kind === 'citadel') {
+      // Sunlit hollow stone rotunda fifths echo
+      const notes = [329.63, 493.88, 659.25];
+      notes.forEach((f, i) => {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.value = f;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1400;
+        const g = this.ctx.createGain();
+        const t0 = now + i * 0.085;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.068, t0 + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.1);
+        osc.connect(lp);
+        lp.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 2.2);
+      });
+      return;
+    }
+
+    // Sea Cave grotto: deep, warm echoing cavern chord
+    const notes = [146.83, 220.0, 369.99];
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 680;
+    lp.connect(this.masterGain);
+    notes.forEach((f, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      const t0 = now + i * 0.09;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.075, t0 + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.4);
+      osc.connect(g);
+      g.connect(lp);
+      osc.start(t0);
+      osc.stop(t0 + 2.5);
+    });
+  }
 }

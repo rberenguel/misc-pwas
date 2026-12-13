@@ -233,7 +233,7 @@ export class GavinaScene {
       60,
       window.innerWidth / Math.max(1, window.innerHeight),
       0.25,
-      1400
+      2400
     );
 
     this.toonGrad = createToonGradientMap();
@@ -313,6 +313,7 @@ export class GavinaScene {
     this.worldQuery = {
       obstacles: [],
       arches: [],
+      passages: [],
       updrafts: [],
       ridges: [],
       perches: [],
@@ -411,6 +412,7 @@ export class GavinaScene {
     const su = this.skyMat.uniforms;
     su.uZenith.value.copy(a.skyZenith);
     su.uHorizon.value.copy(a.skyHorizon);
+    su.uFog.value.copy(a.fog);
     su.uSunColor.value.copy(a.sunColor);
     su.uSunHalo.value.copy(a.sunHalo);
     su.uSunDir.value.copy(a.sunDir);
@@ -444,6 +446,7 @@ export class GavinaScene {
 
       this.fog.color.copy(a.fog).lerp(cyberFog, c);
       this.oceanMat.uniforms.uFog.value.copy(this.fog.color);
+      this.skyMat.uniforms.uFog.value.copy(this.fog.color);
 
       // Sea stacks, arches, cliffs, & spires dissolve into hollow translucent dark-glass ICE wireframes!
       this.rockMat.color.copy(a.rock).lerp(cyberGlass, c);
@@ -515,7 +518,7 @@ export class GavinaScene {
   }
 
   _buildSkyDome() {
-    const geo = new THREE.SphereGeometry(1150, 32, 20);
+    const geo = new THREE.SphereGeometry(2000, 36, 22);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -523,6 +526,7 @@ export class GavinaScene {
       uniforms: {
         uZenith: { value: new THREE.Color(PALETTES[0].skyZenith) },
         uHorizon: { value: new THREE.Color(PALETTES[0].skyHorizon) },
+        uFog: { value: new THREE.Color(PALETTES[0].fog) },
         uSunColor: { value: new THREE.Color(PALETTES[0].sunColor) },
         uSunHalo: { value: new THREE.Color(PALETTES[0].sunHalo) },
         uSunDir: { value: PALETTES[0].sunDir.clone() },
@@ -539,6 +543,7 @@ export class GavinaScene {
       fragmentShader: `
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
+        uniform vec3 uFog;
         uniform vec3 uSunColor;
         uniform vec3 uSunHalo;
         uniform vec3 uSunDir;
@@ -555,9 +560,11 @@ export class GavinaScene {
         void main() {
           vec3 d = normalize(vDir);
           float h = clamp(d.y, 0.0, 1.0);
-          // Subtle graphic cel sky gradient
+          // Subtle graphic cel sky gradient + seamless lower-hemisphere fog blend for high-altitude flight
           float band = smoothstep(0.0, 0.72, pow(h, 0.72));
           vec3 col = mix(uHorizon, uZenith, band);
+          float lowerFog = smoothstep(0.025, -0.045, d.y);
+          col = mix(col, uFog, lowerFog);
 
           // Graphic oversized sun/moon disc & flat outer halo (tsuba nod)
           float sunDot = dot(d, normalize(uSunDir));
@@ -572,6 +579,7 @@ export class GavinaScene {
           // Full Neuromancer Cyberspace Sky Crossfade!
           if (uCyber > 0.005) {
             vec3 voidCol = mix(vec3(0.08, 0.03, 0.16), vec3(0.015, 0.02, 0.06), smoothstep(0.0, 0.55, h));
+            voidCol = mix(voidCol, vec3(0.027, 0.024, 0.102), lowerFog);
             // Electric magenta-cyan horizon laser glow
             float hGlow = exp(-abs(d.y) * 14.0);
             voidCol += vec3(0.85, 0.12, 0.72) * hGlow * 0.55;
@@ -602,10 +610,45 @@ export class GavinaScene {
   }
 
   _buildOcean() {
-    this.oceanSize = 1160;
-    this.oceanSegs = 108;
-    const geo = new THREE.PlaneGeometry(this.oceanSize, this.oceanSize, this.oceanSegs, this.oceanSegs);
-    geo.rotateX(-Math.PI / 2);
+    // Circular radial polar ocean disc (radius 1550m, dense near bird -> seamless horizon at ANY altitude!)
+    this.oceanRadius = 1550;
+    const rings = 62;
+    const sectors = 72;
+    const verts = [0, 0, 0];
+    const indices = [];
+
+    for (let r = 1; r <= rings; r++) {
+      const u = r / rings;
+      // Non-linear radial spacing: crisp dense waves near the gull, wide infinite sweep toward horizon
+      const rad = this.oceanRadius * Math.pow(u, 1.55);
+      for (let s = 0; s < sectors; s++) {
+        const ang = (s / sectors) * Math.PI * 2;
+        verts.push(Math.cos(ang) * rad, 0, Math.sin(ang) * rad);
+      }
+    }
+
+    // Center fan
+    for (let s = 0; s < sectors; s++) {
+      const next = (s + 1) % sectors;
+      indices.push(0, 1 + next, 1 + s);
+    }
+    // Concentric quads
+    for (let r = 1; r < rings; r++) {
+      const rowA = 1 + (r - 1) * sectors;
+      const rowB = 1 + r * sectors;
+      for (let s = 0; s < sectors; s++) {
+        const next = (s + 1) % sectors;
+        const a0 = rowA + s;
+        const a1 = rowA + next;
+        const b0 = rowB + s;
+        const b1 = rowB + next;
+        indices.push(a0, a1, b0, a1, b1, b0);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    geo.setIndex(indices);
 
     this.oceanMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -635,7 +678,10 @@ export class GavinaScene {
 
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          float amp = mix(1.0, 0.24, uCyber);
+          // Smoothly flatten distant waves past 600m so the far horizon stays razor-clean
+          float radialDist = length(position.xz);
+          float distDamp = 1.0 - smoothstep(420.0, 1200.0, radialDist);
+          float amp = mix(1.0, 0.24, uCyber) * distDamp;
           float h = waveH(wp.xz, uTime) * amp;
           wp.y = h;
 
@@ -715,10 +761,13 @@ export class GavinaScene {
             col = mix(col, cyberSea, uCyber);
           }
 
-          // Exponential horizon fog
+          // Smooth circular radial horizon dissolve so NO edge or corner is EVER visible at high altitude!
           float dist = length(cameraPosition - vWorldPos);
-          float fogFactor = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-          col = mix(col, uFog, clamp(fogFactor, 0.0, 1.0));
+          float horizDist = length(vWorldPos.xz - cameraPosition.xz);
+          float expFog = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+          float radialFade = smoothstep(620.0, 1460.0, horizDist);
+          float fogFactor = clamp(max(expFog, radialFade), 0.0, 1.0);
+          col = mix(col, uFog, fogFactor);
 
           gl_FragColor = vec4(col, 1.0);
         }
@@ -1354,10 +1403,10 @@ export class GavinaScene {
     chunkData.updrafts.push({
       x,
       z,
-      radius,
+      radius: radius * 1.2,
       bottomY: 1,
       topY,
-      strength: 10.5
+      strength: 14.5
     });
   }
 
@@ -1822,6 +1871,466 @@ export class GavinaScene {
     });
   }
 
+  _createSeaCave(group, x, z, yaw, id, chunkData) {
+    // Vaulted coastal headland sea cave with an open sunlit central skylight oculus & rising thermal!
+    const cave = new THREE.Group();
+    cave.position.set(x, 0, z);
+    cave.rotation.y = yaw;
+
+    const wallOffsetX = 16.5;
+    const wallH = 29;
+    const wallLen = 58;
+
+    const makeWall = (side) => {
+      const geo = new THREE.BoxGeometry(11.5, wallH, wallLen, 2, 3, 5);
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const vx = p.getX(i);
+        const vy = p.getY(i);
+        const vz = p.getZ(i);
+        const topF = (vy + wallH * 0.5) / wallH;
+        const endF = Math.abs(vz) / (wallLen * 0.5);
+        const crag = 1 + Math.sin(vz * 0.14 + vy * 0.18 + side) * 0.13;
+        // Gently lean upper wall inward to form a natural sea-cave vault
+        const inward = -side * topF * 2.4;
+        p.setX(i, vx * (1 - topF * 0.25) * crag + inward);
+        p.setY(i, vy - endF * endF * 3.8);
+      }
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, this.rockMat);
+      mesh.position.set(side * wallOffsetX, wallH * 0.5 - 3, 0);
+      this._addRockEdges(mesh);
+      cave.add(mesh);
+
+      // Surf collar along base of each headland cliff
+      const cGeo = new THREE.RingGeometry(6.5, 9.8, 10);
+      cGeo.rotateX(-Math.PI / 2);
+      const cFront = new THREE.Mesh(cGeo, this.foamRingMat);
+      cFront.position.set(side * wallOffsetX, 0.45, -18);
+      const cBack = new THREE.Mesh(cGeo, this.foamRingMat);
+      cBack.position.set(side * wallOffsetX, 0.45, 18);
+      cave.add(cFront, cBack);
+    };
+    makeWall(-1);
+    makeWall(1);
+
+    // Front & back arched rock vaults leaving a dramatic ~18m open skylight oculus in the center!
+    const roofGeo = new THREE.BoxGeometry(40, 8.2, 20, 4, 2, 2);
+    const rp = roofGeo.attributes.position;
+    for (let i = 0; i < rp.count; i++) {
+      const rx = rp.getX(i);
+      const ry = rp.getY(i);
+      const nx = rx / 20;
+      const archCurve = (1 - nx * nx) * 5.2;
+      rp.setY(i, ry + archCurve);
+    }
+    roofGeo.computeVertexNormals();
+    const roofFront = new THREE.Mesh(roofGeo, this.rockAccentMat);
+    roofFront.position.set(0, wallH - 4.8, -19);
+    this._addRockEdges(roofFront);
+    const roofBack = new THREE.Mesh(roofGeo, this.rockAccentMat);
+    roofBack.position.set(0, wallH - 4.8, 19);
+    this._addRockEdges(roofBack);
+    cave.add(roofFront, roofBack);
+
+    // Warm glowing cavern guide lanterns along inner rock ledges
+    const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffe08a });
+    const lanternGeo = new THREE.OctahedronGeometry(0.95, 0);
+    for (const side of [-1, 1]) {
+      for (const lz of [-21, 0, 21]) {
+        const lamp = new THREE.Mesh(lanternGeo, lanternMat);
+        lamp.position.set(side * 10.6, 8.8, lz);
+        this._addInkOutline(lamp, 1.18);
+        cave.add(lamp);
+      }
+    }
+
+    group.add(cave);
+
+    // World-space transforms for side-wall obstacles (keeping central 20m corridor 100% open!)
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const toWorld = (lx, lz) => ({
+      wx: x + lx * cosY + lz * sinY,
+      wz: z - lx * sinY + lz * cosY
+    });
+
+    for (const side of [-1, 1]) {
+      for (const lz of [-18, 0, 18]) {
+        const p = toWorld(side * wallOffsetX, lz);
+        chunkData.obstacles.push({
+          x: p.wx,
+          z: p.wz,
+          bottomY: -4,
+          topY: wallH - 1,
+          rBottom: 6.4,
+          rTop: 5.4
+        });
+      }
+    }
+
+    // Sunlit thermal pouring up out of the central cave skylight (fly straight through OR spiral up & out!)
+    this._createThermalColumn(group, x, z, 11.5, 96, chunkData);
+
+    // Perchable headland crowns above front & back cave mouths
+    const crownF = toWorld(0, -19);
+    chunkData.perches.push({
+      id: `cave_top_${id}`,
+      x: crownF.wx,
+      y: wallH + 4.4,
+      z: crownF.wz,
+      radius: 4.5,
+      label: 'sea cave crown'
+    });
+
+    chunkData.passages.push({
+      id,
+      x,
+      y: 11.5,
+      z,
+      radius: 13.5,
+      halfHeight: 11.5,
+      kind: 'grotto',
+      label: 'Sea Cave',
+      breakthroughId: 'grotto',
+      flowGain: 0.20
+    });
+  }
+
+  _createAqueductRuins(group, x, z, yaw, id, chunkData) {
+    // Mediterranean coastal ruin: Hollow 4-Window Circular Rotunda + 3-Span Stone Sea Aqueduct!
+    const ruin = new THREE.Group();
+    ruin.position.set(x, 0, z);
+    ruin.rotation.y = yaw;
+
+    const rotR = 17.5;
+    const rotH = 32;
+
+    // 4 stout curved stone corner piers framing 4 giant open arched flight windows (N/S/E/W)
+    const pierGeo = new THREE.BoxGeometry(6.8, rotH, 7.6);
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const px = Math.cos(ang) * rotR;
+      const pz = Math.sin(ang) * rotR;
+      const pier = new THREE.Mesh(pierGeo, this.rockMat);
+      pier.position.set(px, rotH * 0.5 - 3, pz);
+      pier.rotation.y = -ang;
+      this._addRockEdges(pier);
+      ruin.add(pier);
+
+      const collar = new THREE.Mesh(new THREE.RingGeometry(4.8, 7.2, 8).rotateX(-Math.PI / 2), this.foamRingMat);
+      collar.position.set(px, 0.45, pz);
+      ruin.add(collar);
+    }
+
+    // Circular upper stone entablature ring with completely open sky oculus overhead!
+    const ringSegs = 12;
+    const lintelGeo = new THREE.BoxGeometry(11.5, 6.2, 5.2);
+    for (let i = 0; i < ringSegs; i++) {
+      const ang = (i / ringSegs) * Math.PI * 2;
+      const seg = new THREE.Mesh(lintelGeo, this.rockAccentMat);
+      seg.position.set(Math.cos(ang) * rotR, rotH - 4.2, Math.sin(ang) * rotR);
+      seg.rotation.y = -ang + Math.PI * 0.5;
+      this._addRockEdges(seg);
+      ruin.add(seg);
+    }
+
+    // Warm sunlit brazier beacon floating on a low ruin plinth inside the flooded rotunda
+    const brazier = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.4, 0),
+      new THREE.MeshBasicMaterial({ color: 0xffd578 })
+    );
+    brazier.position.set(0, 3.8, 0);
+    this._addInkOutline(brazier, 1.15);
+    ruin.add(brazier);
+
+    // 3-Span Stone Sea Aqueduct extending from the rotunda along local +X
+    const aqH = 24;
+    const aqPierGeo = new THREE.BoxGeometry(4.8, aqH, 5.4);
+    for (let s = 1; s <= 3; s++) {
+      const px = rotR + s * 22;
+      const ap = new THREE.Mesh(aqPierGeo, this.rockMat);
+      ap.position.set(px, aqH * 0.5 - 3, 0);
+      this._addRockEdges(ap);
+      ruin.add(ap);
+
+      const cf = new THREE.Mesh(new THREE.RingGeometry(3.4, 5.2, 8).rotateX(-Math.PI / 2), this.foamRingMat);
+      cf.position.set(px, 0.45, 0);
+      ruin.add(cf);
+    }
+    const channel = new THREE.Mesh(new THREE.BoxGeometry(70, 4.6, 5.8), this.rockAccentMat);
+    channel.position.set(rotR + 34, aqH - 2.2, 0);
+    this._addRockEdges(channel);
+    ruin.add(channel);
+
+    group.add(ruin);
+
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const toWorld = (lx, lz) => ({
+      wx: x + lx * cosY + lz * sinY,
+      wz: z - lx * sinY + lz * cosY
+    });
+
+    // Register ONLY the 4 corner piers & aqueduct piers as obstacles so the rotunda interior & spans stay wide open!
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const wp = toWorld(Math.cos(ang) * rotR, Math.sin(ang) * rotR);
+      chunkData.obstacles.push({
+        x: wp.wx,
+        z: wp.wz,
+        bottomY: -4,
+        topY: rotH,
+        rBottom: 4.4,
+        rTop: 4.2
+      });
+    }
+    for (let s = 1; s <= 3; s++) {
+      const wp = toWorld(rotR + s * 22, 0);
+      chunkData.obstacles.push({
+        x: wp.wx,
+        z: wp.wz,
+        bottomY: -4,
+        topY: aqH + 1,
+        rBottom: 3.4,
+        rTop: 3.2
+      });
+    }
+
+    // Center aqueduct span also acts as a threadable arch with fluttering cloth pennants!
+    const midSpan = toWorld(rotR + 33, 0);
+    const nx = sinY;
+    const nz = cosY;
+    const tx = cosY;
+    const tz = -sinY;
+    chunkData.arches.push({
+      id: `${id}_aq`,
+      x: midSpan.wx,
+      z: midSpan.wz,
+      centerY: (aqH - 5) * 0.5,
+      halfSpan: 9.5,
+      halfHeight: (aqH - 6) * 0.45,
+      nx,
+      nz,
+      tx,
+      tz
+    });
+    this._createArchStreamers(group, midSpan.wx, aqH - 6.0, midSpan.wz, yaw, 9.2, `${id}_st`, chunkData);
+
+    // Perch on the sunlit rotunda crown pier
+    const rimPerch = toWorld(Math.cos(Math.PI / 4) * rotR, Math.sin(Math.PI / 4) * rotR);
+    chunkData.perches.push({
+      id: `ruin_rim_${id}`,
+      x: rimPerch.wx,
+      y: rotH - 0.8,
+      z: rimPerch.wz,
+      radius: 3.6,
+      label: 'citadel rim'
+    });
+
+    chunkData.passages.push({
+      id,
+      x,
+      y: 14,
+      z,
+      radius: 14.5,
+      halfHeight: 14.5,
+      kind: 'citadel',
+      label: 'Hollow Citadel',
+      breakthroughId: 'citadel',
+      flowGain: 0.20
+    });
+  }
+
+  _createSeaHangar(group, x, z, yaw, id, chunkData) {
+    // Rust Reef cavernous open-ended Seaplane Drydock Hangar straddling the water on iron pilings!
+    const hangar = new THREE.Group();
+    hangar.position.set(x, 0, z);
+    hangar.rotation.y = yaw;
+
+    const rustMat = new THREE.MeshToonMaterial({ color: 0x8f4634, gradientMap: this.toonGrad, flatShading: true });
+    const steelMat = new THREE.MeshToonMaterial({ color: 0x3b4450, gradientMap: this.toonGrad, flatShading: true });
+    const lampMat = new THREE.MeshBasicMaterial({ color: 0xffd27a });
+
+    const halfW = 14.5;
+    const wallH = 17.5;
+    const len = 54;
+
+    // Corrugated weathered side walls & pilings
+    for (const side of [-1, 1]) {
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(2.8, wallH, len), rustMat);
+      wall.position.set(side * halfW, wallH * 0.5 + 1.2, 0);
+      this._addRockEdges(wall);
+      hangar.add(wall);
+
+      // Timber/steel inner docking catwalk
+      const walk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.7, len - 4), steelMat);
+      walk.position.set(side * (halfW - 2.2), 2.4, 0);
+      hangar.add(walk);
+
+      // Surf collars under outer pilings
+      const cf = new THREE.Mesh(new THREE.RingGeometry(3.2, 5.2, 8).rotateX(-Math.PI / 2), this.foamRingMat);
+      cf.position.set(side * halfW, 0.4, -20);
+      const cb = new THREE.Mesh(new THREE.RingGeometry(3.2, 5.2, 8).rotateX(-Math.PI / 2), this.foamRingMat);
+      cb.position.set(side * halfW, 0.4, 20);
+      hangar.add(cf, cb);
+    }
+
+    // 5 dramatic arched industrial iron ribs + split vaulted roof plates (skylight slits let sunbeams inside!)
+    for (let r = -2; r <= 2; r++) {
+      const rz = r * 12;
+      // Left & right pitched rafters meeting at central apex
+      const rafterL = new THREE.Mesh(new THREE.BoxGeometry(16.2, 1.5, 1.8), steelMat);
+      rafterL.position.set(-halfW * 0.5, wallH + 3.4, rz);
+      rafterL.rotation.z = 0.28;
+      this._addRockEdges(rafterL);
+      hangar.add(rafterL);
+
+      const rafterR = new THREE.Mesh(new THREE.BoxGeometry(16.2, 1.5, 1.8), steelMat);
+      rafterR.position.set(halfW * 0.5, wallH + 3.4, rz);
+      rafterR.rotation.z = -0.28;
+      this._addRockEdges(rafterR);
+      hangar.add(rafterR);
+
+      // Warm hanging industrial dock lantern at apex
+      const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.85, 0), lampMat);
+      lamp.position.set(0, wallH + 3.8, rz);
+      hangar.add(lamp);
+    }
+
+    // Translucent/gapped roof sheathing panels (front & back bays covered, center bay open skylight!)
+    for (const rz of [-18, 18]) {
+      for (const side of [-1, 1]) {
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(15.6, 0.65, 13.5), this.rockAccentMat);
+        plate.position.set(side * halfW * 0.5, wallH + 4.1, rz);
+        plate.rotation.z = -side * 0.28;
+        this._addRockEdges(plate);
+        hangar.add(plate);
+      }
+    }
+
+    // Derelict cel seaplane hull floating gently in the flooded bay floor
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.2, 13.5), this.rockMat);
+    hull.position.set(2.5, 1.2, 3);
+    hull.rotation.y = 0.14;
+    this._addRockEdges(hull);
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.45, 2.8), rustMat);
+    wing.position.set(2.5, 2.9, 1.5);
+    wing.rotation.y = 0.14;
+    this._addRockEdges(wing);
+    hangar.add(hull, wing);
+
+    group.add(hangar);
+
+    const cosY = Math.cos(yaw);
+    const sinY = Math.sin(yaw);
+    const toWorld = (lx, lz) => ({
+      wx: x + lx * cosY + lz * sinY,
+      wz: z - lx * sinY + lz * cosY
+    });
+
+    for (const side of [-1, 1]) {
+      for (const lz of [-18, 0, 18]) {
+        const wp = toWorld(side * (halfW + 0.5), lz);
+        chunkData.obstacles.push({
+          x: wp.wx,
+          z: wp.wz,
+          bottomY: -3,
+          topY: wallH + 3,
+          rBottom: 3.4,
+          rTop: 3.2
+        });
+      }
+    }
+
+    const roofPerch = toWorld(0, -18);
+    chunkData.perches.push({
+      id: `hangar_roof_${id}`,
+      x: roofPerch.wx,
+      y: wallH + 6.4,
+      z: roofPerch.wz,
+      radius: 3.8,
+      label: 'hangar ridge'
+    });
+
+    chunkData.passages.push({
+      id,
+      x,
+      y: 10.5,
+      z,
+      radius: 13.5,
+      halfHeight: 10.0,
+      kind: 'hangar',
+      label: 'Iron Cathedral',
+      breakthroughId: 'hangar',
+      flowGain: 0.20
+    });
+  }
+
+  _createSkyGate(group, x, y, z, yaw, id, chunkData) {
+    // High-altitude Moebius wind-harp / torii Sky Gate suspended near the cloud deck!
+    const gate = new THREE.Group();
+    gate.position.set(x, y, z);
+    gate.rotation.y = yaw;
+
+    const frameMat = new THREE.MeshToonMaterial({ color: 0xf6efe0, gradientMap: this.toonGrad, flatShading: true });
+    const vermilionMat = new THREE.MeshToonMaterial({ color: 0xc94a3a, gradientMap: this.toonGrad, flatShading: true });
+    const goldMat = new THREE.MeshBasicMaterial({ color: 0xf4c464 });
+
+    const halfW = 14.5;
+    const halfH = 11.5;
+
+    // Twin tapered wind-harp vertical spars
+    const sparGeo = new THREE.CylinderGeometry(0.45, 0.72, halfH * 2.2, 6);
+    const sparL = new THREE.Mesh(sparGeo, frameMat);
+    sparL.position.set(-halfW, 0, 0);
+    this._addRockEdges(sparL);
+    const sparR = new THREE.Mesh(sparGeo, frameMat);
+    sparR.position.set(halfW, 0, 0);
+    this._addRockEdges(sparR);
+    gate.add(sparL, sparR);
+
+    // Sweeping upper double lintel beams
+    const topBeam = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.65, 1.35, 1.4), vermilionMat);
+    topBeam.position.set(0, halfH + 1.2, 0);
+    this._addRockEdges(topBeam);
+    const subBeam = new THREE.Mesh(new THREE.BoxGeometry(halfW * 2.2, 0.72, 0.9), frameMat);
+    subBeam.position.set(0, halfH - 2.2, 0);
+    this._addRockEdges(subBeam);
+    gate.add(topBeam, subBeam);
+
+    // Glowing golden sun-ring emblem at crown so the gate gleams clearly against clouds
+    const sunRing = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.34, 6, 18), goldMat);
+    sunRing.position.set(0, halfH + 4.4, 0);
+    gate.add(sunRing);
+
+    // Hanging wind-streamers beneath the spars
+    for (const side of [-1, 1]) {
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.45, 8.5, 4), vermilionMat);
+      tail.position.set(side * halfW, -halfH - 5.2, 0);
+      tail.rotation.x = Math.PI;
+      gate.add(tail);
+    }
+
+    group.add(gate);
+
+    // Fluttering cloth pennants across the high sky gate!
+    this._createArchStreamers(group, x, y + halfH - 2.6, z, yaw, halfW - 0.8, `${id}_st`, chunkData);
+
+    chunkData.passages.push({
+      id,
+      x,
+      y,
+      z,
+      radius: 16.5,
+      halfHeight: 13.5,
+      kind: 'skygate',
+      label: 'Sky Gate',
+      breakthroughId: null,
+      flowGain: 0.18
+    });
+  }
+
   _buildChunk(cx, cz) {
     const group = new THREE.Group();
     const ox = cx * this.chunkSize;
@@ -1832,6 +2341,7 @@ export class GavinaScene {
       biome,
       obstacles: [],
       arches: [],
+      passages: [],
       updrafts: [],
       thermals: [],
       ridges: [],
@@ -1842,22 +2352,27 @@ export class GavinaScene {
     };
 
     if (cx === 0 && cz === 0) {
-      // Opening hero coastal vista: sea arch with cloth pennants, bell buoy, cliff ridge, trawler, lighthouse
+      // Opening hero coastal vista: sea arch, bell buoy, cliff ridge, Sea Cave, Hollow Citadel, Sky Gate, trawler, lighthouse
       this._createSeaArch(group, 0, -68, 0.08, 15.5, 29, 'hero-arch', chunkData);
       this._createArchStreamers(group, 0, 21.5, -68, 0.08, 15.5, 'hero-streamers', chunkData);
       this._createBellBuoy(group, 22, -108, 'hero-bell', chunkData);
+      this._createSeaCave(group, -18, -176, 0.18, 'hero-grotto', chunkData);
+      this._createAqueductRuins(group, -142, -32, 0.35, 'hero-citadel', chunkData);
       this._createCliffRidge(group, -82, -112, 42, 44, chunkData);
       this._createSeaStack(group, -62, -38, 20, 8.5, 44, 0.25, chunkData);
       this._createSeaStack(group, 68, -94, 24, 11, 56, 0.72, chunkData);
       this._createThermalColumn(group, -46, -12, 22, 118, chunkData);
       this._createThermalColumn(group, 48, -118, 24, 126, chunkData);
+      this._createSkyGate(group, 48, 78, -118, 0.35, 'hero-skygate', chunkData);
       this._createFishingBoat(group, 96, -42, 0.55, chunkData);
       this._createLighthouse(group, 92, -162, 28, chunkData);
     } else if (biome === 'cloud_spire') {
-      // The Cloud Spire sanctuary: monumental 154m stone needle piercing through the clouds!
+      // The Cloud Spire sanctuary: monumental 154m stone needle + twin orbiting high-altitude Sky Gates!
       this._createCloudSpire(group, ox, oz, chunkData);
       this._createSeaArch(group, ox + 68, oz + 54, 0.7, 16, 32, 'spire-arch', chunkData);
       this._createArchStreamers(group, ox + 68, 24.5, oz + 54, 0.7, 16, 'spire-streamers', chunkData);
+      this._createSkyGate(group, ox + 46, 86, oz - 28, 0.9, 'spire-gate-mid', chunkData);
+      this._createSkyGate(group, ox - 42, 126, oz + 24, -0.6, 'spire-gate-high', chunkData);
       this._createBellBuoy(group, ox - 64, oz + 62, 'spire-bell', chunkData);
     } else {
       const rng = makeRng(cx, cz);
@@ -1871,8 +2386,13 @@ export class GavinaScene {
       };
 
       if (biome === 'cathedral') {
-        // The Basalt Cathedral: dense towering needles (52-92m) + canyon arches + fierce updrafts
-        if (rng() < 0.75) {
+        // The Basalt Cathedral: dense towering needles (52-92m) + Sea Caves + canyon arches + high Sky Gates
+        if (rng() < 0.55) {
+          const gx = ox + (rng() - 0.5) * this.chunkSize * 0.45;
+          const gz = oz + (rng() - 0.5) * this.chunkSize * 0.45;
+          this._createSeaCave(group, gx, gz, rng() * Math.PI, `cave_${cx}_${cz}`, chunkData);
+          placed.push({ x: gx, z: gz });
+        } else if (rng() < 0.85) {
           const ax = ox + (rng() - 0.5) * this.chunkSize * 0.45;
           const az = oz + (rng() - 0.5) * this.chunkSize * 0.45;
           const yaw = rng() * Math.PI;
@@ -1882,58 +2402,83 @@ export class GavinaScene {
           this._createArchStreamers(group, ax, height - 7.5, az, yaw, halfSpan, `st_${cx}_${cz}`, chunkData);
           placed.push({ x: ax, z: az });
         }
-        const pillars = 5 + Math.floor(rng() * 3);
+        const pillars = 4 + Math.floor(rng() * 3);
         for (let i = 0; i < pillars; i++) {
           const sx = ox + (rng() - 0.5) * this.chunkSize * 0.84;
           const sz = oz + (rng() - 0.5) * this.chunkSize * 0.84;
-          if (!farEnough(sx, sz, 42)) continue;
+          if (!farEnough(sx, sz, 56)) continue;
           const rBottom = 10 + rng() * 8;
           const rTop = rBottom * (0.52 + rng() * 0.25);
           const height = 52 + rng() * 44;
           this._createSeaStack(group, sx, sz, rBottom, rTop, height, rng(), chunkData);
           placed.push({ x: sx, z: sz });
         }
-        this._createThermalColumn(group, ox, oz, 28, 134, chunkData);
+        this._createThermalColumn(group, ox, oz, 28, 136, chunkData);
+        if (rng() < 0.65) {
+          this._createSkyGate(group, ox, 86 + rng() * 26, oz, rng() * Math.PI, `sg_${cx}_${cz}`, chunkData);
+        }
       } else if (biome === 'rust_reef') {
-        // The Rust Reef: tilted cel/ink shipwrecks, broken perchable masts, bell buoys & jagged shoals
-        const wrecks = 1 + (rng() < 0.55 ? 1 : 0);
+        // The Rust Reef: cavernous Seaplane Hangars, tilted shipwrecks, broken masts & bell buoys
+        if (rng() < 0.72) {
+          const hx = ox + (rng() - 0.5) * this.chunkSize * 0.42;
+          const hz = oz + (rng() - 0.5) * this.chunkSize * 0.42;
+          this._createSeaHangar(group, hx, hz, rng() * Math.PI, `hangar_${cx}_${cz}`, chunkData);
+          placed.push({ x: hx, z: hz });
+        }
+        const wrecks = 1 + (rng() < 0.45 ? 1 : 0);
         for (let w = 0; w < wrecks; w++) {
-          const wx = ox + (rng() - 0.5) * this.chunkSize * 0.6;
-          const wz = oz + (rng() - 0.5) * this.chunkSize * 0.6;
-          if (!farEnough(wx, wz, 64)) continue;
+          const wx = ox + (rng() - 0.5) * this.chunkSize * 0.65;
+          const wz = oz + (rng() - 0.5) * this.chunkSize * 0.65;
+          if (!farEnough(wx, wz, 72)) continue;
           this._createShipwreck(group, wx, wz, rng() * Math.PI * 2, chunkData);
           placed.push({ x: wx, z: wz });
         }
-        const bx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
-        const bz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
-        if (farEnough(bx, bz, 36)) {
+        const bx = ox + (rng() - 0.5) * this.chunkSize * 0.72;
+        const bz = oz + (rng() - 0.5) * this.chunkSize * 0.72;
+        if (farEnough(bx, bz, 44)) {
           this._createBellBuoy(group, bx, bz, `bell_${cx}_${cz}`, chunkData);
           placed.push({ x: bx, z: bz });
         }
         for (let i = 0; i < 2; i++) {
-          const sx = ox + (rng() - 0.5) * this.chunkSize * 0.8;
-          const sz = oz + (rng() - 0.5) * this.chunkSize * 0.8;
-          if (!farEnough(sx, sz, 48)) continue;
+          const sx = ox + (rng() - 0.5) * this.chunkSize * 0.82;
+          const sz = oz + (rng() - 0.5) * this.chunkSize * 0.82;
+          if (!farEnough(sx, sz, 56)) continue;
           this._createSeaStack(group, sx, sz, 11 + rng() * 10, 4 + rng() * 4, 16 + rng() * 20, rng(), chunkData);
           placed.push({ x: sx, z: sz });
         }
-        if (rng() < 0.6) {
-          this._createThermalColumn(group, ox + (rng() - 0.5) * 90, oz + (rng() - 0.5) * 90, 22, 110, chunkData);
+        if (rng() < 0.65) {
+          this._createThermalColumn(group, ox + (rng() - 0.5) * 90, oz + (rng() - 0.5) * 90, 22, 112, chunkData);
         }
       } else if (biome === 'whale_sea') {
-        // Open Whale Sea: wide rolling swells, lone bell buoys, occasional trawler (whales & dolphins thrive here!)
+        // Open Whale Sea: wide rolling swells, lone bell buoys, trawlers & high-altitude Sky Gates
         if (rng() < 0.65) {
           this._createBellBuoy(group, ox + (rng() - 0.5) * 110, oz + (rng() - 0.5) * 110, `bell_${cx}_${cz}`, chunkData);
         }
         if (rng() < 0.35) {
           this._createFishingBoat(group, ox + (rng() - 0.5) * 120, oz + (rng() - 0.5) * 120, rng() * Math.PI * 2, chunkData);
         }
-        if (rng() < 0.4) {
-          this._createThermalColumn(group, ox + (rng() - 0.5) * 100, oz + (rng() - 0.5) * 100, 24, 115, chunkData);
+        if (rng() < 0.45) {
+          const tx = ox + (rng() - 0.5) * 100;
+          const tz = oz + (rng() - 0.5) * 100;
+          this._createThermalColumn(group, tx, tz, 24, 118, chunkData);
+          if (rng() < 0.65) {
+            this._createSkyGate(group, tx, 78 + rng() * 22, tz, rng() * Math.PI, `sg_${cx}_${cz}`, chunkData);
+          }
         }
       } else {
-        // Archway Shoals: balanced coastal arches with pennants, cliff ridges, lighthouses & trawlers
-        if (rng() < 0.58) {
+        // Archway Shoals: Hollow Citadel ruins, Sea Caves, arches with pennants, cliff ridges, lighthouses & trawlers
+        const featureRoll = rng();
+        if (featureRoll < 0.28) {
+          const rx = ox + (rng() - 0.5) * this.chunkSize * 0.35;
+          const rz = oz + (rng() - 0.5) * this.chunkSize * 0.35;
+          this._createAqueductRuins(group, rx, rz, rng() * Math.PI, `citadel_${cx}_${cz}`, chunkData);
+          placed.push({ x: rx, z: rz });
+        } else if (featureRoll < 0.52) {
+          const gx = ox + (rng() - 0.5) * this.chunkSize * 0.45;
+          const gz = oz + (rng() - 0.5) * this.chunkSize * 0.45;
+          this._createSeaCave(group, gx, gz, rng() * Math.PI, `cave_${cx}_${cz}`, chunkData);
+          placed.push({ x: gx, z: gz });
+        } else if (featureRoll < 0.85) {
           const ax = ox + (rng() - 0.5) * this.chunkSize * 0.55;
           const az = oz + (rng() - 0.5) * this.chunkSize * 0.55;
           const yaw = rng() * Math.PI;
@@ -1945,10 +2490,10 @@ export class GavinaScene {
           }
           placed.push({ x: ax, z: az });
         }
-        if (rng() < 0.45) {
-          const rx = ox + (rng() - 0.5) * this.chunkSize * 0.55;
-          const rz = oz + (rng() - 0.5) * this.chunkSize * 0.55;
-          if (farEnough(rx, rz, 68)) {
+        if (rng() < 0.42) {
+          const rx = ox + (rng() - 0.5) * this.chunkSize * 0.58;
+          const rz = oz + (rng() - 0.5) * this.chunkSize * 0.58;
+          if (farEnough(rx, rz, 82)) {
             this._createCliffRidge(group, rx, rz, 34 + rng() * 18, 30 + rng() * 20, chunkData);
             placed.push({ x: rx, z: rz });
           }
@@ -1956,15 +2501,15 @@ export class GavinaScene {
         if (rng() < 0.22) {
           const lx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
           const lz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
-          if (farEnough(lx, lz, 58)) {
+          if (farEnough(lx, lz, 68)) {
             this._createLighthouse(group, lx, lz, 24 + rng() * 14, chunkData);
             placed.push({ x: lx, z: lz });
           }
         }
         if (rng() < 0.35) {
-          const bx = ox + (rng() - 0.5) * this.chunkSize * 0.7;
-          const bz = oz + (rng() - 0.5) * this.chunkSize * 0.7;
-          if (farEnough(bx, bz, 42)) {
+          const bx = ox + (rng() - 0.5) * this.chunkSize * 0.72;
+          const bz = oz + (rng() - 0.5) * this.chunkSize * 0.72;
+          if (farEnough(bx, bz, 50)) {
             this._createBellBuoy(group, bx, bz, `bell_${cx}_${cz}`, chunkData);
             placed.push({ x: bx, z: bz });
           }
@@ -1972,19 +2517,19 @@ export class GavinaScene {
         if (rng() < 0.25) {
           const bx = ox + (rng() - 0.5) * this.chunkSize * 0.72;
           const bz = oz + (rng() - 0.5) * this.chunkSize * 0.72;
-          if (farEnough(bx, bz, 54)) {
+          if (farEnough(bx, bz, 60)) {
             this._createFishingBoat(group, bx, bz, rng() * Math.PI * 2, chunkData);
             placed.push({ x: bx, z: bz });
           }
         }
-        const stackCount = 2 + Math.floor(rng() * 3);
+        const stackCount = 2 + Math.floor(rng() * 2);
         for (let i = 0; i < stackCount; i++) {
           const sx = ox + (rng() - 0.5) * this.chunkSize * 0.82;
           const sz = oz + (rng() - 0.5) * this.chunkSize * 0.82;
-          if (!farEnough(sx, sz, 50)) continue;
-          const rBottom = 13 + rng() * 16;
+          if (!farEnough(sx, sz, 62)) continue;
+          const rBottom = 13 + rng() * 14;
           const rTop = rBottom * (0.28 + rng() * 0.35);
-          const height = 22 + rng() * 54;
+          const height = 22 + rng() * 52;
           this._createSeaStack(group, sx, sz, rBottom, rTop, height, rng(), chunkData);
           placed.push({ x: sx, z: sz });
         }
@@ -1992,8 +2537,11 @@ export class GavinaScene {
         for (let t = 0; t < thermals; t++) {
           const tx = ox + (rng() - 0.5) * this.chunkSize * 0.8;
           const tz = oz + (rng() - 0.5) * this.chunkSize * 0.8;
-          if (!farEnough(tx, tz, 34)) continue;
-          this._createThermalColumn(group, tx, tz, 20 + rng() * 9, 108 + rng() * 28, chunkData);
+          if (!farEnough(tx, tz, 42)) continue;
+          this._createThermalColumn(group, tx, tz, 20 + rng() * 9, 112 + rng() * 28, chunkData);
+          if (t === 0 && rng() < 0.42) {
+            this._createSkyGate(group, tx, 78 + rng() * 24, tz, rng() * Math.PI, `sg_${cx}_${cz}`, chunkData);
+          }
         }
       }
     }
@@ -2016,10 +2564,11 @@ export class GavinaScene {
     this.lastChunkX = cx;
     this.lastChunkZ = cz;
 
-    const range = 2; // 5x5 chunks = 1150m archipelago coverage
+    const range = 3; // Circular ~700m radius archipelago (zero square grid outline from high altitude!)
     const needed = new Set();
     for (let dx = -range; dx <= range; dx++) {
       for (let dz = -range; dz <= range; dz++) {
+        if (dx * dx + dz * dz > 9) continue;
         const key = `${cx + dx},${cz + dz}`;
         needed.add(key);
         if (!this.chunks.has(key)) {
@@ -2035,9 +2584,10 @@ export class GavinaScene {
       }
     }
 
-    // Rebuild flat active collision/arch/updraft/ridge/perch/bell/streamer query arrays
+    // Rebuild flat active collision/arch/passage/updraft/ridge/perch/bell/streamer query arrays
     this.worldQuery.obstacles.length = 0;
     this.worldQuery.arches.length = 0;
+    this.worldQuery.passages.length = 0;
     this.staticUpdrafts.length = 0;
     this.worldQuery.ridges.length = 0;
     this.worldQuery.perches.length = 0;
@@ -2046,6 +2596,7 @@ export class GavinaScene {
     for (const chunk of this.chunks.values()) {
       for (const o of chunk.obstacles) this.worldQuery.obstacles.push(o);
       for (const a of chunk.arches) this.worldQuery.arches.push(a);
+      for (const ps of chunk.passages) this.worldQuery.passages.push(ps);
       for (const u of chunk.updrafts) this.staticUpdrafts.push(u);
       for (const r of chunk.ridges) this.worldQuery.ridges.push(r);
       for (const p of chunk.perches) this.worldQuery.perches.push(p);
@@ -2126,13 +2677,8 @@ export class GavinaScene {
     this._applyFlowVisuals(flight.transcendence || 0, flight.radiant || 0);
     this.updateChunks(flight.pos.x, flight.pos.z);
 
-    // Snap ocean plane to world grid step around bird so waves never jitter
-    const step = this.oceanSize / this.oceanSegs;
-    this.oceanMesh.position.set(
-      Math.round(flight.pos.x / step) * step,
-      0,
-      Math.round(flight.pos.z / step) * step
-    );
+    // Keep circular radial ocean disc centered smoothly beneath the bird (waves evaluate in world XZ!)
+    this.oceanMesh.position.set(flight.pos.x, 0, flight.pos.z);
     this.oceanMat.uniforms.uTime.value = flight.time;
 
     // Keep sky dome centered on camera

@@ -149,6 +149,24 @@ export const BREAKTHROUGHS = [
     title: 'Beyond Stone',
     line: 'Solid rock is only an idea you have not yet flown through.',
     palette: null
+  },
+  {
+    id: 'grotto',
+    title: 'The Grotto',
+    line: 'In the shadow of the cliff, a hidden sky opens overhead.',
+    palette: null
+  },
+  {
+    id: 'citadel',
+    title: 'Hollow Citadel',
+    line: 'Stone walls built against the tide, now open to the wings.',
+    palette: null
+  },
+  {
+    id: 'hangar',
+    title: 'Iron Cathedral',
+    line: 'Beneath rusted ribs, the old sea-hangar echoes your wings.',
+    palette: null
   }
 ];
 
@@ -209,8 +227,7 @@ export class FlightEngine {
         this.repeatActionCount = 0;
       }
     }
-    const highTaper = this.flow > 0.65 ? (1 - 0.35 * ((this.flow - 0.65) / 0.35)) : 1.0;
-    this.flow = clamp(this.flow + baseAmount * mult * highTaper, 0, 1);
+    this.flow = clamp(this.flow + baseAmount * mult, 0, 1);
   }
 
   reset() {
@@ -296,6 +313,7 @@ export class FlightEngine {
     this.archesThreaded = 0;
     this.fishCaught = 0;
     this.lastArchIds = new Map();
+    this.lastPassageIds = new Map();
     this.lastBellIds = new Map();
     this.lastStreamerIds = new Map();
     this.bumpCooldown = 0;
@@ -589,7 +607,7 @@ export class FlightEngine {
       this.barrelRollDir = rollCmd;
       this.barrelRollT = 0;
       this.speed = Math.min(76, this.speed + 3.2);
-      this._addFlow(0.075, 'roll');
+      this._addFlow(0.11, 'roll');
       this.eventQueue.push({ type: 'barrel_roll_start', dir: rollCmd });
     }
 
@@ -624,29 +642,29 @@ export class FlightEngine {
     const avgWing = shapedAxis((this.wingL + this.wingR) * 0.5, 0.12, 1.0, 1.3);
     const steadyWeight = clamp(1 - this.flapActivity * 1.2, 0, 1);
 
-    // While flapping: hold sleek forward-driving attitude (not pointing nose at the sky!)
+    // While flapping: sleek forward-climbing attitude (~6 deg) — crisp drive without balloon floatiness
     // While holding steady: smooth weighted pitch trim, flare, & dive-tuck.
-    let pitchTarget = -0.055 * steadyWeight + this.flapActivity * 0.025;
-    pitchTarget += avgWing * 0.28 * steadyWeight;
+    let pitchTarget = -0.048 * steadyWeight + this.flapActivity * 0.085;
+    pitchTarget += avgWing * 0.34 * steadyWeight;
     pitchTarget -= this.tuck * 0.88;
 
     // Flare behavior adapts naturally to airspeed:
-    // - High dive speed (> 28 m/s): converts kinetic energy into a dramatic climbing swoop!
-    // - Cruise / approach speed (<= 28 m/s): acts as a steady, controllable cupped-wing airbrake!
-    const swoopFactor = clamp((this.airspeed - 24) / 22, 0, 1);
-    const brakePitch = 0.16 + swoopFactor * 0.56;
+    // - High dive speed (> 24 m/s): converts kinetic energy into a dramatic climbing swoop!
+    // - Cruise / approach speed (<= 24 m/s): acts as a steady, controllable cupped-wing airbrake!
+    const swoopFactor = clamp((this.airspeed - 23) / 20, 0, 1);
+    const brakePitch = 0.16 + swoopFactor * 0.58;
     const perchBrake = this.nearbyPerch && this.nearbyPerch.horiz < this.nearbyPerch.radius + 14 && this.flare > 0.15;
     pitchTarget += this.flare * (perchBrake ? 0.12 : brakePitch);
 
     pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.11 * steadyWeight;
 
-    // Subtle physical nose nod per wingbeat (forward drive, not helicopter pitch-up)
+    // Subtle physical nose nod per wingbeat
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
-      pitchTarget += Math.sin(u * Math.PI) * 0.045 * this.flapStrength;
+      pitchTarget += Math.sin(u * Math.PI) * 0.075 * this.flapStrength;
     }
     if (continuousDown > 0.1) {
-      pitchTarget += continuousDown * freshness * 0.035;
+      pitchTarget += continuousDown * freshness * 0.06;
     }
 
     // True aerodynamic stall below ~14.5 m/s (vanishes completely in Transcendence!)
@@ -692,9 +710,9 @@ export class FlightEngine {
 
     const gravityAlongPath = -GRAVITY * Math.sin(this.pitch);
 
-    // Combined Wingbeat Power: primarily crisp FORWARD THRUST with modest, weighted lift (no floaty elevator!)
+    // Combined Wingbeat Power: crisp forward drive + balanced climb lift (grounded, never sluggish or balloon-like)
     const thrustEff = clamp(1.32 - (this.airspeed - 12) / 18, 0.16, 1.4);
-    const liftEff = clamp(1.2 - (this.airspeed - 12) / 26, 0.22, 1.25);
+    const liftEff = clamp(1.25 - (this.airspeed - 12) / 28, 0.28, 1.32);
 
     let flapThrust = 0;
     let flapLift = 0;
@@ -702,12 +720,12 @@ export class FlightEngine {
       const u = 1 - this.flapTimer / this.flapDuration;
       const env = u < 0.62 ? Math.sin((u / 0.62) * Math.PI) : 0;
       flapThrust += env * this.flapStrength * 34.0 * thrustEff;
-      flapLift += env * this.flapStrength * 7.8 * liftEff;
+      flapLift += env * this.flapStrength * 11.4 * liftEff;
     }
     if (continuousDown > 0.04) {
       const pwr = continuousDown * freshness;
       flapThrust += pwr * 34.0 * thrustEff;
-      flapLift += pwr * 6.2 * liftEff;
+      flapLift += pwr * 9.8 * liftEff;
     }
 
     const wakeDraft = slipstream && slipstream.strength > 0 ? slipstream.strength : 0;
@@ -729,9 +747,11 @@ export class FlightEngine {
     const flareSwoopBonus = this.flare * swoopFactor * clamp((this.airspeed - 20) / 18, 0, 1.4) * 0.88;
     const effectiveLift = (liftRatio + flareHoverCushion + flareSwoopBonus) * (1 - 0.6 * this.stallAmount);
 
-    const liftForce = clamp((effectiveLift - 1.0) * 6.4, -13.5, 1.2 + this.flare * swoopFactor * 14.0);
+    // Upper cap opens cleanly when pitching up with excess speed OR flaring out of a stoop!
+    const speedClimbCap = Math.max(0, this.pitch) * clamp((this.airspeed - 18) / 16, 0, 1) * 7.0;
+    const liftForce = clamp((effectiveLift - 1.0) * 6.4, -13.5, 1.5 + speedClimbCap + this.flare * swoopFactor * 14.5);
     // Radiant & Transcendence grant effortless buoyant glide across cyberspace!
-    const baseSink = (1.65 + 1.25 * Math.abs(Math.sin(this.roll))) * (1 - 0.68 * groundEffect) * (1 - this.radiant * 0.35 - this.transcendence * 0.62);
+    const baseSink = (1.55 + 1.15 * Math.abs(Math.sin(this.roll))) * (1 - 0.68 * groundEffect) * (1 - this.radiant * 0.35 - this.transcendence * 0.62);
 
     // Wave-slope soaring cushion near swells (stretches glide, doesn't grant perpetual flight)
     let waveSlopeLift = 0;
@@ -778,7 +798,7 @@ export class FlightEngine {
             if (across > 0) {
               // Windward face -> strong smooth ridge lift!
               const prox = clamp(1 - (across - r.halfThick) / 24, 0, 1);
-              const rLift = (7.5 + 5.5 * prox) * (0.3 + 0.7 * wingSpread);
+              const rLift = (10.5 + 6.5 * prox) * (0.35 + 0.65 * wingSpread);
               if (rLift > updraftLift) updraftLift = rLift;
             } else {
               // Leeward rotor shadow -> gentle sink
@@ -912,11 +932,41 @@ export class FlightEngine {
         if (Math.abs(along) < 4.5 && Math.abs(across) < arch.halfSpan && Math.abs(dy) < arch.halfHeight) {
           this.lastArchIds.set(arch.id, this.time);
           this.archesThreaded++;
-          this._addFlow(0.11, 'arch');
+          this._addFlow(0.16, 'arch');
           this.speed = Math.min(76, this.speed + 5.0);
           this.energy = clamp(this.energy + 0.25, 0, 1);
           this.eventQueue.push({ type: 'arch', x: arch.x, y: arch.centerY, z: arch.z });
           this._unlock('arch');
+        }
+      }
+
+      // Fly-Through Exploration Interiors (Sea Caves, Hollow Rotundas, Seaplane Hangars, Sky Gates!)
+      if (worldQuery.passages) {
+        for (let i = 0; i < worldQuery.passages.length; i++) {
+          const ps = worldQuery.passages[i];
+          const lastHit = this.lastPassageIds.get(ps.id) || -99;
+          if (this.time - lastHit < 5.5) continue;
+          const dx = this.pos.x - ps.x;
+          const dy = this.pos.y - ps.y;
+          const dz = this.pos.z - ps.z;
+          const horiz = Math.hypot(dx, dz);
+          if (horiz < ps.radius && Math.abs(dy) < ps.halfHeight) {
+            this.lastPassageIds.set(ps.id, this.time);
+            this._addFlow(ps.flowGain || 0.20, ps.kind || 'passage');
+            this.speed = Math.min(78, this.speed + 4.5);
+            this.energy = clamp(this.energy + 0.35, 0, 1);
+            this.eventQueue.push({
+              type: 'passage',
+              kind: ps.kind,
+              label: ps.label,
+              x: ps.x,
+              y: ps.y,
+              z: ps.z
+            });
+            if (ps.breakthroughId) {
+              this._unlock(ps.breakthroughId);
+            }
+          }
         }
       }
 
@@ -987,7 +1037,7 @@ export class FlightEngine {
           const dist = Math.hypot(this.pos.x - b.x, this.pos.z - b.z);
           if (dist < 10.5 && this.pos.y < 15.5) {
             this.lastBellIds.set(b.id, this.time);
-            this._addFlow(0.09, 'bell');
+            this._addFlow(0.13, 'bell');
             this.energy = clamp(this.energy + 0.16, 0, 1);
             this.eventQueue.push({ type: 'bell_ring', bell: b });
             this._unlock('bell');
@@ -1007,7 +1057,7 @@ export class FlightEngine {
           const horiz = Math.hypot(dx, dz);
           if (horiz < st.radius && Math.abs(dy) < 5.5) {
             this.lastStreamerIds.set(st.id, this.time);
-            this._addFlow(0.045, 'pennants');
+            this._addFlow(0.07, 'pennants');
             this.eventQueue.push({ type: 'streamer_graze', streamer: st, x: this.pos.x, y: this.pos.y, z: this.pos.z });
           }
         }
@@ -1023,7 +1073,7 @@ export class FlightEngine {
             this.fishCaught++;
             this.energy = 1.0; // instant full wing stamina!
             this.speed = Math.min(74, this.speed + 6.5);
-            this._addFlow(0.11, 'fish');
+            this._addFlow(0.16, 'fish');
             this.eventQueue.push({ type: 'fish_catch', boilId: boil.id, x: boil.x, y: boil.y, z: boil.z });
             this._unlock('fish');
           }
@@ -1078,7 +1128,7 @@ export class FlightEngine {
       if (this.skimStreak >= this.nextSkimMilestone) {
         this.eventQueue.push({ type: 'skim_tick', seconds: Number(this.skimStreak.toFixed(1)) });
         this.nextSkimMilestone += 4.0;
-        this._addFlow(0.055, 'skim');
+        this._addFlow(0.09, 'skim');
       }
       if (this.skimStreak >= 3.8) {
         this._unlock('skim');
@@ -1102,7 +1152,7 @@ export class FlightEngine {
         if (this.peakDiveSpeed > 46) {
           this._unlock('stoop');
         }
-        this._addFlow(0.12, 'stoop');
+        this._addFlow(0.18, 'stoop');
         this.peakDiveSpeed = 0;
         this.diveWindowTimer = 0;
       }
@@ -1113,7 +1163,7 @@ export class FlightEngine {
       if (this.updraftNoFlapClimb >= this.nextUpdraftMilestone) {
         this.eventQueue.push({ type: 'updraft_climb', gainedM: Math.round(this.updraftNoFlapClimb) });
         this.nextUpdraftMilestone += 18;
-        this._addFlow(0.06, 'updraft');
+        this._addFlow(0.09, 'updraft');
         this._unlock('updraft');
       }
     } else if (!this.inUpdraft && this.updraftNoFlapClimb > 0 && this.flapTimer > 0) {
@@ -1128,20 +1178,20 @@ export class FlightEngine {
     }
     this.wasAboveClouds = this.aboveClouds;
 
-    // Steady continuous flow buildup (capped so overlapping bonuses never spike instantly!)
+    // Steady continuous flow buildup (capped so overlapping bonuses never spike instantly,
+    // while gentle calm-air decay lets varied coastal chains reach Radiant & Transcendence!)
     let flowGain = 0;
-    if (this.skimming) flowGain += 0.036;
-    if (this.nearCliff && this.airspeed > 18) flowGain += 0.032;
-    if (this.inUpdraft) flowGain += 0.028;
-    if (this.inSlipstream) flowGain += 0.052;
-    if (this.airspeed > 44) flowGain += 0.026;
-    if (this.aboveClouds) flowGain += 0.02;
-    flowGain = Math.min(0.072, flowGain);
+    if (this.skimming) flowGain += 0.048;
+    if (this.nearCliff && this.airspeed > 18) flowGain += 0.042;
+    if (this.inUpdraft) flowGain += 0.04;
+    if (this.inSlipstream) flowGain += 0.068;
+    if (this.airspeed > 44) flowGain += 0.036;
+    if (this.aboveClouds) flowGain += 0.028;
+    flowGain = Math.min(0.095, flowGain);
 
-    const highTaper = this.flow > 0.65 ? (1 - 0.35 * ((this.flow - 0.65) / 0.35)) : 1.0;
-    const baseDecay = this.transcendent ? 0.034 : 0.021;
+    const baseDecay = this.transcendent ? 0.028 : 0.010;
     const brakeDecay = (this.transcendent && this.flare > 0.55) ? 0.16 : 0;
-    const flowDelta = flowGain * highTaper - baseDecay - brakeDecay;
+    const flowDelta = flowGain - baseDecay - brakeDecay;
 
     this.flow = clamp(this.flow + flowDelta * dt, 0, 1);
     this.flockCount = Math.min(5, Math.floor(this.flow * 5.6));
@@ -1150,22 +1200,22 @@ export class FlightEngine {
     }
 
     // --- 8. Radiant Flight & Neuromancer Transcendence ("Being There") ---
-    const radTarget = clamp((this.flow - 0.66) / 0.24, 0, 1);
+    const radTarget = clamp((this.flow - 0.58) / 0.24, 0, 1);
     this.radiant += (radTarget - this.radiant) * (1 - Math.exp(-2.2 * dt));
 
     if (!this.transcendent) {
-      if (this.flow >= 0.94) {
+      if (this.flow >= 0.84) {
         this.transcendHold += dt;
-        if (this.transcendHold >= 1.5) {
+        if (this.transcendHold >= 0.55) {
           this.transcendent = true;
           this.transcendHold = 0;
           this.eventQueue.push({ type: 'transcend_enter' });
           this._unlock('transcendence');
         }
       } else {
-        this.transcendHold = Math.max(0, this.transcendHold - dt * 1.2);
+        this.transcendHold = Math.max(0, this.transcendHold - dt * 0.9);
       }
-    } else if (this.flow < 0.52) {
+    } else if (this.flow < 0.45) {
       this.transcendent = false;
       this.eventQueue.push({ type: 'transcend_exit' });
     }
