@@ -2825,45 +2825,75 @@ export class GavinaScene {
       const foldL = Math.max(flight.retractL || 0, flight.tuck * 0.9);
       const foldR = Math.max(flight.retractR || 0, flight.tuck * 0.9);
 
-      // Direct 1:1 thumb-to-wing articulation (0.68 rad range) + velocity-lagged outer primary whip!
+      // Real-bird aerodynamic posture!
+      // - Symmetric thumbs UP -> wings sweep FORWARD + tail fans DOWN (pull-up / zoom-climb)
+      // - Symmetric thumbs DOWN -> wings sweep sleekly BACK + tail folds straight (dive!)
+      // - Differential L/R -> crisp banking wing tilt
+      // - Active pumping -> full dynamic up/down flapping strokes + flexible outer primary whip!
+      const avgW = (flight.wingL + flight.wingR) * 0.5;
+      const bankDiff = (flight.wingR - flight.wingL) * 0.5;
+      const flapMix = Math.min(1, flight.flapActivity || 0);
+      const steadyPose = 1 - flapMix * 0.65;
+      const climbPose = Math.max(0, avgW) * steadyPose;
+      const divePose = Math.max(0, -avgW) * steadyPose;
+
       const velL = Math.max(-4, Math.min(4, flight.wingVelL || 0));
       const velR = Math.max(-4, Math.min(4, flight.wingVelR || 0));
-      const lAngle = -flight.wingL * 0.68 - flapInner - idleFlex + stallBuffet;
-      const rAngle = flight.wingR * 0.68 + flapInner + idleFlex - stallBuffet;
-      // Outer wingtip trails behind vertical wing velocity like real flexible gull feathers!
+
+      // Vertical wing angle expresses live flapping + banking + subtle soaring gull arch (never frozen straight up/down!)
+      const symVert = avgW * (0.14 + flapMix * 0.54);
+      const lAngle = -(symVert - bankDiff * 0.56) - flapInner - idleFlex + stallBuffet;
+      const rAngle = (symVert + bankDiff * 0.56) + flapInner + idleFlex - stallBuffet;
+      // Outer wingtip trails behind vertical wing velocity like flexible gull feathers
       const whipL = velL * 0.14;
       const whipR = -velR * 0.14;
 
-      // Physically retract/shorten & sweep each wing independently as thumbs pinch inward!
-      this.leftWingRig.innerPivot.scale.set(1 - foldL * 0.34, 1, 1);
-      this.leftWingRig.outerPivot.scale.set(1 - foldL * 0.24, 1, 1);
-      this.rightWingRig.innerPivot.scale.set(1 - foldR * 0.34, 1, 1);
-      this.rightWingRig.outerPivot.scale.set(1 - foldR * 0.24, 1, 1);
+      // Physically shorten wings during inward pinch stoop (and subtly tuck span in a thumb-down dive)
+      const spanL = 1 - foldL * 0.34 - divePose * 0.08;
+      const spanR = 1 - foldR * 0.34 - divePose * 0.08;
+      this.leftWingRig.innerPivot.scale.set(spanL, 1, 1);
+      this.leftWingRig.outerPivot.scale.set(1 - foldL * 0.24 - divePose * 0.06, 1, 1);
+      this.rightWingRig.innerPivot.scale.set(spanR, 1, 1);
+      this.rightWingRig.outerPivot.scale.set(1 - foldR * 0.24 - divePose * 0.06, 1, 1);
+
+      // Sweeping wings FORWARD on climb/flare and BACK on dive/stoop!
+      const innerSweepL = foldL * 0.92 + divePose * 0.44 - climbPose * 0.22 - flight.flare * 0.16;
+      const outerSweepL = foldL * 0.68 + divePose * 0.38 - climbPose * 0.14 - flight.flare * 0.10;
+      const innerSweepR = foldR * 0.92 + divePose * 0.44 - climbPose * 0.22 - flight.flare * 0.16;
+      const outerSweepR = foldR * 0.68 + divePose * 0.38 - climbPose * 0.14 - flight.flare * 0.10;
+
+      // Subtle gull M-curve arch on outer primaries during sleek dives
+      const diveArch = divePose * 0.18;
 
       this.leftWingRig.innerPivot.rotation.set(
-        flight.flare * 0.28 - flight.wingL * 0.12,
-        foldL * 0.92 - flight.flare * 0.16,
-        lAngle + foldL * 0.26
+        flight.flare * 0.26 + climbPose * 0.16 - divePose * 0.10,
+        innerSweepL,
+        lAngle + foldL * 0.26 + diveArch * 0.45
       );
       this.leftWingRig.outerPivot.rotation.set(
         0,
-        foldL * 0.68 - flight.flare * 0.12,
-        -flapOuter * 0.55 + whipL - flight.wingL * 0.14 - foldL * 0.34
+        outerSweepL,
+        -flapOuter * 0.55 + whipL - (symVert * 0.2) - foldL * 0.34 - diveArch
       );
 
       this.rightWingRig.innerPivot.rotation.set(
-        flight.flare * 0.28 - flight.wingR * 0.12,
-        -(foldR * 0.92 - flight.flare * 0.16),
-        rAngle - foldR * 0.26
+        flight.flare * 0.26 + climbPose * 0.16 - divePose * 0.10,
+        -innerSweepR,
+        rAngle - foldR * 0.26 - diveArch * 0.45
       );
       this.rightWingRig.outerPivot.rotation.set(
         0,
-        -(foldR * 0.68 - flight.flare * 0.12),
-        flapOuter * 0.55 + whipR + flight.wingR * 0.14 + foldR * 0.34
+        -outerSweepR,
+        flapOuter * 0.55 + whipR + (symVert * 0.2) + foldR * 0.34 + diveArch
       );
 
-      this.tailPivot.rotation.x = -flight.flare * 0.45 + flight.tuck * 0.18;
-      this.tailPivot.scale.set(1 + flight.flare * 0.55 - flight.tuck * 0.28, 1, 1);
+      // Bird tail acts as a clear visible pitch elevator: fans & drops on pull-up, folds sleek on dive!
+      this.tailPivot.rotation.x = -climbPose * 0.32 - flight.flare * 0.34 + divePose * 0.16 + flight.tuck * 0.16;
+      this.tailPivot.scale.set(
+        Math.max(0.55, 1 + climbPose * 0.36 + flight.flare * 0.44 - divePose * 0.24 - flight.tuck * 0.24),
+        1,
+        1
+      );
     }
     this.gull.updateMatrixWorld(true);
 
@@ -3063,7 +3093,7 @@ export class GavinaScene {
       this.camera.updateProjectionMatrix();
     } else {
       const distBack = 8.4 + flight.tuck * 2.2 - flight.flare * 1.1;
-      const heightUp = 2.65 - flight.pitch * 1.65 + (flight.inWater ? 0.8 : 0);
+      const heightUp = 2.55 - flight.pitch * 2.45 + (flight.inWater ? 0.8 : 0);
 
       // Desired behind-bird camera position
       const targetCamX = flight.pos.x - fwdX * distBack + rightX * Math.sin(flight.roll) * 1.4;
@@ -3072,10 +3102,10 @@ export class GavinaScene {
 
       this.camPos.lerp(this._v1.set(targetCamX, targetCamY, targetCamZ), 1 - Math.exp(-6.5 * dt));
 
-      // Look smoothly ahead of the gull along its flight vector
+      // Look smoothly ahead of the gull along its flight vector so climbs & dives read unmistakably!
       const lookAhead = 22;
       const lx = flight.pos.x + fwdX * lookAhead;
-      const ly = flight.pos.y + Math.sin(flight.pitch) * lookAhead * 0.55 + 0.6;
+      const ly = flight.pos.y + Math.sin(flight.pitch) * lookAhead * 0.82 + 0.5;
       const lz = flight.pos.z + fwdZ * lookAhead;
       this.camLook.lerp(this._v2.set(lx, ly, lz), 1 - Math.exp(-9.0 * dt));
 

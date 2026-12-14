@@ -331,7 +331,7 @@ export class FlightEngine {
     this.phaseCooldown = Math.max(0, this.phaseCooldown - dt);
     this.flapHeave *= Math.exp(-9.0 * dt);
 
-    input.update(dt, this.pitch);
+    input.update(dt, this.pitch, this.inWater);
 
     const flapImpulse = input.consumeFlap();
     const strokeSound = input.consumeStrokeSound ? input.consumeStrokeSound() : 0;
@@ -638,25 +638,31 @@ export class FlightEngine {
       this.barrelOffsetY = 0;
     }
 
-    // --- 2. Pitch Control (Decoupled During Flapping + Weighted Inertia) ---
-    const avgWing = shapedAxis((this.wingL + this.wingR) * 0.5, 0.12, 1.0, 1.3);
-    const steadyWeight = clamp(1 - this.flapActivity * 1.2, 0, 1);
+    // --- 2. True Bird Pitch Control (Forward Sweep = Pull Up/Zoom-Climb, Back Sweep = Dive) ---
+    // Linear, immediate pitch response past a small deadzone so thumbs UP/DOWN feels crystal clear!
+    const avgWing = shapedAxis((this.wingL + this.wingR) * 0.5, 0.08, 1.0, 1.0);
+    const diveSweep = Math.max(0, -avgWing) * (1 - this.flapActivity * 0.75);
+    const climbSweep = Math.max(0, avgWing) * (1 - this.flapActivity * 0.75);
 
-    // While flapping: sleek forward-climbing attitude (~6 deg) — crisp drive without balloon floatiness
-    // While holding steady: smooth weighted pitch trim, flare, & dive-tuck.
-    let pitchTarget = -0.048 * steadyWeight + this.flapActivity * 0.085;
-    pitchTarget += avgWing * 0.34 * steadyWeight;
-    pitchTarget -= this.tuck * 0.88;
+    // Clear, unmistakable pitch authority:
+    // - Thumbs UP (+): sweeps wings forward & fans tail -> clean nose-up climb (up to +37 deg)
+    // - Thumbs DOWN (-): sweeps wings sleekly back -> immediate clean dive (up to -41 deg)
+    // - Flapping: level beats drive forward speed; high beats climb; low beats sprint flat!
+    const steadyPitch = -0.045 + (avgWing >= 0 ? avgWing * 0.68 : avgWing * 0.72);
+    const flapPitch = 0.035 + (avgWing >= 0 ? avgWing * 0.28 : avgWing * 0.14);
+    const flapBlend = clamp(this.flapActivity * 0.72, 0, 0.72);
+    let pitchTarget = steadyPitch * (1 - flapBlend) + flapPitch * flapBlend;
+    pitchTarget -= this.tuck * 0.85;
 
-    // Flare behavior adapts naturally to airspeed:
-    // - High dive speed (> 24 m/s): converts kinetic energy into a dramatic climbing swoop!
-    // - Cruise / approach speed (<= 24 m/s): acts as a steady, controllable cupped-wing airbrake!
-    const swoopFactor = clamp((this.airspeed - 23) / 20, 0, 1);
-    const brakePitch = 0.16 + swoopFactor * 0.58;
+    // Top-edge Flare adapts naturally to airspeed:
+    // - High dive speed (> 23 m/s): dramatic zoom-climb swoop
+    // - Cruise / approach speed (<= 23 m/s): controllable cupped-wing airbrake for perching!
+    const swoopFactor = clamp((this.airspeed - 22) / 18, 0, 1);
+    const brakePitch = 0.10 + swoopFactor * 0.38;
     const perchBrake = this.nearbyPerch && this.nearbyPerch.horiz < this.nearbyPerch.radius + 14 && this.flare > 0.15;
-    pitchTarget += this.flare * (perchBrake ? 0.12 : brakePitch);
+    pitchTarget += this.flare * (perchBrake ? 0.08 : brakePitch);
 
-    pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.11 * steadyWeight;
+    pitchTarget -= Math.abs(Math.sin(this.roll)) * 0.10 * (1 - flapBlend);
 
     // Subtle physical nose nod per wingbeat
     if (this.flapTimer > 0) {
@@ -664,7 +670,7 @@ export class FlightEngine {
       pitchTarget += Math.sin(u * Math.PI) * 0.075 * this.flapStrength;
     }
     if (continuousDown > 0.1) {
-      pitchTarget += continuousDown * freshness * 0.06;
+      pitchTarget += continuousDown * freshness * 0.055;
     }
 
     // True aerodynamic stall below ~14.5 m/s (vanishes completely in Transcendence!)
@@ -676,15 +682,16 @@ export class FlightEngine {
       pitchTarget = Math.min(pitchTarget, 0.04 - this.stallAmount * 0.56);
     }
 
-    pitchTarget = clamp(pitchTarget, -1.12, 0.82);
-    const pitchRate = this.flare > 0.35 ? 4.2 : 3.2;
+    pitchTarget = clamp(pitchTarget, -1.12, 0.88);
+    const pitchRate = (this.flare > 0.3 || diveSweep > 0.2 || climbSweep > 0.2) ? 4.8 : 3.6;
     this.pitch += (pitchTarget - this.pitch) * (1 - Math.exp(-pitchRate * dt));
 
     // --- 3. True Airspeed, Lift (v^2), Drag & Continuous/Discrete Wingbeat Power ---
     const GRAVITY = 15.8;
     const avgRetract = (this.retractL + this.retractR) * 0.5;
     const foldAmount = Math.max(this.tuck, avgRetract);
-    const wingSpread = 1 - 0.78 * foldAmount;
+    // Sweeping wings back in a thumb-down dive trims drag cleanly so dives genuinely build energy!
+    const wingSpread = (1 - 0.78 * foldAmount) * (1 - 0.42 * diveSweep);
     const altAboveWave = Math.max(0, this.pos.y - this.waveY);
     const groundEffect = clamp(1 - altAboveWave / 5.4, 0, 1);
 
@@ -698,11 +705,12 @@ export class FlightEngine {
     const targetAirspeed = Math.max(5.5, this.speed + headwind * 0.42);
     this.airspeed += (targetAirspeed - this.airspeed) * (1 - Math.exp(-6.0 * dt));
 
-    // Strong progressive airbrake drag when flaring; Radiant & Transcendence soften drag into pure thought-speed!
+    // Strong progressive airbrake drag ONLY on top-edge flare (normal pull-up climbs stay sleek!)
     const flowDragRelief = 1 - this.radiant * 0.22 - this.transcendence * 0.56;
-    const cdParasitic = (0.022 * (0.11 + 0.89 * wingSpread) * flowDragRelief) + this.flare * 0.095;
+    const diveStreamline = 1 - clamp(-this.pitch / 0.7, 0, 1) * 0.32;
+    const cdParasitic = (0.022 * (0.11 + 0.89 * wingSpread) * flowDragRelief * diveStreamline) + this.flare * 0.095;
     const parasiticDrag = cdParasitic * this.airspeed * this.airspeed * 0.165;
-    // Extra linear airbrake bleed at slow approach speeds when actively flaring
+    // Extra linear airbrake bleed at slow approach speeds when actively flaring at top edge
     const flareLinearBrake = this.flare * clamp((this.airspeed - 9.5) / 14, 0, 1) * 4.8;
 
     const bankLoad = 1 / Math.max(0.42, Math.cos(this.roll));
@@ -710,22 +718,26 @@ export class FlightEngine {
 
     const gravityAlongPath = -GRAVITY * Math.sin(this.pitch);
 
-    // Combined Wingbeat Power: crisp forward drive + balanced climb lift (grounded, never sluggish or balloon-like)
-    const thrustEff = clamp(1.32 - (this.airspeed - 12) / 18, 0.16, 1.4);
-    const liftEff = clamp(1.25 - (this.airspeed - 12) / 28, 0.28, 1.32);
+    // Combined Wingbeat Power: real gull outer-wing propulsion drives strong forward airspeed
+    // up to ~39-41 m/s! Level beats surge forward; pumping higher channels more energy into climb.
+    const thrustEff = clamp(1.36 - (this.airspeed - 12) / 25, 0.14, 1.40);
+    const liftEff = clamp(1.25 - (this.airspeed - 12) / 28, 0.25, 1.32);
+    const climbBias = clamp((avgWing + 0.15) / 0.85, 0, 1); // 0 = level/low sprint, 1 = high climb beats
+    const sprintBoost = 1.18 - climbBias * 0.22; // level beats push harder forward
+    const liftShare = 0.56 + climbBias * 0.56;   // high beats lift steeper
 
     let flapThrust = 0;
     let flapLift = 0;
     if (this.flapTimer > 0) {
       const u = 1 - this.flapTimer / this.flapDuration;
       const env = u < 0.62 ? Math.sin((u / 0.62) * Math.PI) : 0;
-      flapThrust += env * this.flapStrength * 34.0 * thrustEff;
-      flapLift += env * this.flapStrength * 11.4 * liftEff;
+      flapThrust += env * this.flapStrength * 37.0 * thrustEff * sprintBoost;
+      flapLift += env * this.flapStrength * 6.8 * liftEff * liftShare;
     }
     if (continuousDown > 0.04) {
       const pwr = continuousDown * freshness;
-      flapThrust += pwr * 34.0 * thrustEff;
-      flapLift += pwr * 9.8 * liftEff;
+      flapThrust += pwr * 37.0 * thrustEff * sprintBoost;
+      flapLift += pwr * 5.6 * liftEff * liftShare;
     }
 
     const wakeDraft = slipstream && slipstream.strength > 0 ? slipstream.strength : 0;
@@ -740,16 +752,17 @@ export class FlightEngine {
     this.speed += (gravityAlongPath - parasiticDrag * (1 - 0.32 * wakeDraft) - flareLinearBrake - inducedDrag + flapThrust + slipstreamThrust + warpThrust) * dt;
     this.speed = clamp(this.speed, 6.5, maxSpeed);
 
-    // --- 4. Aerodynamic Lift vs. Gravity (No Phantom Antigravity While Coasting!) ---
+    // --- 4. Aerodynamic Lift vs. Gravity (Authentic Energy Zoom-Climb & Clean Dives!) ---
     const V_REF = 20.5;
     const liftRatio = Math.pow(this.airspeed / V_REF, 2) * wingSpread * Math.max(0.32, Math.cos(this.roll));
     const flareHoverCushion = this.flare * clamp((this.airspeed - 8.5) / 10, 0, 1) * 0.42;
     const flareSwoopBonus = this.flare * swoopFactor * clamp((this.airspeed - 20) / 18, 0, 1.4) * 0.88;
-    const effectiveLift = (liftRatio + flareHoverCushion + flareSwoopBonus) * (1 - 0.6 * this.stallAmount);
+    const pitchLiftBonus = Math.max(0, this.pitch) * clamp((this.airspeed - 15.5) / 14, 0, 1.45) * 0.84;
+    const effectiveLift = (liftRatio + pitchLiftBonus + flareHoverCushion + flareSwoopBonus) * (1 - 0.6 * this.stallAmount);
 
-    // Upper cap opens cleanly when pitching up with excess speed OR flaring out of a stoop!
-    const speedClimbCap = Math.max(0, this.pitch) * clamp((this.airspeed - 18) / 16, 0, 1) * 7.0;
-    const liftForce = clamp((effectiveLift - 1.0) * 6.4, -13.5, 1.5 + speedClimbCap + this.flare * swoopFactor * 14.5);
+    // Upper cap opens smoothly when pulling nose UP with airspeed (zoom-climb!) or flaring out of a stoop!
+    const speedClimbCap = Math.max(0, this.pitch) * clamp((this.airspeed - 15.5) / 13, 0, 1.5) * 11.2;
+    const liftForce = clamp((effectiveLift - 1.0) * 6.4, -13.5, 1.6 + speedClimbCap + this.flare * swoopFactor * 14.5);
     // Radiant & Transcendence grant effortless buoyant glide across cyberspace!
     const baseSink = (1.55 + 1.15 * Math.abs(Math.sin(this.roll))) * (1 - 0.68 * groundEffect) * (1 - this.radiant * 0.35 - this.transcendence * 0.62);
 

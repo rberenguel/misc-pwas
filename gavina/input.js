@@ -47,6 +47,7 @@ export class WingInput {
     this.downPowerR = 0;
     this.flapPower = 0;
     this.flapActivity = 0;    // 1 while actively pumping wings, decays smoothly when holding steady
+    this.flapCockedTimer = 0; // Upstroke-cocked latch: distinguishes rhythmic flapping from smooth dive!
     this.downstrokeAudioCooldown = 0;
     this.pendingStrokeSound = 0;
 
@@ -93,7 +94,9 @@ export class WingInput {
       this.lowHoldTime = 0;
       this.downPowerL = 0;
       this.downPowerR = 0;
+      this.flapPower = 0;
       this.flapActivity = 0;
+      this.flapCockedTimer = 0;
     }
   }
 
@@ -263,10 +266,11 @@ export class WingInput {
     return r;
   }
 
-  update(dt, currentPitch = 0) {
+  update(dt, currentPitch = 0, inWater = false) {
     this.time += dt;
     this.downstrokeAudioCooldown = Math.max(0, this.downstrokeAudioCooldown - dt);
     this.rollTriggerCooldown = Math.max(0, this.rollTriggerCooldown - dt);
+    this.flapCockedTimer = Math.max(0, this.flapCockedTimer - dt);
 
     let kbL = null;
     let kbR = null;
@@ -343,32 +347,53 @@ export class WingInput {
     this.velL += (instVelL - this.velL) * (1 - Math.exp(-15 * dt));
     this.velR += (instVelR - this.velR) * (1 - Math.exp(-15 * dt));
 
-    // --- Continuous Aerodynamic Downstroke Power! ---
-    // Pushing a spread wing DOWN (vel < -0.22) generates direct, continuous thrust & lift.
-    // Lifting a wing UP (vel > 0) is a clean feathered recovery stroke (0 power, 0 penalty!).
+    // --- Smart Flap vs. Smooth-Dive Separation! ---
+    // 1) Lifting both thumbs UP cocks the wingbeat rhythm (flapCockedTimer), so any up->down pump
+    //    delivers full continuous flapping power even at a relaxed gull tempo.
+    // 2) On water (inWater), any downward stroke launches immediately.
+    // 3) From a steady glide WITHOUT an upstroke, smoothly sliding both thumbs DOWN does NOT fire
+    //    an accidental flap — it sweeps the wings back into a clean, immediate dive!
+    //    (A single brisk downward flick faster than 1.65 units/s still triggers an instant wingbeat.)
     const spreadL = clamp(1 - this.retractL * 1.15, 0, 1);
     const spreadR = clamp(1 - this.retractR * 1.15, 0, 1);
 
-    const rawDownL = hasL ? clamp((-this.velL - 0.2) / 2.0, 0, 1.35) * spreadL : 0;
-    const rawDownR = hasR ? clamp((-this.velR - 0.2) / 2.0, 0, 1.35) * spreadR : 0;
+    if (hasL && hasR && this.velL > 0.72 && this.velR > 0.72) {
+      this.flapCockedTimer = 0.78;
+    }
 
-    // Slight smooth sustain so each downstroke feels full-bodied and stays forgiving of slight L/R thumb offset
-    this.downPowerL += (rawDownL - this.downPowerL) * (1 - Math.exp(-(rawDownL > this.downPowerL ? 24 : 7.5) * dt));
-    this.downPowerR += (rawDownR - this.downPowerR) * (1 - Math.exp(-(rawDownR > this.downPowerR ? 24 : 7.5) * dt));
+    const highSwipeReady = hasL && hasR && this.left > 0.30 && this.right > 0.30;
+    const isCocked = this.flapCockedTimer > 0 || inWater || this.flapActivity > 0.35;
+    const crispBeat = hasL && hasR && this.velL < -1.65 && this.velR < -1.65;
+    const highBeat = highSwipeReady && this.velL < -1.15 && this.velR < -1.15;
 
-    // True symmetric flapping requires BOTH wings pushing down together (forgiving via sustain envelope!).
-    // Pulling just ONE thumb down is pure banking/steering — never triggers a flap or opposite yaw kick!
+    let rawDownL = 0;
+    let rawDownR = 0;
+    if (isCocked || crispBeat || highBeat) {
+      const thresh = isCocked ? 0.42 : (highBeat ? 0.85 : 1.15);
+      const scale = isCocked ? 1.95 : 1.65;
+      rawDownL = hasL ? clamp((-this.velL - thresh) / scale, 0, 1.35) * spreadL : 0;
+      rawDownR = hasR ? clamp((-this.velR - thresh) / scale, 0, 1.35) * spreadR : 0;
+    }
+
+    // Slight smooth sustain so each downstroke feels full-bodied and forgiving of slight L/R offset
+    this.downPowerL += (rawDownL - this.downPowerL) * (1 - Math.exp(-(rawDownL > this.downPowerL ? 24 : 8.5) * dt));
+    this.downPowerR += (rawDownR - this.downPowerR) * (1 - Math.exp(-(rawDownR > this.downPowerR ? 24 : 8.5) * dt));
+
+    // True symmetric flapping requires BOTH wings pushing down together (pulling one thumb down is banking!)
     const bothDown = (this.downPowerL > 0.08 && this.downPowerR > 0.08)
       ? Math.sqrt(this.downPowerL * this.downPowerR) * 1.15
       : 0;
     this.flapPower = clamp(bothDown, 0, 1.35);
 
-    const bothMovingSameDir = hasL && hasR && (this.velL * this.velR > 0.25);
-    const symVertMotion = bothMovingSameDir ? (Math.abs(this.velL) + Math.abs(this.velR)) : 0;
-    if (this.flapPower > 0.18 || symVertMotion > 1.2) {
-      this.flapActivity = clamp(this.flapActivity + dt * 7.5, 0, 1);
+    if (this.flapPower > 0.22) {
+      this.flapCockedTimer = Math.max(this.flapCockedTimer, 0.65);
+    }
+
+    const bothMovingUp = hasL && hasR && this.velL > 0.72 && this.velR > 0.72;
+    if (this.flapPower > 0.16 || (bothMovingUp && this.flapActivity > 0.15)) {
+      this.flapActivity = clamp(this.flapActivity + dt * 8.0, 0, 1);
     } else {
-      this.flapActivity = Math.max(0, this.flapActivity - dt * 2.4);
+      this.flapActivity = Math.max(0, this.flapActivity - dt * 4.2);
     }
 
     // Trigger natural feathered wingbeat audio whoosh on crisp two-wing downstroke onset
@@ -377,29 +402,29 @@ export class WingInput {
       this.downstrokeAudioCooldown = 0.34;
     }
 
-    // --- Steady-Pose Detection (Inward Pinch = Stoop/Tuck, Hold High = Flare) ---
-    // Pulling thumbs straight DOWN never silently folds wings into a violent stoop dive —
-    // inward pinch (retractL/retractR) is the dedicated wing-folding speed dive!
+    // --- Steady-Pose Detection (Inward Pinch = Stoop/Tuck, Top-Edge Hold = Airbrake Flare) ---
+    // Normal thumbs UP (+0.15..+0.68) is clean, sleek Pull-Up / Zoom-Climb (zero airbrake penalty!).
+    // Holding spread thumbs all the way near the TOP EDGE (> 0.68) smoothly cups the wings to airbrake/flare.
     const avgRetract = (this.retractL + this.retractR) * 0.5;
     const avgY = (this.left + this.right) * 0.5;
     const symY = 1 - clamp(Math.abs(this.left - this.right) * 0.75, 0, 1);
-    const isSteady = this.flapActivity < 0.28 && symVertMotion < 0.85;
+    const symVertSpeed = (Math.abs(this.velL) + Math.abs(this.velR)) * 0.5;
+    const isSteady = this.flapActivity < 0.25 && symVertSpeed < 0.75;
 
     const tuckTarget = clamp(avgRetract, 0, 1);
     this.tuck += (tuckTarget - this.tuck) * (1 - Math.exp(-9.0 * dt));
 
-    // Holding both spread thumbs HIGH & STEADY engages Flare (never fires during flap upstrokes!)
-    const holdingHigh = (kbFlare || (hasL && hasR && this.left > 0.36 && this.right > 0.36 && isSteady));
-    if (holdingHigh) {
+    const holdingTopEdge = (kbFlare || (hasL && hasR && this.left > 0.66 && this.right > 0.66 && isSteady));
+    if (holdingTopEdge) {
       this.highHoldTime += dt;
     } else {
-      this.highHoldTime = Math.max(0, this.highHoldTime - dt * 6.0);
+      this.highHoldTime = Math.max(0, this.highHoldTime - dt * 6.5);
     }
 
     const spreadGate = clamp(1 - avgRetract * 1.4, 0, 1);
-    const flareReady = kbFlare || this.highHoldTime > 0.16;
-    const flareTarget = (holdingHigh && flareReady)
-      ? clamp((avgY - 0.32) / 0.58, 0, 1) * (0.65 + 0.35 * symY) * spreadGate
+    const flareReady = kbFlare || this.highHoldTime > 0.14;
+    const flareTarget = (holdingTopEdge && flareReady)
+      ? clamp((avgY - 0.62) / 0.36, 0, 1) * (0.65 + 0.35 * symY) * spreadGate
       : 0;
     this.flare += (flareTarget - this.flare) * (1 - Math.exp(-8.5 * dt));
 
