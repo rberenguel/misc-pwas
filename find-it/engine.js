@@ -5,6 +5,7 @@
  */
 
 import { PixelGrid, GRID_W, GRID_H, START_X, START_Y, WORLD_CX, WORLD_CY, WORLD_RADIUS } from './grid.js';
+import { BF, ZERO } from './bignum.js';
 import {
   computeStats,
   BALL_UPGRADES,
@@ -28,16 +29,16 @@ export const BALL_COLORS = {
 };
 
 const BALL_BASE_SPEED = {
-  bouncer: 2.25,
-  cutter: 3.1,
-  smasher: 1.85,
-  arc: 2.6,
-  corroder: 2.1,
-  laser: 2.45,
-  drill: 2.75,
-  nova: 2.0,
-  splitter: 2.85,
-  vortex: 1.45,
+  bouncer: 2.1,
+  cutter: 2.6,
+  smasher: 1.65,
+  arc: 2.3,
+  corroder: 1.95,
+  laser: 2.2,
+  drill: 2.25,
+  nova: 1.85,
+  splitter: 2.45,
+  vortex: 1.35,
 };
 
 export const BALL_RADIUS = {
@@ -73,9 +74,9 @@ export class GameEngine {
     this.comboStacks = 0;
     this.comboTimer = 0;
 
-    this._dpsAccum = 0;
+    this._dpsAccum = ZERO;
     this._dpsTimer = 0;
-    this.currentDps = storage.data.lastDps || 0;
+    this.currentDps = BF.from(storage.data.lastDps);
     this._sonarCooldown = 0;
     this._compassTimer = 0;
     this._tapCooldown = 0;
@@ -145,7 +146,7 @@ export class GameEngine {
 
     // Prestige-style stage reset: fresh dig starts with 1 Bouncer (+ Head Start perk), 0 px, and
     // reset Power upgrades, while keeping permanent Gold ✦, Relic Perks, Legendary log, & Dig Mastery.
-    d.pixels = 0;
+    d.pixels = ZERO;
     d.pendingBalls = [];
     for (const def of BALL_UPGRADES) {
       d.upgrades[def.id] = def.id === 'bouncer' ? 1 : 0;
@@ -157,7 +158,7 @@ export class GameEngine {
     this.overdriveTime = 0;
     this.comboStacks = 0;
     this.comboTimer = 0;
-    this.currentDps = 0;
+    this.currentDps = ZERO;
 
     // Head Start relic perk queues extra Bouncers on new stages
     const bonusOrbs = this.getStats().starterBonusOrbs;
@@ -226,7 +227,8 @@ export class GameEngine {
       radius: BALL_RADIUS[type] || 0.11,
       color: BALL_COLORS[type] || 0xfb923c,
       spin: 0,
-      pierceLeft: type === 'cutter' ? 2 + pierceBonus : type === 'drill' ? 4 + pierceBonus : 0,
+      pierceLeft: type === 'cutter' ? (stats ? stats.cutterPierce : 1) : type === 'drill' ? (stats ? stats.drillPierce : 3) : 0,
+      drillStep: 0,
       novaHits: 0,
       vortexTick: 0,
       trail: [],
@@ -466,9 +468,9 @@ export class GameEngine {
     const lvl = d.upgrades[id] || 0;
     if (lvl >= def.max) return false;
     const cost = getUpgradeCost(def, lvl, d);
-    if (d.pixels < cost) return false;
+    if (d.pixels.lt(cost)) return false;
 
-    d.pixels -= cost;
+    d.pixels = d.pixels.subFloorZero(cost);
     d.upgrades[id] = lvl + 1;
 
     if (category === 'ball') {
@@ -483,6 +485,15 @@ export class GameEngine {
     return true;
   }
 
+  _toRelDmg(dmgBF) {
+    return dmgBF.div(this.grid.stageHpBase).toNumber();
+  }
+
+  _toBigPixels(relPx, valMultBF) {
+    if (!relPx || relPx <= 0) return ZERO;
+    return this.grid.stageValBase.mul(relPx).mul(valMultBF);
+  }
+
   applyTouchChisel(gx, gy) {
     if (this._tapCooldown > 0) return false;
     const cx = Math.floor(gx);
@@ -493,15 +504,15 @@ export class GameEngine {
     const stats = this.getStats();
     const odMult = this.overdriveTime > 0 ? stats.odYieldMult : 1;
     const isCrit = Math.random() < stats.critChance;
-    const dmg = stats.tapDamage * (isCrit ? stats.critMult : 1) * (this.overdriveTime > 0 ? 1.8 : 1);
-    const valMult = stats.valueMult * (isCrit ? 2 : 1) * odMult * this._getComboMult(stats);
+    const relDmg = this._toRelDmg(stats.tapDamage) * (isCrit ? stats.critMult : 1) * (this.overdriveTime > 0 ? 1.8 : 1);
+    const scalarVal = (isCrit ? 1.5 : 1) * odMult * this._getComboMult(stats);
 
     const res = this.grid.erodeAtCell(
       cx,
       cy,
       stats.tapSplash,
-      dmg,
-      valMult,
+      relDmg,
+      scalarVal,
       false,
       stats.veinMult,
       stats.deepBreachMult
@@ -529,8 +540,8 @@ export class GameEngine {
 
     if (res.brokenCount > 0) this._bumpCombo(res.brokenCount);
     if (res.totalPixels > 0) {
-      this._awardPixels(res.totalPixels);
-      this._addOverdrive(0.03 * res.brokenCount);
+      this._awardPixels(this._toBigPixels(res.totalPixels, stats.valueMult));
+      this._addOverdrive(0.012 * res.brokenCount, true);
     }
     this._handleDiscoveries(res.discoveries);
     this._checkSonar(cx + 0.5, cy + 0.5, stats.sonarRadius);
@@ -538,8 +549,8 @@ export class GameEngine {
   }
 
   _bumpCombo(broken) {
-    this.comboStacks = Math.min(40, this.comboStacks + broken);
-    this.comboTimer = 2.0;
+    this.comboStacks = Math.min(25, this.comboStacks + broken);
+    this.comboTimer = 1.6;
   }
 
   _getComboMult(stats) {
@@ -548,17 +559,20 @@ export class GameEngine {
   }
 
   _awardPixels(amount) {
-    if (amount <= 0) return;
-    this.storage.data.pixels += amount;
-    this.storage.data.totalPixels += amount;
-    this._dpsAccum += amount;
+    const amt = BF.from(amount);
+    if (!amt.gtZero()) return;
+    this.storage.data.pixels = this.storage.data.pixels.add(amt);
+    this.storage.data.totalPixels = this.storage.data.totalPixels.add(amt);
+    this._dpsAccum = this._dpsAccum.add(amt);
     this.storage.markDirty();
   }
 
-  _addOverdrive(delta) {
+  _addOverdrive(delta, isManual = false) {
     if (this.overdriveTime > 0) return;
     const stats = this.getStats();
-    this.overdriveCharge = Math.min(1, this.overdriveCharge + delta * stats.overdriveChargeMult);
+    // Scale passive charge down with fleet size so large swarms don't keep Overdrive permanently active
+    const fleetDamp = isManual ? 1 : 1 / (1 + Math.max(0, this.balls.length - 1) * 0.16);
+    this.overdriveCharge = Math.min(1, this.overdriveCharge + delta * stats.overdriveChargeMult * fleetDamp);
   }
 
   _handleDiscoveries(discoveries) {
@@ -569,7 +583,7 @@ export class GameEngine {
     for (const disc of discoveries) {
       if (disc.type === 'relic') {
         const goldAmt = disc.item.goldReward + stats.relicGoldBonus;
-        const pxReward = Math.floor(disc.item.pixelReward * stats.valueMult * 0.5);
+        const pxReward = BF.from(disc.item.pixelReward).mul(stats.valueMult).mul(0.5).floor();
         d.gold += goldAmt;
         d.totalGold += goldAmt;
         d.relicsFoundCount += 1;
@@ -587,7 +601,7 @@ export class GameEngine {
         });
       } else if (disc.type === 'golden') {
         const goldAmt = disc.item.goldReward + stats.relicGoldBonus;
-        const pxReward = Math.floor(disc.item.pixelReward * stats.valueMult * 0.6);
+        const pxReward = BF.from(disc.item.pixelReward).mul(stats.valueMult).mul(0.6).floor();
         d.gold += goldAmt;
         d.totalGold += goldAmt;
         d.goldenFoundCount += 1;
@@ -740,23 +754,23 @@ export class GameEngine {
       // Vortex orb continuously chews solid blocks within its aura ring!
       if (b.type === 'vortex') {
         b.vortexTick += dt;
-        if (b.vortexTick >= 0.22) {
+        if (b.vortexTick >= 0.36) {
           b.vortexTick = 0;
-          const vVal = stats.valueMult * odYield * this._getComboMult(stats);
+          const vScalar = odYield * this._getComboMult(stats);
           const vRes = this.grid.erodeAtCell(
             Math.floor(b.x),
             Math.floor(b.y),
             stats.vortexRadius,
-            stats.damage * 0.45 * stats.vortexDpsMult,
-            vVal,
+            this._toRelDmg(stats.damage) * 0.58 * stats.vortexDpsMult,
+            vScalar,
             false,
             stats.veinMult,
             stats.deepBreachMult
           );
           if (vRes.brokenCount > 0) {
             this._bumpCombo(vRes.brokenCount);
-            this._awardPixels(vRes.totalPixels);
-            this._addOverdrive(0.015 * vRes.brokenCount);
+            this._awardPixels(this._toBigPixels(vRes.totalPixels, stats.valueMult));
+            this._addOverdrive(0.004 * vRes.brokenCount);
             this.emit({
               type: 'vortex_pulse',
               x: b.x,
@@ -845,13 +859,13 @@ export class GameEngine {
       }
       const hit = this._findSubCellCollision(sp);
       if (hit) {
-        const valMult = stats.valueMult * odYield * this._getComboMult(stats);
+        const spScalar = odYield * this._getComboMult(stats);
         const res = this.grid.erodeAtCell(
           hit.cx,
           hit.cy,
           0,
-          stats.damage * 0.65,
-          valMult,
+          this._toRelDmg(stats.damage) * 0.85,
+          spScalar,
           false,
           stats.veinMult,
           stats.deepBreachMult
@@ -865,7 +879,7 @@ export class GameEngine {
         }
         if (res.brokenCount > 0) {
           this._bumpCombo(res.brokenCount);
-          this._awardPixels(res.totalPixels);
+          this._awardPixels(this._toBigPixels(res.totalPixels, stats.valueMult));
           this.emit({
             type: 'ball_hit',
             ballType: 'splitter',
@@ -883,8 +897,8 @@ export class GameEngine {
     // 3. Tick dissipating Corroder acid
     const acidRes = this.grid.tickAcid(
       dt,
-      stats.damage * 1.8 * stats.acidDpsMult * odYield,
-      stats.valueMult * odYield * this._getComboMult(stats),
+      this._toRelDmg(stats.damage) * 1.2 * stats.acidDpsMult * odYield,
+      odYield * this._getComboMult(stats),
       stats.acidSpreadChance,
       stats.veinMult,
       stats.deepBreachMult
@@ -892,8 +906,8 @@ export class GameEngine {
     if (acidRes) {
       if (acidRes.brokenCount > 0) this._bumpCombo(acidRes.brokenCount);
       if (acidRes.totalPixels > 0) {
-        this._awardPixels(acidRes.totalPixels);
-        this._addOverdrive(0.012 * acidRes.brokenCount);
+        this._awardPixels(this._toBigPixels(acidRes.totalPixels, stats.valueMult));
+        this._addOverdrive(0.0035 * acidRes.brokenCount);
       }
       if (acidRes.samplePos) {
         this.emit({
@@ -908,10 +922,10 @@ export class GameEngine {
 
     this._dpsTimer += dt;
     if (this._dpsTimer >= 1.0) {
-      const sample = this._dpsAccum / this._dpsTimer;
-      this.currentDps = this.currentDps * 0.65 + sample * 0.35;
+      const sample = this._dpsAccum.div(this._dpsTimer);
+      this.currentDps = this.currentDps.mul(0.65).add(sample.mul(0.35));
       this.storage.data.lastDps = this.currentDps;
-      this._dpsAccum = 0;
+      this._dpsAccum = ZERO;
       this._dpsTimer = 0;
     }
   }
@@ -921,47 +935,50 @@ export class GameEngine {
     const isCrit = Math.random() < stats.critChance;
     const critMult = isCrit ? stats.critMult : 1;
     const isEcho = stats.echoChance > 0 && Math.random() < stats.echoChance;
-    const valMult = stats.valueMult * (isCrit ? 2 : 1) * odYield * this._getComboMult(stats);
-    const baseDmg = stats.damage * critMult * (isEcho ? 2 : 1);
+    const valMult = (isCrit ? 1.5 : 1) * odYield * this._getComboMult(stats);
+    const baseDmg = this._toRelDmg(stats.damage) * critMult * (isEcho ? 1.65 : 1);
 
     let res;
     let reflect = true;
 
     if (b.type === 'bouncer') {
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, stats.splashRadius, baseDmg * 1.05, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, stats.splashRadius * 0.8, baseDmg * 0.95, valMult, false, stats.veinMult, stats.deepBreachMult
       );
     } else if (b.type === 'cutter') {
+      const cutFalloff = Math.max(0.6, 1 - (b.drillStep || 0) * 0.12);
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, stats.splashRadius * 0.7, baseDmg * 1.3, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, stats.splashRadius * 0.35, baseDmg * 1.05 * cutFalloff, valMult, false, stats.veinMult, stats.deepBreachMult
       );
       if (b.pierceLeft > 0 && res.primaryBroken) {
         b.pierceLeft--;
+        b.drillStep = (b.drillStep || 0) + 1;
         reflect = false;
       } else {
-        b.pierceLeft = 2 + stats.pierceBonus;
+        b.pierceLeft = stats.cutterPierce;
+        b.drillStep = 0;
       }
     } else if (b.type === 'smasher') {
-      const smashRad = (1.25 + stats.splashRadius * 0.9) * stats.shockMult;
+      const smashRad = (0.95 + stats.splashRadius * 0.45) * stats.shockMult;
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, smashRad, baseDmg * 1.65, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, smashRad, baseDmg * 1.15, valMult, false, stats.veinMult, stats.deepBreachMult
       );
       this.emit({ type: 'shockwave', x: hit.hitX, y: hit.hitY, radius: smashRad * 1.35, colorHex: 0xfbbf24 });
     } else if (b.type === 'arc') {
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, stats.splashRadius * 0.6, baseDmg * 1.0, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, stats.splashRadius * 0.45, baseDmg * 0.9, valMult, false, stats.veinMult, stats.deepBreachMult
       );
       const visited = new Set([hit.cy * GRID_W + hit.cx]);
       const chainPoints = [{ x: hit.cx + 0.5, y: hit.cy + 0.5 }];
       let cx = hit.cx;
       let cy = hit.cy;
       for (let j = 0; j < stats.arcJumps; j++) {
-        const next = this.grid.findNearestSolid(cx, cy, stats.arcRange + stats.splashRadius, visited);
+        const next = this.grid.findNearestSolid(cx, cy, stats.arcRange + stats.splashRadius * 0.5, visited);
         if (!next) break;
         visited.add(next.idx);
         chainPoints.push({ x: next.x + 0.5, y: next.y + 0.5 });
         const arcRes = this.grid.erodeAtCell(
-          next.x, next.y, 0, baseDmg * 0.9, valMult, false, stats.veinMult, stats.deepBreachMult
+          next.x, next.y, 0, baseDmg * 0.72, valMult, false, stats.veinMult, stats.deepBreachMult
         );
         res.totalPixels += arcRes.totalPixels;
         res.brokenCount += arcRes.brokenCount;
@@ -975,12 +992,12 @@ export class GameEngine {
     } else if (b.type === 'corroder') {
       // Seed finite-generation acid (gen = 2..4) so it dissolves organic pockets and dissipates!
       const acidGen = 2 + Math.min(2, Math.floor((this.storage.data.upgrades.acidSpread || 0) / 4));
-      const acidRad = Math.max(0.85, 0.85 + stats.splashRadius * 0.55);
+      const acidRad = Math.max(0.75, 0.75 + stats.splashRadius * 0.4);
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, acidRad, baseDmg * 0.85, valMult, acidGen, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, acidRad, baseDmg * 0.75, valMult, acidGen, stats.veinMult, stats.deepBreachMult
       );
     } else if (b.type === 'laser') {
-      // Pierce a straight plasma beam into the wall along the impact direction!
+      // Pierce a straight plasma beam into the wall along the impact direction (clamped >= 0.28x so deep steps never heal!)
       const dirX = -hit.nx;
       const dirY = -hit.ny;
       const len = stats.laserLen;
@@ -996,8 +1013,9 @@ export class GameEngine {
         visited.add(key);
         endX = tx + 0.5;
         endY = ty + 0.5;
+        const beamFalloff = Math.max(0.28, 1.0 - step * 0.065);
         const rCell = this.grid.damageCell(
-          tx, ty, baseDmg * (1.15 - step * 0.06), valMult, false, stats.veinMult, stats.deepBreachMult
+          tx, ty, baseDmg * beamFalloff, valMult, false, stats.veinMult, stats.deepBreachMult
         );
         if (rCell) {
           res.sampleColor = rCell.colorHex;
@@ -1011,39 +1029,42 @@ export class GameEngine {
       }
       this.emit({ type: 'laser_beam', x1: hit.hitX, y1: hit.hitY, x2: endX, y2: endY, colorHex: 0x38bdf8 });
     } else if (b.type === 'drill') {
-      // High-torque borer that tunnels straight through solid blocks
+      // Heavy focused borer: high single-target torque to punch cleanly through tough strata
+      const torqueFalloff = Math.max(0.85, 1 - (b.drillStep || 0) * 0.06);
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, stats.splashRadius * 0.65, baseDmg * 1.55, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, stats.splashRadius * 0.35, baseDmg * 1.65 * torqueFalloff, valMult, false, stats.veinMult, stats.deepBreachMult
       );
       if (b.pierceLeft > 0 && res.primaryBroken) {
         b.pierceLeft--;
+        b.drillStep = (b.drillStep || 0) + 1;
         reflect = false;
       } else {
-        b.pierceLeft = 4 + stats.pierceBonus;
+        b.pierceLeft = stats.drillPierce;
+        b.drillStep = 0;
       }
     } else if (b.type === 'nova') {
       b.novaHits = (b.novaHits || 0) + 1;
       if (b.novaHits >= stats.novaHitsNeeded) {
         b.novaHits = 0;
-        const novaRad = (2.3 + stats.splashRadius * 1.1) * stats.shockMult;
+        const novaRad = (1.65 + stats.splashRadius * 0.65) * stats.shockMult;
         res = this.grid.erodeAtCell(
           hit.cx, hit.cy, novaRad, baseDmg * stats.novaDmgMult, valMult, false, stats.veinMult, stats.deepBreachMult
         );
-        this.emit({ type: 'shockwave', x: hit.hitX, y: hit.hitY, radius: novaRad * 1.45, colorHex: 0xf97316 });
+        this.emit({ type: 'shockwave', x: hit.hitX, y: hit.hitY, radius: novaRad * 1.4, colorHex: 0xf97316 });
       } else {
         res = this.grid.erodeAtCell(
-          hit.cx, hit.cy, stats.splashRadius * 0.5, baseDmg * 0.9, valMult, false, stats.veinMult, stats.deepBreachMult
+          hit.cx, hit.cy, stats.splashRadius * 0.35, baseDmg * 0.75, valMult, false, stats.veinMult, stats.deepBreachMult
         );
       }
     } else if (b.type === 'splitter') {
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, stats.splashRadius * 0.6, baseDmg * 1.0, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, stats.splashRadius * 0.45, baseDmg * 1.05, valMult, false, stats.veinMult, stats.deepBreachMult
       );
-      if (res.brokenCount > 0 && this.sparks.length < 48) {
+      if (res.brokenCount > 0 && this.sparks.length < 64) {
         const count = stats.splitCount;
         for (let k = 0; k < count; k++) {
           const ang = Math.atan2(hit.ny, hit.nx) + (Math.random() - 0.5) * 2.2;
-          const spd = 3.8 * stats.speedMult;
+          const spd = 3.4 * stats.speedMult;
           this.sparks.push({
             x: hit.hitX + hit.nx * 0.08,
             y: hit.hitY + hit.ny * 0.08,
@@ -1057,7 +1078,7 @@ export class GameEngine {
       }
     } else if (b.type === 'vortex') {
       res = this.grid.erodeAtCell(
-        hit.cx, hit.cy, Math.max(1.0, stats.vortexRadius * 0.7), baseDmg * 1.1, valMult, false, stats.veinMult, stats.deepBreachMult
+        hit.cx, hit.cy, Math.max(0.95, stats.vortexRadius * 0.5), baseDmg * 0.95, valMult, false, stats.veinMult, stats.deepBreachMult
       );
     }
 
@@ -1078,8 +1099,8 @@ export class GameEngine {
     if (res) {
       if (res.brokenCount > 0) this._bumpCombo(res.brokenCount);
       if (res.totalPixels > 0) {
-        this._awardPixels(res.totalPixels);
-        this._addOverdrive(0.02 * res.brokenCount);
+        this._awardPixels(this._toBigPixels(res.totalPixels, stats.valueMult));
+        this._addOverdrive(0.0045 * res.brokenCount);
       }
       this.emit({
         type: 'ball_hit',

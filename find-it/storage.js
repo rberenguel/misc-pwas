@@ -4,6 +4,7 @@
  */
 
 import { BALL_UPGRADES, POWER_UPGRADES, RELIC_PERKS } from './upgrades.js';
+import { BF, ZERO } from './bignum.js';
 
 const SAVE_KEY = 'find_it_save_v4';
 const FIELD_KEY = 'find_it_field_v4';
@@ -19,8 +20,8 @@ export function createDefaultSave() {
   return {
     version: 4,
     updatedAt: Date.now(),
-    pixels: 0,
-    totalPixels: 0,
+    pixels: ZERO,
+    totalPixels: ZERO,
     gold: 0,
     totalGold: 0,
     stage: 1,
@@ -30,7 +31,7 @@ export function createDefaultSave() {
     upgrades,
     perks,
     pendingBalls: [],
-    lastDps: 0,
+    lastDps: ZERO,
     stageSeed: Math.floor(Math.random() * 1e9),
     goldenFoundThisStage: false,
     foundRelicIds: [],
@@ -60,15 +61,15 @@ export class GameStorage {
       if (!p || typeof p !== 'object') return base;
 
       base.updatedAt = Number(p.updatedAt) || Date.now();
-      base.pixels = Math.max(0, Number(p.pixels) || 0);
-      base.totalPixels = Math.max(0, Number(p.totalPixels) || 0);
+      base.pixels = BF.from(p.pixels).max(ZERO);
+      base.totalPixels = BF.from(p.totalPixels).max(ZERO);
       base.gold = Math.max(0, Number(p.gold) || 0);
       base.totalGold = Math.max(0, Number(p.totalGold) || 0);
       base.stage = Math.max(1, Math.floor(Number(p.stage) || 1));
       base.goldenFoundCount = Math.max(0, Math.floor(Number(p.goldenFoundCount) || 0));
       base.relicsFoundCount = Math.max(0, Math.floor(Number(p.relicsFoundCount) || 0));
       base.stageClearedCount = Math.max(0, Math.floor(Number(p.stageClearedCount) || 0));
-      base.lastDps = Math.max(0, Number(p.lastDps) || 0);
+      base.lastDps = BF.from(p.lastDps).max(ZERO);
       base.stageSeed = Number.isFinite(Number(p.stageSeed)) ? Number(p.stageSeed) : base.stageSeed;
       base.goldenFoundThisStage = Boolean(p.goldenFoundThisStage);
 
@@ -172,13 +173,14 @@ export class GameStorage {
   computeOfflineEarnings() {
     const now = Date.now();
     const elapsedSec = Math.floor((now - (this.data.updatedAt || now)) / 1000);
-    if (elapsedSec < 30 || this.data.lastDps <= 0) {
-      return { elapsedSec: 0, earned: 0 };
+    const dps = BF.from(this.data.lastDps);
+    if (elapsedSec < 30 || !dps.gtZero()) {
+      return { elapsedSec: 0, earned: ZERO };
     }
     const maxHours = 8 + (this.data.perks.offline || 0) * 2;
     const cappedSec = Math.min(elapsedSec, maxHours * 3600);
     const efficiency = 0.45 + (this.data.perks.offline || 0) * 0.1;
-    const earned = Math.floor(this.data.lastDps * cappedSec * Math.min(1, efficiency));
+    const earned = dps.mul(cappedSec * Math.min(1, efficiency)).floor();
     return { elapsedSec: cappedSec, earned };
   }
 

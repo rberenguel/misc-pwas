@@ -4,6 +4,8 @@
 
 import { GameStorage } from './storage.js';
 import { GameEngine, BALL_COLORS, BALL_RADIUS } from './engine.js';
+import { STAGE_THEMES, getLegendaryName } from './grid.js';
+import { BF, ZERO } from './bignum.js';
 import { PixiRenderer } from './renderer.js';
 import { SoundEngine } from './audio.js';
 import {
@@ -64,6 +66,15 @@ const btnUpgBuy = document.getElementById('btn-upg-buy');
 const btnUpgClose = document.getElementById('btn-upg-close');
 const btnUpgResume = document.getElementById('btn-upg-resume');
 
+const nextStageModal = document.getElementById('next-stage-modal');
+const nextStageTitle = document.getElementById('next-stage-title');
+const nextStageSub = document.getElementById('next-stage-sub');
+const nextStageGain = document.getElementById('next-stage-gain');
+const nextStageLoss = document.getElementById('next-stage-loss');
+const btnNextStageClose = document.getElementById('btn-next-stage-close');
+const btnNextStageCancel = document.getElementById('btn-next-stage-cancel');
+const btnNextStageConfirm = document.getElementById('btn-next-stage-confirm');
+
 const discoveryBanner = document.getElementById('discovery-banner');
 const discoveryBadge = document.getElementById('discovery-badge');
 const discoveryTitle = document.getElementById('discovery-title');
@@ -91,6 +102,7 @@ if (chkReducedShake) chkReducedShake.checked = storage.data.prefs.reducedShake;
 let activeTab = 'orbs';
 let deflectorMode = false;
 let inspectedUpgrade = null; // { category, id } when Upgrade Inspector modal is open
+let nextStageConfirmOpen = false;
 let resetArmed = false;
 let discoveryTimer = null;
 let nudgeTimer = null;
@@ -133,9 +145,9 @@ updateClose?.addEventListener('click', () => {
 // --- Offline Earnings Check ---
 (function checkOfflineProgress() {
   const { elapsedSec, earned } = storage.computeOfflineEarnings();
-  if (earned > 0 && offlineToast && offlineDetail) {
-    storage.data.pixels += earned;
-    storage.data.totalPixels += earned;
+  if (earned.gtZero() && offlineToast && offlineDetail) {
+    storage.data.pixels = storage.data.pixels.add(earned);
+    storage.data.totalPixels = storage.data.totalPixels.add(earned);
     storage.save(true);
     offlineDetail.textContent = `+${formatNum(earned)} virtual px (${formatDuration(elapsedSec)} away)`;
     offlineToast.classList.remove('hidden');
@@ -162,7 +174,7 @@ function showDiscovery(badge, title, sub) {
 }
 
 function syncPauseState() {
-  engine.paused = Boolean(deflectorMode || inspectedUpgrade);
+  engine.paused = Boolean(deflectorMode || inspectedUpgrade || nextStageConfirmOpen);
 }
 
 // --- Ball & Deflector Placement UI ---
@@ -196,7 +208,7 @@ function refreshUpgradeModal() {
   const lvl = isGold ? d.perks[id] || 0 : d.upgrades[id] || 0;
   const isMax = lvl >= def.max;
   const cost = isMax ? 0 : isGold ? getPerkCost(def, lvl) : getUpgradeCost(def, lvl, d);
-  const canAfford = !isMax && (isGold ? d.gold >= cost : d.pixels >= cost);
+  const canAfford = !isMax && (isGold ? d.gold >= cost : d.pixels.gte(cost));
 
   if (upgModalSwatch) upgModalSwatch.style.background = def.color;
   if (upgModalName) upgModalName.textContent = def.name;
@@ -350,7 +362,7 @@ function renderUpgrades() {
     const lvl = isGold ? d.perks[def.id] || 0 : d.upgrades[def.id] || 0;
     const isMax = lvl >= def.max;
     const cost = isMax ? 0 : isGold ? getPerkCost(def, lvl) : getUpgradeCost(def, lvl, d);
-    const canAfford = !isMax && (isGold ? d.gold >= cost : d.pixels >= cost);
+    const canAfford = !isMax && (isGold ? d.gold >= cost : d.pixels.gte(cost));
 
     const card = document.createElement('div');
     card.className = 'upg-card';
@@ -422,7 +434,7 @@ function updateUpgradeAffordability() {
         btn.disabled = true;
         return;
       }
-      btn.disabled = d.pixels < getUpgradeCost(def, lvl, d);
+      btn.disabled = d.pixels.lt(getUpgradeCost(def, lvl, d));
     }
   });
 }
@@ -517,8 +529,71 @@ function syncHud() {
 }
 
 // --- Stage Controls & Settings Modal ---
+function openNextStageModal() {
+  const d = storage.data;
+  const nextNum = d.stage + 1;
+  const nextTheme = STAGE_THEMES[(nextNum - 1) % STAGE_THEMES.length];
+  const nextTarget = getLegendaryName(nextNum);
+  const stats = engine.getStats();
+
+  const totalOrbs = BALL_UPGRADES.reduce((sum, u) => sum + (d.upgrades[u.id] || 0), 0);
+  const totalPowerLvls = POWER_UPGRADES.reduce((sum, u) => sum + (d.upgrades[u.id] || 0), 0);
+  const curMastery = BF.pow(1.45, Math.max(0, d.stage - 1));
+  const nextMastery = BF.pow(1.45, nextNum - 1);
+  const sIdx = nextNum - 1;
+  const minDist = Math.min(1150, Math.round(26 + sIdx * 22 + sIdx * sIdx * 4.5));
+  const maxDist = Math.min(1150, Math.round(minDist + 18 + Math.min(60, sIdx * 6)));
+
+  if (nextStageTitle) nextStageTitle.textContent = `ADVANCE TO SITE ${nextNum}`;
+  if (nextStageSub) nextStageSub.textContent = `${nextTheme.name} · Target: ${nextTarget}`;
+
+  if (nextStageGain) {
+    const startOrbsNote = stats.starterBonusOrbs > 0
+      ? ` + ${stats.starterBonusOrbs} Head Start Bouncer${stats.starterBonusOrbs > 1 ? 's' : ''}`
+      : '';
+    const gainItems = [
+      `Keep all Gold ✦ (${formatNum(d.gold)}), Relic Perks${startOrbsNote}, & Legendary Finds`,
+      `Permanent Dig Mastery: ${formatNum(curMastery)}× → ${formatNum(nextMastery)}× base DMG`,
+      `Richer strata: ×1.9 base pixel yield per block`,
+    ];
+    nextStageGain.innerHTML = gainItems.map((t) => `<li>${t}</li>`).join('');
+  }
+
+  if (nextStageLoss) {
+    const lossItems = [
+      `Unspent pixels reset (${formatNum(d.pixels)} px → 0)`,
+      `Orbs reset (${totalOrbs} → 1 Bouncer${stats.starterBonusOrbs > 0 ? ` + ${stats.starterBonusOrbs} queued` : ''}) & Power upgrades reset (${totalPowerLvls} → 0)`,
+      `Tougher site: ×2.6 rock HP, ×2.4 upgrade costs, target ~${minDist}–${maxDist} blocks out`,
+    ];
+    nextStageLoss.innerHTML = lossItems.map((t) => `<li>${t}</li>`).join('');
+  }
+
+  if (btnNextStageConfirm) btnNextStageConfirm.textContent = `Advance to S${nextNum} →`;
+  nextStageConfirmOpen = true;
+  syncPauseState();
+  nextStageModal?.classList.remove('hidden');
+}
+
+function closeNextStageModal() {
+  nextStageConfirmOpen = false;
+  nextStageModal?.classList.add('hidden');
+  syncPauseState();
+}
+
 btnNextStage.addEventListener('click', () => {
   sound.unlock();
+  openNextStageModal();
+});
+
+btnNextStageClose?.addEventListener('click', closeNextStageModal);
+btnNextStageCancel?.addEventListener('click', closeNextStageModal);
+nextStageModal?.addEventListener('click', (e) => {
+  if (e.target === nextStageModal) closeNextStageModal();
+});
+
+btnNextStageConfirm?.addEventListener('click', () => {
+  sound.unlock();
+  closeNextStageModal();
   sound.playDiscovery(false);
   renderer.resetChunkSprites();
   engine.nextStage();
@@ -599,7 +674,7 @@ btnResetSave.addEventListener('click', () => {
   renderer.resetChunkSprites();
   engine.overdriveCharge = 0;
   engine.overdriveTime = 0;
-  engine.currentDps = 0;
+  engine.currentDps = ZERO;
   engine.initStage(1, storage.data.stageSeed, true, false);
   renderer.focusStartPocket(true);
   renderUpgrades();

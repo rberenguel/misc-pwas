@@ -5,17 +5,10 @@
  * - 10 permanent Gold Relic Perks
  */
 
+import { BF } from './bignum.js';
+
 export function formatNum(n) {
-  if (!Number.isFinite(n)) return '0';
-  const abs = Math.abs(n);
-  if (abs < 1000) return Math.floor(n).toString();
-  if (abs < 1e6) return (n / 1e3).toFixed(abs < 1e4 ? 2 : 1).replace(/\.0+$/, '') + 'K';
-  if (abs < 1e9) return (n / 1e6).toFixed(abs < 1e7 ? 2 : 1).replace(/\.0+$/, '') + 'M';
-  if (abs < 1e12) return (n / 1e9).toFixed(abs < 1e10 ? 2 : 1).replace(/\.0+$/, '') + 'B';
-  if (abs < 1e15) return (n / 1e12).toFixed(abs < 1e13 ? 2 : 1).replace(/\.0+$/, '') + 'T';
-  if (abs < 1e18) return (n / 1e15).toFixed(abs < 1e16 ? 2 : 1).replace(/\.0+$/, '') + 'Qa';
-  if (abs < 1e21) return (n / 1e18).toFixed(abs < 1e19 ? 2 : 1).replace(/\.0+$/, '') + 'Qi';
-  return n.toExponential(2).replace('+', '');
+  return BF.from(n).format();
 }
 
 export function formatDuration(sec) {
@@ -134,12 +127,12 @@ export const POWER_UPGRADES = [
   {
     id: 'power',
     name: 'Impact Power',
-    tag: '+38% DMG',
+    tag: '+20% DMG',
     desc: 'Increases erosion damage of all orbs.',
     color: '#f97316',
-    baseCost: 12,
-    growth: 1.44,
-    max: 40,
+    baseCost: 18,
+    growth: 1.62,
+    max: 30,
   },
   {
     id: 'speed',
@@ -154,22 +147,22 @@ export const POWER_UPGRADES = [
   {
     id: 'tap',
     name: 'Touch Chisel',
-    tag: '+Tap DMG',
+    tag: '+24% Tap',
     desc: 'Stronger manual tap carving on lit blocks.',
     color: '#f43f5e',
-    baseCost: 15,
-    growth: 1.42,
-    max: 30,
+    baseCost: 18,
+    growth: 1.54,
+    max: 25,
   },
   {
     id: 'value',
     name: 'Pixel Purity',
-    tag: '×1.38 px',
-    desc: 'Exponentially multiplies pixels earned from every mined block.',
+    tag: '×1.18 px',
+    desc: 'Compounds pixels earned from every mined block.',
     color: '#facc15',
-    baseCost: 30,
-    growth: 1.54,
-    max: 30,
+    baseCost: 40,
+    growth: 1.78,
+    max: 25,
   },
   {
     id: 'radius',
@@ -355,10 +348,20 @@ export const POWER_UPGRADES = [
 
 export const RELIC_PERKS = [
   {
+    id: 'relicMight',
+    name: 'Relic Might',
+    tag: '×1.18 DMG',
+    desc: 'Permanent compounding multiplier to all orb & tap damage.',
+    color: '#f97316',
+    baseCost: 3,
+    growth: 1.62,
+    max: 35,
+  },
+  {
     id: 'crit',
     name: 'Prismatic Crit',
-    tag: '+6% Crit',
-    desc: 'Chance for critical damage & double pixel burst.',
+    tag: '+4% Crit',
+    desc: 'Chance for critical damage & bonus pixel burst.',
     color: '#fb7185',
     baseCost: 2,
     growth: 1.62,
@@ -371,18 +374,18 @@ export const RELIC_PERKS = [
     desc: 'Wider radar pulses reveal buried Relics & Legendary finds.',
     color: '#38bdf8',
     baseCost: 2,
-    growth: 1.58,
-    max: 10,
+    growth: 1.48,
+    max: 25,
   },
   {
     id: 'greed',
     name: 'Excavator Greed',
-    tag: '×1.45 Yield',
+    tag: '×1.25 Yield',
     desc: 'Permanent compounding multiplier to all pixel & relic rewards.',
     color: '#facc15',
     baseCost: 3,
-    growth: 1.68,
-    max: 14,
+    growth: 1.55,
+    max: 30,
   },
   {
     id: 'overdrive',
@@ -411,8 +414,8 @@ export const RELIC_PERKS = [
     desc: 'Bonus Gold ✦ from every Relic & Legendary find.',
     color: '#fbbf24',
     baseCost: 4,
-    growth: 1.75,
-    max: 8,
+    growth: 1.56,
+    max: 20,
   },
   {
     id: 'cheapOrbs',
@@ -421,8 +424,8 @@ export const RELIC_PERKS = [
     desc: 'Permanently reduces the pixel cost of all Orbs.',
     color: '#fb923c',
     baseCost: 4,
-    growth: 1.7,
-    max: 10,
+    growth: 1.52,
+    max: 25,
   },
   {
     id: 'cheapPower',
@@ -431,8 +434,8 @@ export const RELIC_PERKS = [
     desc: 'Permanently reduces the pixel cost of all Power upgrades.',
     color: '#60a5fa',
     baseCost: 4,
-    growth: 1.7,
-    max: 10,
+    growth: 1.52,
+    max: 25,
   },
   {
     id: 'goldenSight',
@@ -459,17 +462,18 @@ export const RELIC_PERKS = [
 export function getUpgradeCost(def, level, saveData = null) {
   const effectiveLvl = def.id === 'bouncer' ? Math.max(0, level - 1) : level;
   let discount = 1;
-  let stageCostMult = 1;
+  let stageCostMult = BF.from(1);
   if (saveData) {
     const stage = Math.max(1, saveData.stage || 1);
-    stageCostMult = Math.pow(2.4, stage - 1);
+    stageCostMult = BF.pow(2.4, stage - 1);
     if (saveData.perks) {
       const isBall = BALL_UPGRADES.some((b) => b.id === def.id);
       const perkLvl = isBall ? saveData.perks.cheapOrbs || 0 : saveData.perks.cheapPower || 0;
       discount = Math.pow(0.94, perkLvl);
     }
   }
-  return Math.max(1, Math.floor(def.baseCost * stageCostMult * Math.pow(def.growth, effectiveLvl) * discount));
+  const raw = stageCostMult.mul(BF.pow(def.growth, effectiveLvl)).mul(def.baseCost * discount).floor();
+  return raw.gtZero() ? raw : BF.from(1);
 }
 
 export function getPerkCost(def, level) {
@@ -485,12 +489,12 @@ export function getUpgradeDetails(category, def, saveData) {
   if (category === 'ball') {
     const notes = {
       bouncer: `Agile dig-bot that ricochets off cavern walls and chips away soil blocks. After buying, drag back inside carved space to sling it in any direction.`,
-      cutter: `High-speed rotary saw bot. When it breaks a block, it slices straight through into the next layer (currently ${2 + stats.pierceBonus} pierces before bouncing).`,
+      cutter: `High-speed rotary saw bot. When it breaks a block, it slices straight through into the next layer (currently ${stats.cutterPierce} pierces before bouncing).`,
       smasher: `Heavy seismic hammer bot. Every impact sends a shockwave across surrounding blocks (blast scale ${(stats.shockMult * 100).toFixed(0)}%).`,
       arc: `Charged probe that fires jagged chain lightning on impact, jumping across ${stats.arcJumps} nearby blocks (preferring mineral veins & relics).`,
       corroder: `Acid spore bot that coats hit blocks in dissolving corrosion. Spreads organically for 2–4 hops and then dissipates cleanly.`,
       laser: `Plasma beam bot that fires a straight piercing beam ${stats.laserLen} blocks deep into the wall on every bounce.`,
-      drill: `Heavy deep-boring drone. Tunnels straight forward through ${4 + stats.pierceBonus} consecutive solid blocks before deflecting.`,
+      drill: `Heavy deep-boring drone. Tunnels straight forward through ${stats.drillPierce} consecutive solid blocks (with gradual torque falloff) before deflecting.`,
       nova: `Fusion core bot that charges on each bounce. Every ${stats.novaHitsNeeded} impacts it detonates a massive radial crater (${stats.novaDmgMult.toFixed(1)}× damage).`,
       splitter: `Prism swarm bot. Breaking a block spawns ${stats.splitCount} temporary mini-sparks (lasting ${stats.splitLife.toFixed(1)}s) that zip around chipping extra walls.`,
       vortex: `Slow singularity drone that continuously chews a pulsing gravity ring (${stats.vortexRadius.toFixed(1)}-block radius) around itself as it drifts.`,
@@ -500,10 +504,10 @@ export function getUpgradeDetails(category, def, saveData) {
 
   if (category === 'power') {
     const notes = {
-      power: `Multiplies erosion damage of all dig-bots by +38% per level. Current base damage: ${stats.damage.toFixed(1)} per hit.`,
+      power: `Multiplies erosion damage of all dig-bots by +20% per level. Current base damage: ${formatNum(stats.damage)} per hit.`,
       speed: `Increases movement speed of all dig-bots by +14% per level. Current speed multiplier: ${(stats.speedMult * 100).toFixed(0)}%.`,
-      tap: `Makes manual taps on lit frontier blocks hit harder (+40% per level). Current tap damage: ${stats.tapDamage.toFixed(1)}.`,
-      value: `Exponentially multiplies pixels (px) earned from every broken block by ×1.38 per level. Current total yield multiplier: ${stats.valueMult.toFixed(2)}×.`,
+      tap: `Makes manual taps on lit frontier blocks hit harder (+24% per level). Current tap damage: ${formatNum(stats.tapDamage)}.`,
+      value: `Compounds pixels (px) earned from every broken block by ×1.18 per level. Current total yield multiplier: ${formatNum(stats.valueMult)}×.`,
       radius: `Adds splash erosion around orb impacts so hits chip neighboring blocks too. Current splash radius: ${stats.splashRadius > 0 ? stats.splashRadius.toFixed(2) + ' blocks' : 'single block'}.`,
       veinBonus: `Boosts pixel payout from glowing mineral veins by +50% per level. Current vein bonus: ${stats.veinMult.toFixed(1)}×.`,
       tapSplash: `Lets manual taps splash damage onto adjacent lit blocks. Current tap splash: ${stats.tapSplash > 0 ? stats.tapSplash.toFixed(2) + ' blocks' : 'single block'}.`,
@@ -528,9 +532,10 @@ export function getUpgradeDetails(category, def, saveData) {
 
   // Relic Perks
   const notes = {
-    crit: `Permanent +6% chance for any hit to deal ${stats.critMult.toFixed(1)}× damage and double pixels. Current crit chance: ${(stats.critChance * 100).toFixed(0)}%.`,
+    relicMight: `Permanent compounding ×1.18 multiplier per level to all orb and tap damage across all dig sites (level ${p.relicMight || 0}, current ${formatNum(BF.pow(1.18, p.relicMight || 0))}×).`,
+    crit: `Permanent +4% chance for any hit to deal ${stats.critMult.toFixed(1)}× damage and 1.5× pixels. Current crit chance: ${(stats.critChance * 100).toFixed(0)}%.`,
     sonar: `Widens the proximity sonar radar that pings when you dig near buried Relics or the Legendary Artifact. Current range: ${stats.sonarRadius} blocks.`,
-    greed: `Permanent compounding ×1.45 multiplier per level to all mined pixels and relic payouts across all dig sites (level ${p.greed || 0}).`,
+    greed: `Permanent compounding ×1.25 multiplier per level to all mined pixels and relic payouts across all dig sites (level ${p.greed || 0}).`,
     overdrive: `Charges the Overdrive bar 20% faster and extends Overdrive duration (+1.2s/lvl). Current duration: ${stats.overdriveDuration.toFixed(1)}s.`,
     offline: `Increases offline virtual px efficiency (+10%/lvl) and extends the max away cap by +2 hours per level (current cap: ${8 + (p.offline || 0) * 2}h).`,
     relicLuck: `Awards +${stats.relicGoldBonus} bonus Gold ✦ every time you unearth a Relic or Legendary Artifact.`,
@@ -546,42 +551,45 @@ export function computeStats(saveData) {
   const u = saveData.upgrades;
   const p = saveData.perks;
   const stageIdx = Math.max(0, (saveData.stage || 1) - 1);
-  // Permanent Dig Mastery keeps starting pocket breakable on deeper sites while rock HP (2.6^s) still outpaces it
-  const stageDmgMastery = Math.pow(1.45, stageIdx);
-  const greedMult = Math.pow(1.45, p.greed || 0);
-  const valueMult = Math.pow(1.38, u.value || 0) * greedMult;
+  // Permanent Dig Mastery + Relic Might keep deeper sites & the outer rim conquerable without single-stage runaway
+  const stageDmgMastery = BF.pow(1.45, stageIdx);
+  const relicMightMult = BF.pow(1.18, p.relicMight || 0);
+  const greedMult = BF.pow(1.25, p.greed || 0);
+  const valueMult = BF.pow(1.18, u.value || 0).mul(greedMult);
 
   return {
-    damage: 1 * stageDmgMastery * Math.pow(1.38, u.power || 0),
-    speedMult: 1 + (u.speed || 0) * 0.14,
-    splashRadius: (u.radius || 0) > 0 ? 0.85 + (u.radius - 1) * 0.28 : 0,
-    tapDamage: 1.6 * stageDmgMastery * Math.pow(1.4, u.tap || 0),
-    tapSplash: (u.tapSplash || 0) > 0 ? 0.9 + (u.tapSplash - 1) * 0.25 : 0,
+    damage: stageDmgMastery.mul(relicMightMult).mul(BF.pow(1.2, u.power || 0)),
+    speedMult: 1 + (u.speed || 0) * 0.1,
+    splashRadius: (u.radius || 0) > 0 ? 0.65 + (u.radius - 1) * 0.16 : 0,
+    tapDamage: stageDmgMastery.mul(relicMightMult).mul(BF.pow(1.24, u.tap || 0)).mul(1.6),
+    tapSplash: (u.tapSplash || 0) > 0 ? 0.8 + (u.tapSplash - 1) * 0.2 : 0,
     valueMult,
-    veinMult: 1 + (u.veinBonus || 0) * 0.5,
-    critChance: Math.min(0.7, 0.05 + (p.crit || 0) * 0.06),
-    critMult: 3 + (u.critDmg || 0) * 0.6,
+    veinMult: 1 + (u.veinBonus || 0) * 0.35,
+    critChance: Math.min(0.45, 0.04 + (p.crit || 0) * 0.04),
+    critMult: 2.0 + (u.critDmg || 0) * 0.3,
     pierceBonus: u.pierce || 0,
-    shockMult: 1 + (u.shockSize || 0) * 0.25,
-    arcJumps: 3 + (u.arcJumps || 0),
-    arcRange: 3.2 + (u.arcJumps || 0) * 0.45,
-    acidDpsMult: 1 + (u.acidSpread || 0) * 0.35,
-    acidSpreadChance: Math.min(0.92, 0.55 + (u.acidSpread || 0) * 0.04),
-    laserLen: 4 + (u.laserLen || 0) * 2,
-    novaHitsNeeded: Math.max(2, 6 - Math.floor((u.novaCharge || 0) / 2)),
-    novaDmgMult: 2.2 + (u.novaCharge || 0) * 0.45,
+    cutterPierce: Math.min(5, 1 + Math.floor((u.pierce || 0) * 0.4)),
+    drillPierce: Math.min(7, 3 + Math.floor((u.pierce || 0) * 0.45)),
+    shockMult: 1 + (u.shockSize || 0) * 0.12,
+    arcJumps: 2 + Math.floor((u.arcJumps || 0) * 0.6),
+    arcRange: 2.8 + (u.arcJumps || 0) * 0.35,
+    acidDpsMult: 1 + (u.acidSpread || 0) * 0.22,
+    acidSpreadChance: Math.min(0.75, 0.42 + (u.acidSpread || 0) * 0.03),
+    laserLen: 3 + Math.floor((u.laserLen || 0) * 1.2),
+    novaHitsNeeded: Math.max(4, 8 - Math.floor((u.novaCharge || 0) / 2)),
+    novaDmgMult: 1.9 + (u.novaCharge || 0) * 0.28,
     splitCount: 2 + Math.floor((u.splitCount || 0) / 2),
-    splitLife: 1.6 + (u.splitCount || 0) * 0.3,
-    vortexRadius: 1.6 + (u.vortexPull || 0) * 0.3,
-    vortexDpsMult: 1.1 + (u.vortexPull || 0) * 0.35,
-    deepBreachMult: 1 + (u.wallBreaker || 0) * 0.25,
-    comboBonusPerStack: (u.comboMult || 0) * 0.03,
-    echoChance: Math.min(0.8, (u.echoStrike || 0) * 0.08),
-    odSpeedMult: 2.1 + (u.odPower || 0) * 0.14,
-    odYieldMult: 2.0 + (u.odPower || 0) * 0.25,
+    splitLife: 1.5 + (u.splitCount || 0) * 0.22,
+    vortexRadius: 1.35 + (u.vortexPull || 0) * 0.15,
+    vortexDpsMult: 1.0 + (u.vortexPull || 0) * 0.18,
+    deepBreachMult: 1 + (u.wallBreaker || 0) * 0.18,
+    comboBonusPerStack: (u.comboMult || 0) * 0.012,
+    echoChance: Math.min(0.45, (u.echoStrike || 0) * 0.045),
+    odSpeedMult: 1.55 + (u.odPower || 0) * 0.08,
+    odYieldMult: 1.45 + (u.odPower || 0) * 0.12,
     sonarRadius: 8 + (p.sonar || 0) * 4,
-    overdriveDuration: 7.5 + (p.overdrive || 0) * 1.2,
-    overdriveChargeMult: 1 + (p.overdrive || 0) * 0.2,
+    overdriveDuration: 6.0 + (p.overdrive || 0) * 0.8,
+    overdriveChargeMult: 1 + (p.overdrive || 0) * 0.12,
     relicGoldBonus: p.relicLuck || 0,
     goldenSightLevel: p.goldenSight || 0,
     starterBonusOrbs: p.starterBoost || 0,

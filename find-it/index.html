@@ -174,6 +174,34 @@
     </div>
   </div>
 
+  <!-- Next Stage Confirmation Modal (explains what resets vs. what carries over) -->
+  <div id="next-stage-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Advance to Next Stage">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h2 id="next-stage-title">NEXT DIG SITE</h2>
+          <span id="next-stage-sub" class="upg-modal-meta">Site 2 · Red Canyon</span>
+        </div>
+        <button id="btn-next-stage-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="stage-summary-box gain">
+        <div class="stage-summary-head">You Keep &amp; Gain</div>
+        <ul id="next-stage-gain" class="stage-summary-list"></ul>
+      </div>
+
+      <div class="stage-summary-box loss">
+        <div class="stage-summary-head">Resets &amp; New Challenge</div>
+        <ul id="next-stage-loss" class="stage-summary-list"></ul>
+      </div>
+
+      <div class="upg-modal-actions">
+        <button id="btn-next-stage-cancel" class="pill-btn secondary-pill" type="button">Keep Digging</button>
+        <button id="btn-next-stage-confirm" class="upg-modal-buy gold-cost" type="button">Advance &rarr;</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./app.js"></script>
 </body>
 </html>

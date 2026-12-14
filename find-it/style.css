@@ -957,3 +957,50 @@ body {
   padding: 10px 16px;
   border-radius: 10px;
 }
+
+/* Next Stage Confirmation Summary */
+.stage-summary-box {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stage-summary-box.gain {
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(74, 222, 128, 0.07);
+}
+
+.stage-summary-box.loss {
+  border-color: rgba(251, 113, 133, 0.35);
+  background: rgba(251, 113, 133, 0.07);
+}
+
+.stage-summary-head {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stage-summary-box.gain .stage-summary-head {
+  color: #4ade80;
+}
+
+.stage-summary-box.loss .stage-summary-head {
+  color: #fb7185;
+}
+
+.stage-summary-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.79rem;
+  line-height: 1.38;
+  color: var(--ink);
+}

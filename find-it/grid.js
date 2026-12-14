@@ -5,6 +5,8 @@
  * - Supports compact delta/RLE export & import of carved pixels for localStorage persistence.
  */
 
+import { BF, ONE } from './bignum.js';
+
 export const GRID_W = 3200;
 export const GRID_H = 3200;
 export const CHUNK_SIZE = 128;
@@ -183,6 +185,8 @@ export class PixelGrid {
 
     this.stage = 1;
     this.seed = 1337;
+    this.stageHpBase = ONE;
+    this.stageValBase = ONE;
     this.theme = STAGE_THEMES[0];
     this._genParams = null;
   }
@@ -201,8 +205,10 @@ export class PixelGrid {
     this.relicsByChunk.clear();
     this.golden = null;
 
-    const stageHpBase = Math.pow(2.6, stage - 1);
-    const stageValBase = Math.pow(1.9, stage - 1);
+    const stageHpBase = BF.pow(2.6, stage - 1);
+    const stageValBase = BF.pow(1.9, stage - 1);
+    this.stageHpBase = stageHpBase;
+    this.stageValBase = stageValBase;
 
     this._genParams = {
       f1: 0.16 + rand() * 0.08,
@@ -245,11 +251,11 @@ export class PixelGrid {
           y: ry + 0.5,
           rgb: tpl.rgb,
           hex: tpl.hex,
-          hp: 3.2 * ring.goldMult * stageHpBase,
-          val: 20 * ring.goldMult * stageValBase,
+          hp: 3.2 * ring.goldMult,
+          val: 20 * ring.goldMult,
           found: false,
           goldReward: Math.max(1, Math.round(ring.goldMult * (1 + (stage - 1) * 0.45))),
-          pixelReward: Math.floor(90 * ring.goldMult * stageValBase),
+          pixelReward: stageValBase.mul(90 * ring.goldMult).floor(),
         };
         this.relics.push(relic);
         const cIdx = (ry >> 7) * CHUNKS_X + (rx >> 7);
@@ -273,11 +279,11 @@ export class PixelGrid {
       x: gx + 0.5,
       y: gy + 0.5,
       cIdx: (gy >> 7) * CHUNKS_X + (gx >> 7),
-      hp: 10.5 * stageHpBase * (1 + gDist * 0.012),
-      val: 60 * stageValBase,
+      hp: 10.5 * (1 + gDist * 0.012),
+      val: 60,
       found: false,
       goldReward: Math.max(4, Math.floor(4 + (stage - 1) * 1.25)),
-      pixelReward: Math.floor(360 * stageValBase),
+      pixelReward: stageValBase.mul(360).floor(),
     };
 
     this.totalSolid = WORLD_CELL_COUNT - 1;
@@ -311,9 +317,9 @@ export class PixelGrid {
     const n = CHUNK_SIZE * CHUNK_SIZE;
     const solid = new Uint8Array(n);
     const light = new Uint8Array(n);
-    const hp = new Float32Array(n);
-    const maxHp = new Float32Array(n);
-    const value = new Float32Array(n);
+    const hp = new Float64Array(n);
+    const maxHp = new Float64Array(n);
+    const value = new Float64Array(n);
     const kind = new Uint8Array(n);
     const baseColor = new Uint32Array(n);
     const rgbHex = new Uint32Array(n);
@@ -380,8 +386,9 @@ export class PixelGrid {
         if (g < 0) g = 0; else if (g > 255) g = 255;
         if (b < 0) b = 0; else if (b > 255) b = 255;
 
-        const cellHp = (1.8 + depthT * 11.5 + layerIdx * 0.55) * farScale * (isVein ? 1.55 : 1) * gp.stageHpBase;
-        const cellVal = (1 + depthT * 5.2 + layerIdx * 0.5) * (1 + Math.max(0, dist - 140) * 0.012) * (isVein ? 3.5 : 1) * gp.stageValBase;
+        // Store stage-normalized HP & value in Float64 chunk buffers (engine scales by BigFloat stageHpBase/stageValBase)
+        const cellHp = (1.8 + depthT * 11.5 + layerIdx * 0.55) * farScale * (isVein ? 1.55 : 1);
+        const cellVal = (1 + depthT * 5.2 + layerIdx * 0.5) * (1 + Math.max(0, dist - 140) * 0.012) * (isVein ? 3.5 : 1);
 
         hp[lIdx] = cellHp;
         maxHp[lIdx] = cellHp;

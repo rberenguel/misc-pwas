@@ -1,4 +1,4 @@
-const CACHE_NAME = 'find-it-v15';
+const CACHE_NAME = 'find-it-v23';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const ASSETS = [
   './icon.svg',
   './icon-192.png',
   './icon.png',
+  './bignum.js',
   './app.js',
   './storage.js',
   './upgrades.js',
