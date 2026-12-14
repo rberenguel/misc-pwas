@@ -12,6 +12,11 @@ export const CHUNKS_X = GRID_W / CHUNK_SIZE; // 25
 export const CHUNKS_Y = GRID_H / CHUNK_SIZE; // 25
 export const START_X = GRID_W >> 1; // 1600
 export const START_Y = GRID_H >> 1; // 1600
+export const WORLD_CX = START_X + 0.5;
+export const WORLD_CY = START_Y + 0.5;
+export const WORLD_RADIUS = 1580;
+const WORLD_RADIUS_SQ = WORLD_RADIUS * WORLD_RADIUS;
+const WORLD_CELL_COUNT = Math.floor(Math.PI * WORLD_RADIUS_SQ);
 
 export const STAGE_THEMES = [
   {
@@ -72,11 +77,55 @@ export const LEGENDARY_FINDS = [
   'The Origin Relic',
 ];
 
+const LEGENDARY_ADJ = [
+  'Abyssal', 'Gilded', 'Ashen', 'Verdant', 'Solar', 'Lunar',
+  'Crimson', 'Cobalt', 'Ancient', 'Whispering', 'Fractured', 'Radiant',
+  'Hollow', 'Weathered', 'Crystalline', 'Forgotten', 'Molten', 'Tidal',
+  'Astral', 'Ebon', 'Shrouded', 'Buried', 'Runed', 'Wandering',
+];
+
+const LEGENDARY_MOD = [
+  'Sun', 'Flint', 'Jade', 'Brass', 'Ochre', 'Quartz',
+  'Salt', 'Storm', 'Star', 'Bone', 'Coral', 'Basalt',
+  'Copper', 'Glass', 'Ember', 'Rift', 'Vein', 'Dusk',
+  'Dawn', 'Moss', 'Frost', 'Echo', 'Lapis', 'Onyx',
+];
+
+const LEGENDARY_NOUN = [
+  'Idol', 'Crown', 'Astrolabe', 'Scarab', 'Heart', 'Seal',
+  'Tablet', 'Compass', 'Mask', 'Orrery', 'Chalice', 'Relic',
+  'Spindle', 'Scepter', 'Key', 'Lens', 'Censer', 'Prism',
+  'Diadem', 'Signet', 'Totem', 'Vessel', 'Lantern', 'Monolith',
+];
+
 export function getLegendaryName(stage) {
-  const idx = (stage - 1) % LEGENDARY_FINDS.length;
-  const loop = Math.floor((stage - 1) / LEGENDARY_FINDS.length);
-  const base = LEGENDARY_FINDS[idx];
-  return loop > 0 ? `${base} ${'I'.repeat(Math.min(4, loop + 1))}` : base;
+  const s = Math.max(1, Math.floor(stage || 1));
+  if (s <= LEGENDARY_FINDS.length) {
+    return LEGENDARY_FINDS[s - 1];
+  }
+  const nA = LEGENDARY_ADJ.length;   // 24
+  const nM = LEGENDARY_MOD.length;   // 24
+  const nN = LEGENDARY_NOUN.length;  // 24
+  const twoWordCap = nA * nN;        // 576 unique "The <Adj> <Noun>"
+  const threeWordCap = nA * nM * nN; // 13,824 unique "The <Adj> <Mod> <Noun>"
+
+  const idx = s - LEGENDARY_FINDS.length - 1;
+  if (idx < twoWordCap) {
+    // Bijective coprime shuffle so consecutive stages vary both adjective and noun
+    const k = (idx * 173 + 11) % twoWordCap;
+    const a = k % nA;
+    const n = Math.floor(k / nA);
+    return `The ${LEGENDARY_ADJ[a]} ${LEGENDARY_NOUN[n]}`;
+  }
+
+  const idx3 = idx - twoWordCap;
+  const era = Math.floor(idx3 / threeWordCap);
+  const k3 = ((idx3 % threeWordCap) * 4099 + 37) % threeWordCap; // gcd(4099, 13824) = 1
+  const a = k3 % nA;
+  const m = Math.floor(k3 / nA) % nM;
+  const n = Math.floor(k3 / (nA * nM));
+  const base = `The ${LEGENDARY_ADJ[a]} ${LEGENDARY_MOD[m]} ${LEGENDARY_NOUN[n]}`;
+  return era > 0 ? `${base} · Era ${era + 1}` : base;
 }
 
 function mulberry32(seed) {
@@ -121,8 +170,8 @@ export class PixelGrid {
     this.relicsByChunk = new Map();
     this.golden = null;
 
-    this.totalSolid = this.size - 1;
-    this.remainingSolid = this.size - 1;
+    this.totalSolid = WORLD_CELL_COUNT - 1;
+    this.remainingSolid = WORLD_CELL_COUNT - 1;
     this.minedCount = 0;
     this.revealedCount = 0;
     this.fieldDirty = false;
@@ -152,8 +201,8 @@ export class PixelGrid {
     this.relicsByChunk.clear();
     this.golden = null;
 
-    const stageHpBase = Math.pow(1.42, stage - 1);
-    const stageValBase = Math.pow(1.48, stage - 1);
+    const stageHpBase = Math.pow(2.6, stage - 1);
+    const stageValBase = Math.pow(1.9, stage - 1);
 
     this._genParams = {
       f1: 0.16 + rand() * 0.08,
@@ -209,9 +258,12 @@ export class PixelGrid {
       }
     }
 
-    // Place the Dig Site's Legendary Artifact
+    // Place the Dig Site's Legendary Artifact progressively deeper as stages advance
     const gAng = rand() * Math.PI * 2;
-    const gDist = 22 + Math.min(90, (stage - 1) * 10) + rand() * 20;
+    const sIdx = stage - 1;
+    const baseMinDist = 26 + sIdx * 22 + sIdx * sIdx * 4.5;
+    const distSpread = 18 + Math.min(60, sIdx * 6);
+    const gDist = Math.min(1150, baseMinDist + rand() * distSpread);
     const gx = Math.max(8, Math.min(GRID_W - 9, Math.round(START_X + Math.cos(gAng) * gDist)));
     const gy = Math.max(8, Math.min(GRID_H - 9, Math.round(START_Y + Math.sin(gAng) * gDist)));
     this.golden = {
@@ -221,15 +273,15 @@ export class PixelGrid {
       x: gx + 0.5,
       y: gy + 0.5,
       cIdx: (gy >> 7) * CHUNKS_X + (gx >> 7),
-      hp: 6.5 * stageHpBase,
+      hp: 10.5 * stageHpBase * (1 + gDist * 0.012),
       val: 60 * stageValBase,
       found: false,
       goldReward: Math.max(4, Math.floor(4 + (stage - 1) * 1.25)),
       pixelReward: Math.floor(360 * stageValBase),
     };
 
-    this.totalSolid = this.size - 1;
-    this.remainingSolid = this.size - 1;
+    this.totalSolid = WORLD_CELL_COUNT - 1;
+    this.remainingSolid = WORLD_CELL_COUNT - 1;
     this.minedCount = 0;
     this.revealedCount = 0;
     this.minExploredX = START_X - 2;
@@ -300,8 +352,8 @@ export class PixelGrid {
         const palObj = gp.palettes[(gp.baseThemeIdx + biomeBand) % gp.palettes.length];
         const palLen = palObj.layers.length;
 
-        const depthT = Math.min(1, dist / 140);
-        const farScale = 1 + Math.max(0, dist - 140) * 0.012;
+        const depthT = Math.min(1, dist / 130);
+        const farScale = 1 + Math.max(0, dist - 110) * 0.02 + Math.pow(Math.max(0, dist - 180) * 0.005, 1.35);
         const wave = sinX[lx] + cyWave;
 
         let bandVal;
@@ -328,8 +380,8 @@ export class PixelGrid {
         if (g < 0) g = 0; else if (g > 255) g = 255;
         if (b < 0) b = 0; else if (b > 255) b = 255;
 
-        const cellHp = (1.6 + depthT * 8.0 + layerIdx * 0.45) * farScale * (isVein ? 1.5 : 1) * gp.stageHpBase;
-        const cellVal = (1 + depthT * 5.2 + layerIdx * 0.5) * farScale * (isVein ? 3.5 : 1) * gp.stageValBase;
+        const cellHp = (1.8 + depthT * 11.5 + layerIdx * 0.55) * farScale * (isVein ? 1.55 : 1) * gp.stageHpBase;
+        const cellVal = (1 + depthT * 5.2 + layerIdx * 0.5) * (1 + Math.max(0, dist - 140) * 0.012) * (isVein ? 3.5 : 1) * gp.stageValBase;
 
         hp[lIdx] = cellHp;
         maxHp[lIdx] = cellHp;
@@ -470,6 +522,7 @@ export class PixelGrid {
         const dx = x - cx;
         const d2 = dx * dx + dy * dy;
         if (d2 > 5) continue;
+        if (!this.isInsideWorld(x, y)) continue;
         const newLight = d2 <= 2 ? 2 : 1;
         const chunk = this._getChunk(x >> 7, y >> 7);
         const lIdx = ((y & 127) << 7) | (x & 127);
@@ -484,15 +537,22 @@ export class PixelGrid {
     }
   }
 
+  isInsideWorld(x, y) {
+    if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return false;
+    const dx = x + 0.5 - WORLD_CX;
+    const dy = y + 0.5 - WORLD_CY;
+    return dx * dx + dy * dy <= WORLD_RADIUS_SQ;
+  }
+
   isSolid(x, y) {
-    if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return true;
+    if (!this.isInsideWorld(x, y)) return true;
     const chunk = this.chunks[(y >> 7) * CHUNKS_X + (x >> 7)];
     if (!chunk) return true; // ungenerated chunks are solid rock
     return chunk.solid[((y & 127) << 7) | (x & 127)] === 1;
   }
 
   isRevealed(x, y) {
-    if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return false;
+    if (!this.isInsideWorld(x, y)) return false;
     const chunk = this.chunks[(y >> 7) * CHUNKS_X + (x >> 7)];
     if (!chunk) return false;
     return chunk.light[((y & 127) << 7) | (x & 127)] > 0;
@@ -531,7 +591,7 @@ export class PixelGrid {
   }
 
   damageCell(x, y, dmg, valueMult = 1, applyAcid = false, veinMult = 1, deepBreachMult = 1) {
-    if (x < 0 || y < 0 || x >= GRID_W || y >= GRID_H) return null;
+    if (!this.isInsideWorld(x, y)) return null;
     const chunk = this._getChunk(x >> 7, y >> 7);
     if (!chunk) return null;
     const lIdx = ((y & 127) << 7) | (x & 127);

@@ -12,7 +12,10 @@ export function formatNum(n) {
   if (abs < 1e6) return (n / 1e3).toFixed(abs < 1e4 ? 2 : 1).replace(/\.0+$/, '') + 'K';
   if (abs < 1e9) return (n / 1e6).toFixed(abs < 1e7 ? 2 : 1).replace(/\.0+$/, '') + 'M';
   if (abs < 1e12) return (n / 1e9).toFixed(abs < 1e10 ? 2 : 1).replace(/\.0+$/, '') + 'B';
-  return (n / 1e12).toFixed(2).replace(/\.0+$/, '') + 'T';
+  if (abs < 1e15) return (n / 1e12).toFixed(abs < 1e13 ? 2 : 1).replace(/\.0+$/, '') + 'T';
+  if (abs < 1e18) return (n / 1e15).toFixed(abs < 1e16 ? 2 : 1).replace(/\.0+$/, '') + 'Qa';
+  if (abs < 1e21) return (n / 1e18).toFixed(abs < 1e19 ? 2 : 1).replace(/\.0+$/, '') + 'Qi';
+  return n.toExponential(2).replace('+', '');
 }
 
 export function formatDuration(sec) {
@@ -161,11 +164,11 @@ export const POWER_UPGRADES = [
   {
     id: 'value',
     name: 'Pixel Purity',
-    tag: '+30% px',
-    desc: 'Multiplies pixels earned from every mined block.',
+    tag: '×1.38 px',
+    desc: 'Exponentially multiplies pixels earned from every mined block.',
     color: '#facc15',
     baseCost: 30,
-    growth: 1.5,
+    growth: 1.54,
     max: 30,
   },
   {
@@ -374,8 +377,8 @@ export const RELIC_PERKS = [
   {
     id: 'greed',
     name: 'Excavator Greed',
-    tag: '+35% Yield',
-    desc: 'Permanent multiplier to all pixel & relic rewards.',
+    tag: '×1.45 Yield',
+    desc: 'Permanent compounding multiplier to all pixel & relic rewards.',
     color: '#facc15',
     baseCost: 3,
     growth: 1.68,
@@ -456,12 +459,17 @@ export const RELIC_PERKS = [
 export function getUpgradeCost(def, level, saveData = null) {
   const effectiveLvl = def.id === 'bouncer' ? Math.max(0, level - 1) : level;
   let discount = 1;
-  if (saveData && saveData.perks) {
-    const isBall = BALL_UPGRADES.some((b) => b.id === def.id);
-    const perkLvl = isBall ? saveData.perks.cheapOrbs || 0 : saveData.perks.cheapPower || 0;
-    discount = Math.pow(0.94, perkLvl);
+  let stageCostMult = 1;
+  if (saveData) {
+    const stage = Math.max(1, saveData.stage || 1);
+    stageCostMult = Math.pow(2.4, stage - 1);
+    if (saveData.perks) {
+      const isBall = BALL_UPGRADES.some((b) => b.id === def.id);
+      const perkLvl = isBall ? saveData.perks.cheapOrbs || 0 : saveData.perks.cheapPower || 0;
+      discount = Math.pow(0.94, perkLvl);
+    }
   }
-  return Math.max(1, Math.floor(def.baseCost * Math.pow(def.growth, effectiveLvl) * discount));
+  return Math.max(1, Math.floor(def.baseCost * stageCostMult * Math.pow(def.growth, effectiveLvl) * discount));
 }
 
 export function getPerkCost(def, level) {
@@ -495,7 +503,7 @@ export function getUpgradeDetails(category, def, saveData) {
       power: `Multiplies erosion damage of all dig-bots by +38% per level. Current base damage: ${stats.damage.toFixed(1)} per hit.`,
       speed: `Increases movement speed of all dig-bots by +14% per level. Current speed multiplier: ${(stats.speedMult * 100).toFixed(0)}%.`,
       tap: `Makes manual taps on lit frontier blocks hit harder (+40% per level). Current tap damage: ${stats.tapDamage.toFixed(1)}.`,
-      value: `Multiplies pixels (px) earned from every broken block by +30% per level. Current total yield multiplier: ${stats.valueMult.toFixed(2)}×.`,
+      value: `Exponentially multiplies pixels (px) earned from every broken block by ×1.38 per level. Current total yield multiplier: ${stats.valueMult.toFixed(2)}×.`,
       radius: `Adds splash erosion around orb impacts so hits chip neighboring blocks too. Current splash radius: ${stats.splashRadius > 0 ? stats.splashRadius.toFixed(2) + ' blocks' : 'single block'}.`,
       veinBonus: `Boosts pixel payout from glowing mineral veins by +50% per level. Current vein bonus: ${stats.veinMult.toFixed(1)}×.`,
       tapSplash: `Lets manual taps splash damage onto adjacent lit blocks. Current tap splash: ${stats.tapSplash > 0 ? stats.tapSplash.toFixed(2) + ' blocks' : 'single block'}.`,
@@ -522,7 +530,7 @@ export function getUpgradeDetails(category, def, saveData) {
   const notes = {
     crit: `Permanent +6% chance for any hit to deal ${stats.critMult.toFixed(1)}× damage and double pixels. Current crit chance: ${(stats.critChance * 100).toFixed(0)}%.`,
     sonar: `Widens the proximity sonar radar that pings when you dig near buried Relics or the Legendary Artifact. Current range: ${stats.sonarRadius} blocks.`,
-    greed: `Permanent +35% multiplier to all mined pixels and relic payouts across all dig sites (level ${p.greed || 0}).`,
+    greed: `Permanent compounding ×1.45 multiplier per level to all mined pixels and relic payouts across all dig sites (level ${p.greed || 0}).`,
     overdrive: `Charges the Overdrive bar 20% faster and extends Overdrive duration (+1.2s/lvl). Current duration: ${stats.overdriveDuration.toFixed(1)}s.`,
     offline: `Increases offline virtual px efficiency (+10%/lvl) and extends the max away cap by +2 hours per level (current cap: ${8 + (p.offline || 0) * 2}h).`,
     relicLuck: `Awards +${stats.relicGoldBonus} bonus Gold ✦ every time you unearth a Relic or Legendary Artifact.`,
@@ -537,15 +545,17 @@ export function getUpgradeDetails(category, def, saveData) {
 export function computeStats(saveData) {
   const u = saveData.upgrades;
   const p = saveData.perks;
-  const stageBonus = 1 + (saveData.stage - 1) * 0.3;
-  const greedMult = 1 + (p.greed || 0) * 0.35;
-  const valueMult = (1 + (u.value || 0) * 0.3) * greedMult * stageBonus;
+  const stageIdx = Math.max(0, (saveData.stage || 1) - 1);
+  // Permanent Dig Mastery keeps starting pocket breakable on deeper sites while rock HP (2.6^s) still outpaces it
+  const stageDmgMastery = Math.pow(1.45, stageIdx);
+  const greedMult = Math.pow(1.45, p.greed || 0);
+  const valueMult = Math.pow(1.38, u.value || 0) * greedMult;
 
   return {
-    damage: 1 * Math.pow(1.38, u.power || 0),
+    damage: 1 * stageDmgMastery * Math.pow(1.38, u.power || 0),
     speedMult: 1 + (u.speed || 0) * 0.14,
     splashRadius: (u.radius || 0) > 0 ? 0.85 + (u.radius - 1) * 0.28 : 0,
-    tapDamage: 1.6 * Math.pow(1.4, u.tap || 0),
+    tapDamage: 1.6 * stageDmgMastery * Math.pow(1.4, u.tap || 0),
     tapSplash: (u.tapSplash || 0) > 0 ? 0.9 + (u.tapSplash - 1) * 0.25 : 0,
     valueMult,
     veinMult: 1 + (u.veinBonus || 0) * 0.5,

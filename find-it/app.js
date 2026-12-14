@@ -523,6 +523,7 @@ btnNextStage.addEventListener('click', () => {
   renderer.resetChunkSprites();
   engine.nextStage();
   renderer.focusStartPocket(true);
+  renderUpgrades();
   syncPlacementUi();
   syncHud();
 });
@@ -546,7 +547,7 @@ function renderModalStats() {
   const d = storage.data;
   const rows = [
     ['Dig Site', `Site ${d.stage}`],
-    ['World Size', '3200 × 3200 (10.2M)'],
+    ['World Area', 'Ø 3160 Circle (7.8M)'],
     ['Lifetime Pixels', formatNum(d.totalPixels)],
     ['Legendaries Found', String(d.goldenFoundCount)],
     ['Relics Uncovered', String(d.relicsFoundCount)],

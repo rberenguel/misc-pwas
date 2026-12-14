@@ -4,7 +4,7 @@
  * - Corroder acid decays by generation so it eats organic pockets and dissipates cleanly.
  */
 
-import { PixelGrid, GRID_W, GRID_H, START_X, START_Y } from './grid.js';
+import { PixelGrid, GRID_W, GRID_H, START_X, START_Y, WORLD_CX, WORLD_CY, WORLD_RADIUS } from './grid.js';
 import {
   computeStats,
   BALL_UPGRADES,
@@ -142,10 +142,26 @@ export class GameEngine {
     const d = this.storage.data;
     const nextNum = d.stage + 1;
     const newSeed = Math.floor(Math.random() * 1e9);
+
+    // Prestige-style stage reset: fresh dig starts with 1 Bouncer (+ Head Start perk), 0 px, and
+    // reset Power upgrades, while keeping permanent Gold ✦, Relic Perks, Legendary log, & Dig Mastery.
+    d.pixels = 0;
+    d.pendingBalls = [];
+    for (const def of BALL_UPGRADES) {
+      d.upgrades[def.id] = def.id === 'bouncer' ? 1 : 0;
+    }
+    for (const def of POWER_UPGRADES) {
+      d.upgrades[def.id] = 0;
+    }
+    this.overdriveCharge = 0;
+    this.overdriveTime = 0;
+    this.comboStacks = 0;
+    this.comboTimer = 0;
+    this.currentDps = 0;
+
     // Head Start relic perk queues extra Bouncers on new stages
     const bonusOrbs = this.getStats().starterBonusOrbs;
     if (bonusOrbs > 0) {
-      if (!Array.isArray(d.pendingBalls)) d.pendingBalls = [];
       for (let i = 0; i < bonusOrbs; i++) {
         d.upgrades.bouncer = Math.min(30, (d.upgrades.bouncer || 1) + 1);
         d.pendingBalls.push('bouncer');
@@ -761,11 +777,29 @@ export class GameEngine {
         b.x += b.vx * subDt;
         b.y += b.vy * subDt;
 
-        const pad = b.radius + 0.02;
-        if (b.x < pad) { b.x = pad; b.vx = Math.abs(b.vx); }
-        else if (b.x > GRID_W - pad) { b.x = GRID_W - pad; b.vx = -Math.abs(b.vx); }
-        if (b.y < pad) { b.y = pad; b.vy = Math.abs(b.vy); }
-        else if (b.y > GRID_H - pad) { b.y = GRID_H - pad; b.vy = -Math.abs(b.vy); }
+        // Smooth radial reflection off the circular play-area rim (with anti-tangent inward nudge)
+        const bdx = b.x - WORLD_CX;
+        const bdy = b.y - WORLD_CY;
+        const maxR = WORLD_RADIUS - b.radius - 0.02;
+        const dist2 = bdx * bdx + bdy * bdy;
+        if (dist2 > maxR * maxR) {
+          const dist = Math.sqrt(dist2) || 1;
+          const nx = -bdx / dist;
+          const ny = -bdy / dist;
+          b.x = WORLD_CX - nx * maxR;
+          b.y = WORLD_CY - ny * maxR;
+          const dot = b.vx * nx + b.vy * ny;
+          if (dot < 0) {
+            b.vx -= 2 * dot * nx;
+            b.vy -= 2 * dot * ny;
+          }
+          // Prevent endless shallow wall-skimming along the curved rim
+          const spd = Math.hypot(b.vx, b.vy) || 1;
+          if ((b.vx * nx + b.vy * ny) / spd < 0.16) {
+            b.vx = b.vx * 0.9 + nx * spd * 0.36;
+            b.vy = b.vy * 0.9 + ny * spd * 0.36;
+          }
+        }
 
         if (this._checkDeflectorBounce(b, stats)) {
           break;
@@ -794,6 +828,21 @@ export class GameEngine {
       }
       sp.x += sp.vx * dt;
       sp.y += sp.vy * dt;
+      const sdx = sp.x - WORLD_CX;
+      const sdy = sp.y - WORLD_CY;
+      const sMaxR = WORLD_RADIUS - 0.1;
+      if (sdx * sdx + sdy * sdy > sMaxR * sMaxR) {
+        const sd = Math.hypot(sdx, sdy) || 1;
+        const nx = -sdx / sd;
+        const ny = -sdy / sd;
+        sp.x = WORLD_CX - nx * sMaxR;
+        sp.y = WORLD_CY - ny * sMaxR;
+        const dot = sp.vx * nx + sp.vy * ny;
+        if (dot < 0) {
+          sp.vx -= 2 * dot * nx;
+          sp.vy -= 2 * dot * ny;
+        }
+      }
       const hit = this._findSubCellCollision(sp);
       if (hit) {
         const valMult = stats.valueMult * odYield * this._getComboMult(stats);

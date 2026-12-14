@@ -5,7 +5,7 @@
  * - Screen-space overlay for crisp shockwave rings, trails, lightning, and slingshot aim preview.
  */
 
-import { GRID_W, GRID_H, CHUNK_SIZE, CHUNKS_X, CHUNKS_Y, START_X, START_Y } from './grid.js';
+import { GRID_W, GRID_H, CHUNK_SIZE, CHUNKS_X, CHUNKS_Y, START_X, START_Y, WORLD_CX, WORLD_CY, WORLD_RADIUS } from './grid.js';
 
 const MAX_PARTICLES = 360;
 const MAX_POPUPS = 18;
@@ -246,8 +246,8 @@ export class PixiRenderer {
     this.world.addChild(this.chunkLayer);
 
     this.borderGfx = new PIXI.Graphics();
-    this.borderGfx.rect(0, 0, GRID_W, GRID_H);
-    this.borderGfx.stroke({ width: 1.5, color: 0x1e293b, alpha: 0.6 });
+    this.borderGfx.circle(WORLD_CX, WORLD_CY, WORLD_RADIUS);
+    this.borderGfx.stroke({ width: 2.0, color: 0x334155, alpha: 0.75 });
     this.world.addChild(this.borderGfx);
 
     this.particleLayer = new PIXI.Container();
@@ -356,7 +356,8 @@ export class PixiRenderer {
   }
 
   getMinZoom() {
-    return Math.min(this.viewW / (GRID_W + 48), this.viewH / (GRID_H + 48));
+    const diam = WORLD_RADIUS * 2 + 48;
+    return Math.min(this.viewW / diam, this.viewH / diam);
   }
 
   getMaxZoom() {
@@ -369,11 +370,19 @@ export class PixiRenderer {
     this.zoom = Math.max(minZ, Math.min(maxZ, this.zoom));
     this.targetZoom = Math.max(minZ, Math.min(maxZ, this.targetZoom));
 
-    const pad = 24;
-    this.camX = Math.max(-pad, Math.min(GRID_W + pad, this.camX));
-    this.camY = Math.max(-pad, Math.min(GRID_H + pad, this.camY));
-    this.targetCamX = Math.max(-pad, Math.min(GRID_W + pad, this.targetCamX));
-    this.targetCamY = Math.max(-pad, Math.min(GRID_H + pad, this.targetCamY));
+    const maxCamR = WORLD_RADIUS + 24;
+    const clampPt = (x, y) => {
+      const dx = x - WORLD_CX;
+      const dy = y - WORLD_CY;
+      const d = Math.hypot(dx, dy);
+      if (d > maxCamR) {
+        const s = maxCamR / d;
+        return [WORLD_CX + dx * s, WORLD_CY + dy * s];
+      }
+      return [x, y];
+    };
+    [this.camX, this.camY] = clampPt(this.camX, this.camY);
+    [this.targetCamX, this.targetCamY] = clampPt(this.targetCamX, this.targetCamY);
   }
 
   focusStartPocket(instant = false) {
@@ -480,10 +489,12 @@ export class PixiRenderer {
     const ly = clientY - rect.top;
     const gx = this.camX + (lx - this.viewW * 0.5) / this.zoom;
     const gy = this.camY + (ly - this.viewH * 0.5) / this.zoom;
+    const dx = gx - WORLD_CX;
+    const dy = gy - WORLD_CY;
     return {
       x: gx,
       y: gy,
-      inside: gx >= 0 && gx < GRID_W && gy >= 0 && gy < GRID_H,
+      inside: dx * dx + dy * dy <= WORLD_RADIUS * WORLD_RADIUS,
     };
   }
 

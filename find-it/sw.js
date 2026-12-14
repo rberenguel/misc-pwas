@@ -1,4 +1,4 @@
-const CACHE_NAME = 'find-it-v11';
+const CACHE_NAME = 'find-it-v15';
 const ASSETS = [
   './',
   './index.html',
