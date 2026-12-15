@@ -3,7 +3,7 @@
  */
 
 import { GameStorage } from './storage.js';
-import { GameEngine, BALL_COLORS, BALL_RADIUS } from './engine.js';
+import { GameEngine, BALL_COLORS, BALL_RADIUS, BRAIN_MODES } from './engine.js';
 import { STAGE_THEMES, getLegendaryName } from './grid.js';
 import { BF, ZERO } from './bignum.js';
 import { PixiRenderer } from './renderer.js';
@@ -31,8 +31,8 @@ const hudProgressFill = document.getElementById('hud-progress-fill');
 const goldenStatus = document.getElementById('golden-status');
 const goldenStatusText = document.getElementById('golden-status-text');
 const btnNextStage = document.getElementById('btn-next-stage');
-const btnDeflector = document.getElementById('btn-deflector');
-const deflectorCountEl = document.getElementById('deflector-count');
+const btnBrains = document.getElementById('btn-brains');
+const brainsCountEl = document.getElementById('brains-count');
 const btnOverdrive = document.getElementById('btn-overdrive');
 const odFill = document.getElementById('od-fill');
 const odLabel = document.getElementById('od-label');
@@ -75,6 +75,12 @@ const btnNextStageClose = document.getElementById('btn-next-stage-close');
 const btnNextStageCancel = document.getElementById('btn-next-stage-cancel');
 const btnNextStageConfirm = document.getElementById('btn-next-stage-confirm');
 
+const brainsModal = document.getElementById('brains-modal');
+const brainsModalSub = document.getElementById('brains-modal-sub');
+const brainsListEl = document.getElementById('brains-list');
+const btnBrainsClose = document.getElementById('btn-brains-close');
+const btnBrainsDone = document.getElementById('btn-brains-done');
+
 const discoveryBanner = document.getElementById('discovery-banner');
 const discoveryBadge = document.getElementById('discovery-badge');
 const discoveryTitle = document.getElementById('discovery-title');
@@ -100,7 +106,7 @@ renderer.reducedShake = storage.data.prefs.reducedShake;
 if (chkReducedShake) chkReducedShake.checked = storage.data.prefs.reducedShake;
 
 let activeTab = 'orbs';
-let deflectorMode = false;
+let brainsModalOpen = false;
 let inspectedUpgrade = null; // { category, id } when Upgrade Inspector modal is open
 let nextStageConfirmOpen = false;
 let resetArmed = false;
@@ -174,20 +180,126 @@ function showDiscovery(badge, title, sub) {
 }
 
 function syncPauseState() {
-  engine.paused = Boolean(deflectorMode || inspectedUpgrade || nextStageConfirmOpen);
+  engine.paused = Boolean(brainsModalOpen || inspectedUpgrade || nextStageConfirmOpen);
 }
 
-// --- Ball & Deflector Placement UI ---
-function setDeflectorMode(active) {
-  deflectorMode = Boolean(active);
-  syncPauseState();
-  btnDeflector?.classList.toggle('active', deflectorMode);
-  if (!deflectorMode) {
-    defDrag = null;
-    renderer.setDeflectorPreview(null);
+// --- Automation Brains & Squad Groups Modal ---
+function renderBrainsModal() {
+  if (!brainsListEl) return;
+  const stats = engine.getStats();
+  const brains = engine.getBrains();
+  const { counts } = engine.getBrainAssignments(stats);
+
+  if (brainsModalSub) {
+    brainsModalSub.textContent = `${brains.length} Brain${brains.length === 1 ? '' : 's'} · Squad cap ${stats.squadCap} · Clock ${stats.simSpeedMult.toFixed(2)}×`;
   }
-  syncPlacementUi();
+
+  brainsListEl.innerHTML = '';
+  if (brains.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'brains-empty';
+    empty.textContent =
+      'No Automation Brains yet. Buy "Automation Brain" in the Power tab (late-game) to program bot squads for BFS Widen, DFS Push, Anchor Circle, Relic/Vein Hunt, or Rim Sweep. Upgrade "Squad Relay" to link more bots per brain.';
+    brainsListEl.appendChild(empty);
+    return;
+  }
+
+  brains.forEach((br, idx) => {
+    const modeInfo = BRAIN_MODES.find((m) => m.id === br.mode) || BRAIN_MODES[0];
+    const row = document.createElement('div');
+    row.className = 'brain-row' + (br.enabled ? '' : ' inactive');
+
+    const head = document.createElement('div');
+    head.className = 'brain-row-head';
+    head.innerHTML = `<span>Brain #${idx + 1}</span><span class="brain-badge mono">${counts[idx]}/${stats.squadCap} bots</span>`;
+
+    const controls = document.createElement('div');
+    controls.className = 'brain-controls';
+
+    const targetSel = document.createElement('select');
+    targetSel.className = 'brain-select';
+    targetSel.innerHTML =
+      `<option value="any">Any Bot</option>` +
+      BALL_UPGRADES.map((b) => `<option value="${b.id}">${b.name}s</option>`).join('');
+    targetSel.value = br.targetType || 'any';
+    targetSel.addEventListener('change', () => {
+      engine.updateBrain(idx, { targetType: targetSel.value });
+      renderBrainsModal();
+    });
+
+    const modeSel = document.createElement('select');
+    modeSel.className = 'brain-select';
+    modeSel.innerHTML = BRAIN_MODES.map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
+    modeSel.value = br.mode || 'widen';
+    modeSel.addEventListener('change', () => {
+      engine.updateBrain(idx, { mode: modeSel.value });
+      renderBrainsModal();
+    });
+
+    controls.append(targetSel, modeSel);
+
+    const foot = document.createElement('div');
+    foot.className = 'brain-row-foot';
+
+    const descSpan = document.createElement('span');
+    descSpan.textContent = modeInfo.desc;
+
+    const btnWrap = document.createElement('div');
+    btnWrap.style.display = 'flex';
+    btnWrap.style.gap = '4px';
+    btnWrap.style.flexShrink = '0';
+
+    if (br.mode === 'circle') {
+      const anchorBtn = document.createElement('button');
+      anchorBtn.type = 'button';
+      anchorBtn.className = 'brain-mini-btn';
+      anchorBtn.textContent = 'Re-Anchor';
+      anchorBtn.addEventListener('click', () => {
+        engine.reanchorBrain(idx);
+        renderBrainsModal();
+      });
+      btnWrap.appendChild(anchorBtn);
+    }
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'brain-mini-btn' + (br.enabled ? ' on' : '');
+    toggleBtn.textContent = br.enabled ? 'ON' : 'OFF';
+    toggleBtn.addEventListener('click', () => {
+      engine.updateBrain(idx, { enabled: !br.enabled });
+      renderBrainsModal();
+    });
+    btnWrap.appendChild(toggleBtn);
+
+    foot.append(descSpan, btnWrap);
+    row.append(head, controls, foot);
+    brainsListEl.appendChild(row);
+  });
 }
+
+function openBrainsModal() {
+  brainsModalOpen = true;
+  syncPauseState();
+  renderBrainsModal();
+  brainsModal?.classList.remove('hidden');
+}
+
+function closeBrainsModal() {
+  brainsModalOpen = false;
+  brainsModal?.classList.add('hidden');
+  syncPauseState();
+  syncHud();
+}
+
+btnBrains?.addEventListener('click', () => {
+  sound.unlock();
+  openBrainsModal();
+});
+btnBrainsClose?.addEventListener('click', closeBrainsModal);
+btnBrainsDone?.addEventListener('click', closeBrainsModal);
+brainsModal?.addEventListener('click', (e) => {
+  if (e.target === brainsModal) closeBrainsModal();
+});
 
 function getUpgradeDef(category, id) {
   if (category === 'perk') return RELIC_PERKS.find((p) => p.id === id);
@@ -265,20 +377,6 @@ btnUpgBuy?.addEventListener('click', () => {
 });
 
 function syncPlacementUi(customMsg = null) {
-  if (deflectorMode) {
-    if (placementDot) {
-      placementDot.style.background = '#38bdf8';
-      placementDot.style.boxShadow = '0 0 8px #38bdf8';
-    }
-    if (placementText) {
-      placementText.textContent = customMsg || 'PAUSED · Drag to angle Deflector (tap pad to remove)';
-    }
-    if (btnPlacementAuto) btnPlacementAuto.textContent = 'Done';
-    placementBanner?.classList.remove('hidden');
-    stageWrap?.classList.add('placing');
-    return;
-  }
-
   const pendingType = engine.getPendingBallType();
   const count = engine.getPendingCount();
   if (!pendingType) {
@@ -308,18 +406,9 @@ function syncPlacementUi(customMsg = null) {
   stageWrap?.classList.add('placing');
 }
 
-btnDeflector?.addEventListener('click', () => {
-  sound.unlock();
-  setDeflectorMode(!deflectorMode);
-});
-
 btnPlacementAuto?.addEventListener('click', (e) => {
   e.stopPropagation();
   sound.unlock();
-  if (deflectorMode) {
-    setDeflectorMode(false);
-    return;
-  }
   const res = engine.autoDeployPendingBall();
   if (res.ok) {
     sound.playUpgrade();
@@ -493,20 +582,11 @@ function syncHud() {
     : `Find ${targetName} · ${minedStr}`;
   btnNextStage.classList.toggle('hidden', !goldenFound);
 
-  if (deflectorCountEl && btnDeflector) {
-    const maxDf = engine.getStats().maxDeflectors;
-    const avail = engine.getAvailableDeflectors();
-    if (avail > 0) {
-      deflectorCountEl.textContent = `${avail}/${maxDf}`;
-      btnDeflector.disabled = false;
-    } else if (engine.deflectorCooldowns.length > 0) {
-      const nextSec = engine.getNextDeflectorReadySec();
-      deflectorCountEl.textContent = `${nextSec.toFixed(1)}s`;
-      btnDeflector.disabled = engine.deflectors.length === 0 && !deflectorMode;
-    } else {
-      deflectorCountEl.textContent = `0/${maxDf}`;
-      btnDeflector.disabled = engine.deflectors.length === 0 && !deflectorMode;
-    }
+  if (brainsCountEl && btnBrains) {
+    const brains = engine.getBrains();
+    const activeCount = brains.filter((b) => b.enabled).length;
+    brainsCountEl.textContent = brains.length > 0 ? `${activeCount}/${brains.length}` : '0';
+    btnBrains.classList.toggle('active', activeCount > 0);
   }
 
   if (engine.overdriveTime > 0) {
@@ -562,7 +642,7 @@ function openNextStageModal() {
   if (nextStageLoss) {
     const lossItems = [
       `Unspent pixels reset (${formatNum(d.pixels)} px → 0)`,
-      `Orbs reset (${totalOrbs} → 1 Bouncer${stats.starterBonusOrbs > 0 ? ` + ${stats.starterBonusOrbs} queued` : ''}) & Power upgrades reset (${totalPowerLvls} → 0)`,
+      `Bots reset (${totalOrbs} → 1 Bouncer${stats.starterBonusOrbs > 0 ? ` + ${stats.starterBonusOrbs} queued` : ''}) & Power upgrades reset (${totalPowerLvls} → 0)`,
       `Tougher site: ×2.6 rock HP, ×2.4 upgrade costs, target ~${minDist}–${maxDist} blocks out`,
     ];
     nextStageLoss.innerHTML = lossItems.map((t) => `<li>${t}</li>`).join('');
@@ -691,14 +771,11 @@ let prevPinchDist = 0;
 let prevPinchMidX = 0;
 let prevPinchMidY = 0;
 let aimState = null;
-let defDrag = null;
 const TAP_MOVE_THRESHOLD = 9;
 
 function clearAim() {
   aimState = null;
-  defDrag = null;
   renderer.setAimPreview(null);
-  renderer.setDeflectorPreview(null);
 }
 
 function getPinchMetrics() {
@@ -726,22 +803,7 @@ pixiCanvas.addEventListener('pointerdown', (e) => {
     gestureWasPan = false;
     gestureWasPinch = false;
 
-    if (deflectorMode) {
-      const pt = renderer.screenToGrid(e.clientX, e.clientY);
-      const spot = pt.inside ? engine.grid.findNearestCarved(pt.x, pt.y, 2.5) : null;
-      if (spot) {
-        defDrag = {
-          pointerId: e.pointerId,
-          gx: spot.x,
-          gy: spot.y,
-          startClientX: e.clientX,
-          startClientY: e.clientY,
-          angle: Math.PI / 4,
-          dragged: false,
-        };
-        renderer.setDeflectorPreview({ x: spot.x, y: spot.y, angle: defDrag.angle });
-      }
-    } else if (engine.getPendingCount() > 0) {
+    if (engine.getPendingCount() > 0) {
       const pt = renderer.screenToGrid(e.clientX, e.clientY);
       const spot = pt.inside ? engine.grid.findNearestCarved(pt.x, pt.y, 2.5) : null;
       if (spot) {
@@ -801,18 +863,6 @@ pixiCanvas.addEventListener('pointermove', (e) => {
     if (!hasInteracted) {
       hasInteracted = true;
       tapHint?.classList.add('fade');
-    }
-    return;
-  }
-
-  // Active Deflector drag-to-angle (paused while placing)
-  if (defDrag && e.pointerId === defDrag.pointerId) {
-    const vx = e.clientX - defDrag.startClientX;
-    const vy = e.clientY - defDrag.startClientY;
-    if (Math.hypot(vx, vy) >= 6) {
-      defDrag.dragged = true;
-      defDrag.angle = Math.atan2(vy, vx);
-      renderer.setDeflectorPreview({ x: defDrag.gx, y: defDrag.gy, angle: defDrag.angle });
     }
     return;
   }
@@ -904,23 +954,6 @@ function handlePointerEnd(e) {
   const rec = pointers.get(e.pointerId);
   if (!rec) return;
   pointers.delete(e.pointerId);
-
-  if (defDrag && e.pointerId === defDrag.pointerId) {
-    const { gx, gy, angle, dragged } = defDrag;
-    clearAim();
-    if (!dragged && engine.removeDeflectorNear(gx, gy, 1.0)) {
-      sound.playChip(false);
-      syncHud();
-      return;
-    }
-    const res = engine.placeDeflector(gx, gy, angle);
-    if (res.ok) {
-      sound.playDeflectorPing();
-      setDeflectorMode(false);
-      syncHud();
-    }
-    return;
-  }
 
   if (aimState && e.pointerId === aimState.pointerId) {
     const { gx, gy, angle, hasDirection } = aimState;

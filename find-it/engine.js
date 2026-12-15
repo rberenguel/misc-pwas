@@ -4,8 +4,17 @@
  * - Corroder acid decays by generation so it eats organic pockets and dissipates cleanly.
  */
 
-import { PixelGrid, GRID_W, GRID_H, START_X, START_Y, WORLD_CX, WORLD_CY, WORLD_RADIUS } from './grid.js';
+import { PixelGrid, GRID_W, GRID_H, START_X, START_Y, WORLD_CX, WORLD_CY, WORLD_RADIUS, CELL_VEIN, CELL_RELIC, CELL_GOLDEN } from './grid.js';
 import { BF, ZERO } from './bignum.js';
+
+export const BRAIN_MODES = [
+  { id: 'widen', label: 'Widen (BFS)', color: 0x38bdf8, hex: '#38bdf8', desc: 'Eats closest frontier blocks to expand a clean circle from center.' },
+  { id: 'push', label: 'Deep Push (DFS)', color: 0xf472b6, hex: '#f472b6', desc: 'Tunnels toward the furthest frontier branch (great for Drills & Lasers).' },
+  { id: 'circle', label: 'Anchor Circle', color: 0xfbbf24, hex: '#fbbf24', desc: 'Carves an expanding circular chamber around the anchored spot.' },
+  { id: 'hunter', label: 'Relic/Vein Hunt', color: 0x4ade80, hex: '#4ade80', desc: 'Steers toward nearby mineral veins, Relics, and the Legendary find.' },
+  { id: 'sweep', label: 'Rim Sweep', color: 0xc084fc, hex: '#c084fc', desc: 'Sweeps tangentially along the outer wall to shave caverns smooth.' },
+];
+const BRAIN_MODE_COLOR = Object.fromEntries(BRAIN_MODES.map((m) => [m.id, m.color]));
 import {
   computeStats,
   BALL_UPGRADES,
@@ -64,8 +73,6 @@ export class GameEngine {
     this.grid = new PixelGrid();
     this.balls = [];
     this.sparks = [];
-    this.deflectors = [];
-    this.deflectorCooldowns = []; // recharge timers (sec) for consumed deflectors
     this.events = [];
     this.paused = false;
 
@@ -92,14 +99,12 @@ export class GameEngine {
       d.goldenFoundThisStage = false;
       d.foundRelicIds = [];
       d.savedBalls = null;
-      d.savedDeflectors = [];
+      d.brains = [];
       d.savedCamera = null;
       this.storage.clearField();
     }
     this.balls = [];
     this.sparks = [];
-    this.deflectors = [];
-    this.deflectorCooldowns = [];
     this.grid.generate(stageNum, d.stageSeed);
 
     let restoredField = false;
@@ -120,22 +125,7 @@ export class GameEngine {
       this._spawnExistingBallsInStartCell();
     }
 
-    if (restoredField && Array.isArray(d.savedDeflectors) && d.savedDeflectors.length > 0) {
-      const cd = this.getStats().deflectorCooldown;
-      for (const df of d.savedDeflectors) {
-        this.deflectors.push({
-          id: Math.random().toString(36).slice(2, 9),
-          x: df.x,
-          y: df.y,
-          angle: df.angle,
-          halfLen: 0.9,
-          cooldown: 0,
-          maxCooldown: cd,
-          flash: 0,
-        });
-      }
-    }
-
+    this.syncBrains();
     this.emit({ type: 'stage_ready', stage: stageNum, theme: this.grid.theme, restoredField });
   }
 
@@ -231,6 +221,9 @@ export class GameEngine {
       drillStep: 0,
       novaHits: 0,
       vortexTick: 0,
+      brainTick: Math.random() * 0.22,
+      brainMode: null,
+      brainColor: null,
       trail: [],
       hitFlash: 0,
     };
@@ -249,11 +242,6 @@ export class GameEngine {
       vy: Number(b.vy.toFixed(3)),
     }));
     d.foundRelicIds = this.grid.relics.filter((r) => r.found).map((r) => r.id);
-    d.savedDeflectors = this.deflectors.map((df) => ({
-      x: Number(df.x.toFixed(3)),
-      y: Number(df.y.toFixed(3)),
-      angle: Number(df.angle.toFixed(4)),
-    }));
     if (camera) {
       d.savedCamera = {
         x: Number(camera.camX.toFixed(2)),
@@ -304,121 +292,210 @@ export class GameEngine {
     return this.deployPendingBall(START_X + 0.5, START_Y + 0.5);
   }
 
-  getAvailableDeflectors() {
-    const maxDf = this.getStats().maxDeflectors;
-    return Math.max(0, maxDf - this.deflectors.length - this.deflectorCooldowns.length);
+  syncBrains() {
+    const d = this.storage.data;
+    if (!Array.isArray(d.brains)) d.brains = [];
+    const maxBrains = this.getStats().maxBrains;
+    while (d.brains.length < maxBrains) {
+      d.brains.push({
+        id: `brain_${d.brains.length + 1}`,
+        mode: 'widen',
+        targetType: 'any',
+        enabled: true,
+        anchorX: null,
+        anchorY: null,
+      });
+    }
+    if (d.brains.length > maxBrains) {
+      d.brains.length = maxBrains;
+    }
+    return d.brains;
   }
 
-  getNextDeflectorReadySec() {
-    if (this.deflectorCooldowns.length === 0) return 0;
-    return Math.min(...this.deflectorCooldowns);
+  getBrains() {
+    return this.syncBrains();
+  }
+
+  updateBrain(index, patch) {
+    const brains = this.syncBrains();
+    const br = brains[index];
+    if (!br) return false;
+    Object.assign(br, patch);
+    if (br.mode === 'circle' && (br.anchorX === null || br.anchorY === null)) {
+      this.reanchorBrain(index);
+    }
+    this.storage.markDirty();
+    this.storage.save(true);
+    return true;
+  }
+
+  reanchorBrain(index) {
+    const brains = this.syncBrains();
+    const br = brains[index];
+    if (!br) return false;
+    const lead = this.balls.find((b) => br.targetType === 'any' || b.type === br.targetType) || this.balls[0];
+    br.anchorX = lead ? Number(lead.x.toFixed(2)) : WORLD_CX;
+    br.anchorY = lead ? Number(lead.y.toFixed(2)) : WORLD_CY;
+    this.storage.markDirty();
+    this.storage.save(true);
+    return true;
   }
 
   /**
-   * Place an angled single-use bounce Deflector in carved space.
-   * Consumed upon bounce, then its slot recharges over deflectorCooldown seconds.
+   * Maps each enabled Brain to up to `stats.squadCap` unassigned bots matching its targetType.
+   * Returns { botBrainMap: Map<bot, brain>, counts: number[] }.
    */
-  placeDeflector(gx, gy, angle = 0) {
-    if (this.getAvailableDeflectors() <= 0) {
-      return { ok: false, reason: 'cooldown' };
-    }
-    const spot = this.grid.findNearestCarved(gx, gy, 3);
-    if (!spot) return { ok: false, reason: 'unrevealed' };
+  getBrainAssignments(stats = null) {
+    const st = stats || this.getStats();
+    const brains = this.syncBrains();
+    const botBrainMap = new Map();
+    const counts = new Array(brains.length).fill(0);
+    if (brains.length === 0) return { botBrainMap, counts };
 
-    const stats = this.getStats();
-    const def = {
-      id: Math.random().toString(36).slice(2, 9),
-      x: spot.x,
-      y: spot.y,
-      angle: Number.isFinite(angle) ? angle : 0,
-      halfLen: 0.9,
-      cooldown: 0,
-      maxCooldown: stats.deflectorCooldown,
-      flash: 0.6,
-    };
-    this.deflectors.push(def);
-    this.storage.markDirty();
-    this.persistWorldState();
-    this.emit({ type: 'deflector_placed', x: def.x, y: def.y, angle: def.angle });
-    return { ok: true, deflector: def };
+    const assigned = new Set();
+    for (let i = 0; i < brains.length; i++) {
+      const br = brains[i];
+      if (!br.enabled) continue;
+      let taken = 0;
+      for (const b of this.balls) {
+        if (taken >= st.squadCap) break;
+        if (assigned.has(b)) continue;
+        if (br.targetType !== 'any' && b.type !== br.targetType) continue;
+        assigned.add(b);
+        botBrainMap.set(b, br);
+        taken++;
+      }
+      counts[i] = taken;
+    }
+    return { botBrainMap, counts };
   }
 
-  removeDeflectorNear(gx, gy, maxDist = 1.0) {
-    let bestIdx = -1;
-    let bestD = maxDist;
-    for (let i = 0; i < this.deflectors.length; i++) {
-      const df = this.deflectors[i];
-      const d = Math.hypot(df.x - gx, df.y - gy);
-      if (d < bestD) {
-        bestD = d;
-        bestIdx = i;
+  _steerBotWithBrain(b, brain) {
+    const g = this.grid;
+    const mode = brain.mode || 'widen';
+
+    // Anchor Circle: auto-initialize anchor at bot's current spot on first steer
+    if (mode === 'circle' && (brain.anchorX === null || brain.anchorY === null)) {
+      brain.anchorX = Number(b.x.toFixed(2));
+      brain.anchorY = Number(b.y.toFixed(2));
+    }
+
+    // Hunter mode: if Legendary or an unfound Relic is within 45 blocks, bias directly toward it
+    if (mode === 'hunter') {
+      let special = null;
+      let bestD2 = 45 * 45;
+      if (g.golden && !g.golden.found) {
+        const d2 = (g.golden.x - b.x) ** 2 + (g.golden.y - b.y) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          special = g.golden;
+        }
+      }
+      for (const rel of g.relics) {
+        if (rel.found) continue;
+        const d2 = (rel.x - b.x) ** 2 + (rel.y - b.y) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          special = rel;
+        }
+      }
+      if (special) {
+        this._blendBotHeading(b, Math.atan2(special.y - b.y, special.x - b.x), 0.42);
+        return;
       }
     }
-    if (bestIdx >= 0) {
-      this.deflectors.splice(bestIdx, 1);
-      this.storage.markDirty();
-      this.persistWorldState();
-      return true;
+
+    // Fast local frontier sample (20 rays × stepped distances) to find revealed solid wall cells
+    const bx = b.x;
+    const by = b.y;
+    const curAng = Math.atan2(b.vy, b.vx);
+    const botR = Math.hypot(bx - WORLD_CX, by - WORLD_CY);
+    const isCorroder = b.type === 'corroder';
+    const acidMap = g.activeAcid;
+    let bestScore = -Infinity;
+    let bestTx = null;
+    let bestTy = null;
+
+    const rays = 20;
+    const maxScan = isCorroder ? 24 : 20;
+    for (let r = 0; r < rays; r++) {
+      const ang = (r / rays) * Math.PI * 2 + (b.spin * 0.03);
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      for (let dist = 1.5; dist <= maxScan; dist += dist < 6 ? 1.5 : 3) {
+        const tx = Math.floor(bx + ca * dist);
+        const ty = Math.floor(by + sa * dist);
+        if (!g.isInsideWorld(tx, ty)) break;
+        if (!g.isSolid(tx, ty)) continue;
+        // First solid frontier cell hit along this ray!
+        const cx = tx + 0.5;
+        const cy = ty + 0.5;
+        let score = 0;
+
+        if (mode === 'widen') {
+          // BFS: prefer solid frontier cells CLOSEST to the world start center!
+          const dCenter = Math.hypot(cx - WORLD_CX, cy - WORLD_CY);
+          score = -dCenter * 2.2 - dist * 0.25;
+        } else if (mode === 'push') {
+          // DFS: prefer solid frontier cells FURTHEST from center & aligned with current heading!
+          const dCenter = Math.hypot(cx - WORLD_CX, cy - WORLD_CY);
+          const align = Math.cos(ang - curAng);
+          score = (dCenter - botR) * 2.4 + align * 4.5 - dist * 0.15;
+        } else if (mode === 'circle') {
+          // Anchor Circle: prefer solid cells CLOSEST to the brain's anchor point!
+          const dAnchor = Math.hypot(cx - brain.anchorX, cy - brain.anchorY);
+          score = -dAnchor * 2.5 - dist * 0.2;
+        } else if (mode === 'hunter') {
+          const chunk = g.chunks[(ty >> 7) * (GRID_W >> 7) + (tx >> 7)];
+          const kind = chunk ? chunk.kind[((ty & 127) << 7) | (tx & 127)] : 0;
+          const kindBonus = kind === CELL_GOLDEN ? 500 : kind === CELL_RELIC ? 240 : kind === CELL_VEIN ? 80 : 0;
+          score = kindBonus - dist * 1.4;
+        } else {
+          // Rim Sweep: prefer cells clockwise tangent to center along current radius
+          const radAng = Math.atan2(by - WORLD_CY, bx - WORLD_CX);
+          const tangAng = radAng + Math.PI * 0.5;
+          const align = Math.cos(ang - tangAng);
+          score = align * 8.0 - Math.abs(Math.hypot(cx - WORLD_CX, cy - WORLD_CY) - botR) * 0.6 - dist * 0.25;
+        }
+
+        // Acid-awareness for Corroders: skip already-acidified pockets so the bot paints fresh frontier!
+        if (isCorroder && acidMap.size > 0) {
+          const gIdx = ty * GRID_W + tx;
+          if (acidMap.has(gIdx)) {
+            score -= 22;
+          } else if (
+            acidMap.has(gIdx - 1) ||
+            acidMap.has(gIdx + 1) ||
+            acidMap.has(gIdx - GRID_W) ||
+            acidMap.has(gIdx + GRID_W)
+          ) {
+            score -= 8;
+          }
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestTx = cx;
+          bestTy = cy;
+        }
+        break;
+      }
     }
-    return false;
+
+    if (bestTx !== null) {
+      this._blendBotHeading(b, Math.atan2(bestTy - by, bestTx - bx), mode === 'push' ? 0.34 : 0.45);
+    }
   }
 
-  _checkDeflectorBounce(b, stats) {
-    if (this.deflectors.length === 0) return false;
-    const hitDist = b.radius + 0.085;
-    const hitDist2 = hitDist * hitDist;
-
-    for (let i = 0; i < this.deflectors.length; i++) {
-      const df = this.deflectors[i];
-      const cosA = Math.cos(df.angle);
-      const sinA = Math.sin(df.angle);
-      const ax = df.x - cosA * df.halfLen;
-      const ay = df.y - sinA * df.halfLen;
-      const bx = df.x + cosA * df.halfLen;
-      const by = df.y + sinA * df.halfLen;
-
-      const abx = bx - ax;
-      const aby = by - ay;
-      const abLen2 = abx * abx + aby * aby || 1;
-      const t = clamp(((b.x - ax) * abx + (b.y - ay) * aby) / abLen2, 0, 1);
-      const qx = ax + abx * t;
-      const qy = ay + aby * t;
-
-      const dx = b.x - qx;
-      const dy = b.y - qy;
-      const d2 = dx * dx + dy * dy;
-      if (d2 >= hitDist2) continue;
-
-      let nx = -sinA;
-      let ny = cosA;
-      if (dx * nx + dy * ny < 0) {
-        nx = -nx;
-        ny = -ny;
-      }
-
-      const dot = b.vx * nx + b.vy * ny;
-      if (dot < 0) {
-        b.vx -= 2 * dot * nx;
-        b.vy -= 2 * dot * ny;
-      } else {
-        const spd = Math.hypot(b.vx, b.vy) || 2;
-        b.vx = nx * spd;
-        b.vy = ny * spd;
-      }
-
-      const pen = hitDist - Math.sqrt(Math.max(1e-8, d2));
-      b.x += nx * (pen + 0.02);
-      b.y += ny * (pen + 0.02);
-      b.hitFlash = 1;
-
-      // Consume the deflector on bounce & start slot recharge cooldown
-      this.deflectors.splice(i, 1);
-      this.deflectorCooldowns.push(stats.deflectorCooldown);
-      this.storage.markDirty();
-      this.emit({ type: 'deflector_bounce', x: qx, y: qy, angle: df.angle });
-      return true;
-    }
-    return false;
+  _blendBotHeading(b, targetAng, weight = 0.4) {
+    const spd = Math.hypot(b.vx, b.vy) || 1;
+    const curAng = Math.atan2(b.vy, b.vx);
+    let diff = targetAng - curAng;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const nextAng = curAng + diff * weight;
+    b.vx = Math.cos(nextAng) * spd;
+    b.vy = Math.sin(nextAng) * spd;
   }
 
   emit(ev) {
@@ -477,6 +554,8 @@ export class GameEngine {
       if (!Array.isArray(d.pendingBalls)) d.pendingBalls = [];
       d.pendingBalls.push(id);
       this.emit({ type: 'ball_pending', ballType: id, pendingCount: d.pendingBalls.length });
+    } else if (id === 'brainCore') {
+      this.syncBrains();
     }
 
     this.storage.markDirty();
@@ -700,18 +779,28 @@ export class GameEngine {
   update(dt) {
     if (this.paused) return;
     const stats = this.getStats();
+    // Late-game excavation clock acceleration (Hyper-Clock × Chrono Drive) split into safe sub-ticks
+    const totalSimDt = dt * (stats.simSpeedMult || 1);
+    const tickCount = Math.max(1, Math.min(10, Math.ceil(totalSimDt / 0.035)));
+    const tickDt = totalSimDt / tickCount;
+
+    for (let t = 0; t < tickCount; t++) {
+      this._stepSimulation(tickDt, stats);
+    }
+
+    this._dpsTimer += dt;
+    if (this._dpsTimer >= 1.0) {
+      const sample = this._dpsAccum.div(this._dpsTimer);
+      this.currentDps = this.currentDps.mul(0.65).add(sample.mul(0.35));
+      this.storage.data.lastDps = this.currentDps;
+      this._dpsAccum = ZERO;
+      this._dpsTimer = 0;
+    }
+  }
+
+  _stepSimulation(dt, stats) {
     if (this._sonarCooldown > 0) this._sonarCooldown -= dt;
     if (this._tapCooldown > 0) this._tapCooldown -= dt;
-
-    for (const df of this.deflectors) {
-      if (df.flash > 0) df.flash = Math.max(0, df.flash - dt * 5);
-    }
-    for (let i = this.deflectorCooldowns.length - 1; i >= 0; i--) {
-      this.deflectorCooldowns[i] -= dt;
-      if (this.deflectorCooldowns[i] <= 0) {
-        this.deflectorCooldowns.splice(i, 1);
-      }
-    }
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -738,9 +827,23 @@ export class GameEngine {
 
     const odSpeed = this.overdriveTime > 0 ? stats.odSpeedMult : 1;
     const odYield = this.overdriveTime > 0 ? stats.odYieldMult : 1;
+    const { botBrainMap } = this.getBrainAssignments(stats);
 
-    // 1. Update main orbs
+    // 1. Update main bots
     for (const b of this.balls) {
+      const brain = botBrainMap.get(b) || null;
+      if (brain) {
+        b.brainMode = brain.mode;
+        b.brainColor = BRAIN_MODE_COLOR[brain.mode] || 0x38bdf8;
+        b.brainTick = (b.brainTick || 0) + dt;
+        if (b.brainTick >= 0.22) {
+          b.brainTick = 0;
+          this._steerBotWithBrain(b, brain);
+        }
+      } else {
+        b.brainMode = null;
+        b.brainColor = null;
+      }
       const targetSpeed = (BALL_BASE_SPEED[b.type] || 2.25) * stats.speedMult * odSpeed;
       const curSpd = Math.hypot(b.vx, b.vy) || 1;
       const blend = 1 - Math.exp(-dt * 5);
@@ -813,10 +916,6 @@ export class GameEngine {
             b.vx = b.vx * 0.9 + nx * spd * 0.36;
             b.vy = b.vy * 0.9 + ny * spd * 0.36;
           }
-        }
-
-        if (this._checkDeflectorBounce(b, stats)) {
-          break;
         }
 
         const hit = this._findSubCellCollision(b);
@@ -918,15 +1017,6 @@ export class GameEngine {
         });
       }
       this._handleDiscoveries(acidRes.discoveries);
-    }
-
-    this._dpsTimer += dt;
-    if (this._dpsTimer >= 1.0) {
-      const sample = this._dpsAccum.div(this._dpsTimer);
-      this.currentDps = this.currentDps.mul(0.65).add(sample.mul(0.35));
-      this.storage.data.lastDps = this.currentDps;
-      this._dpsAccum = ZERO;
-      this._dpsTimer = 0;
     }
   }
 

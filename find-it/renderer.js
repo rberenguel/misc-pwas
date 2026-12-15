@@ -195,7 +195,6 @@ export class PixiRenderer {
     this.popups = [];
     this.popupCursor = 0;
     this.aimPreview = null;
-    this.deflectorPreview = null;
 
     this.viewW = 360;
     this.viewH = 480;
@@ -326,10 +325,6 @@ export class PixiRenderer {
 
   setAimPreview(aim) {
     this.aimPreview = aim;
-  }
-
-  setDeflectorPreview(preview) {
-    this.deflectorPreview = preview;
   }
 
   setCamera(x, y, zoom) {
@@ -921,93 +916,32 @@ export class PixiRenderer {
       }
     }
 
-    // Placed Deflector Pads (active glow vs cooling-down recharge bar)
-    if (engine.deflectors && engine.deflectors.length > 0) {
-      for (const df of engine.deflectors) {
-        const cosA = Math.cos(df.angle);
-        const sinA = Math.sin(df.angle);
-        const ax = this.worldToScreenX(df.x - cosA * df.halfLen);
-        const ay = this.worldToScreenY(df.y - sinA * df.halfLen);
-        const bx = this.worldToScreenX(df.x + cosA * df.halfLen);
-        const by = this.worldToScreenY(df.y + sinA * df.halfLen);
-        const cx = this.worldToScreenX(df.x);
-        const cy = this.worldToScreenY(df.y);
-
-        const ready = df.cooldown <= 0;
-        const barW = Math.max(3.5, 0.16 * this.zoom);
-
-        // Base metallic rail
-        this.screenFxGfx.moveTo(ax, ay);
-        this.screenFxGfx.lineTo(bx, by);
-        this.screenFxGfx.stroke({
-          width: barW + 2,
-          color: 0x0f172a,
-          alpha: 0.85,
-          cap: 'round',
-        });
-
-        if (ready) {
-          const col = df.flash > 0.2 ? 0xffffff : 0x38bdf8;
-          this.screenFxGfx.moveTo(ax, ay);
-          this.screenFxGfx.lineTo(bx, by);
-          this.screenFxGfx.stroke({ width: barW, color: col, alpha: 0.95, cap: 'round' });
-          // End cap bolts
-          this.screenFxGfx.circle(ax, ay, barW * 0.55);
-          this.screenFxGfx.circle(bx, by, barW * 0.55);
-          this.screenFxGfx.fill({ color: 0xe0f2fe, alpha: 0.95 });
-        } else {
-          // Dim track + live center-out recharge progress bar
-          this.screenFxGfx.moveTo(ax, ay);
-          this.screenFxGfx.lineTo(bx, by);
-          this.screenFxGfx.stroke({ width: barW, color: 0x475569, alpha: 0.5, cap: 'round' });
-
-          const prog = Math.max(0, Math.min(1, 1 - df.cooldown / (df.maxCooldown || 8)));
-          const rLen = df.halfLen * prog;
-          const rx1 = this.worldToScreenX(df.x - cosA * rLen);
-          const ry1 = this.worldToScreenY(df.y - sinA * rLen);
-          const rx2 = this.worldToScreenX(df.x + cosA * rLen);
-          const ry2 = this.worldToScreenY(df.y + sinA * rLen);
-          this.screenFxGfx.moveTo(rx1, ry1);
-          this.screenFxGfx.lineTo(rx2, ry2);
-          this.screenFxGfx.stroke({ width: barW * 0.75, color: 0xf59e0b, alpha: 0.85, cap: 'round' });
-        }
-
-        // Subtle center tick showing bounce normal
-        const nx = -sinA * Math.max(5, 0.25 * this.zoom);
-        const ny = cosA * Math.max(5, 0.25 * this.zoom);
-        this.screenFxGfx.moveTo(cx - nx, cy - ny);
-        this.screenFxGfx.lineTo(cx + nx, cy + ny);
-        this.screenFxGfx.stroke({ width: 1.2, color: ready ? 0x7dd3fc : 0x64748b, alpha: 0.55 });
-      }
+    // Automation Brain Neural Halos (on controlled bots) & Anchor Circle Reticles
+    for (const b of engine.balls) {
+      if (!b.brainMode) continue;
+      const bx = this.worldToScreenX(b.x);
+      const by = this.worldToScreenY(b.y);
+      const r = Math.max(5.5, b.radius * this.zoom * 1.55);
+      this.screenFxGfx.circle(bx, by, r);
+      this.screenFxGfx.stroke({ width: 1.5, color: b.brainColor || 0x38bdf8, alpha: 0.75 });
     }
 
-    // Live Deflector Placement Preview (while paused & dragging angle)
-    if (this.deflectorPreview) {
-      const dp = this.deflectorPreview;
-      const cosA = Math.cos(dp.angle);
-      const sinA = Math.sin(dp.angle);
-      const halfLen = 0.9;
-      const ax = this.worldToScreenX(dp.x - cosA * halfLen);
-      const ay = this.worldToScreenY(dp.y - sinA * halfLen);
-      const bx = this.worldToScreenX(dp.x + cosA * halfLen);
-      const by = this.worldToScreenY(dp.y + sinA * halfLen);
-      const cx = this.worldToScreenX(dp.x);
-      const cy = this.worldToScreenY(dp.y);
-      const barW = Math.max(4, 0.17 * this.zoom);
-
-      this.screenFxGfx.moveTo(ax, ay);
-      this.screenFxGfx.lineTo(bx, by);
-      this.screenFxGfx.stroke({ width: barW, color: 0x38bdf8, alpha: 0.95, cap: 'round' });
-      // Double-sided normal guide lines
-      const nLen = Math.max(12, 0.55 * this.zoom);
-      const nx = -sinA * nLen;
-      const ny = cosA * nLen;
-      this.screenFxGfx.moveTo(cx - nx, cy - ny);
-      this.screenFxGfx.lineTo(cx + nx, cy + ny);
-      this.screenFxGfx.stroke({ width: 1.5, color: 0xfde047, alpha: 0.85 });
+    const brains = engine.getBrains ? engine.getBrains() : [];
+    for (const br of brains) {
+      if (!br.enabled || br.mode !== 'circle' || br.anchorX === null || br.anchorY === null) continue;
+      const ax = this.worldToScreenX(br.anchorX);
+      const ay = this.worldToScreenY(br.anchorY);
+      const ar = Math.max(8, 0.75 * this.zoom);
+      this.screenFxGfx.circle(ax, ay, ar);
+      this.screenFxGfx.stroke({ width: 1.3, color: 0xfbbf24, alpha: 0.65 });
+      this.screenFxGfx.moveTo(ax - 5, ay);
+      this.screenFxGfx.lineTo(ax + 5, ay);
+      this.screenFxGfx.moveTo(ax, ay - 5);
+      this.screenFxGfx.lineTo(ax, ay + 5);
+      this.screenFxGfx.stroke({ width: 1.2, color: 0xfbbf24, alpha: 0.8 });
     }
 
-    // Slingshot aim preview (anchor orb + dotted launch line opposite drag + subtle pullback tether)
+    // Slingshot aim preview (anchor bot + dotted launch line opposite drag + subtle pullback tether)
     if (this.aimPreview) {
       const a = this.aimPreview;
       const ax = this.worldToScreenX(a.x);

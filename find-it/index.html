@@ -99,11 +99,11 @@
           </div>
 
           <div class="canvas-right-actions">
-            <button id="btn-next-stage" class="action-pill next-stage-btn hidden" type="button" title="Advance to next dig site (resets px, orbs &amp; power; keeps Gold &amp; Relic Perks)">
+            <button id="btn-next-stage" class="action-pill next-stage-btn hidden" type="button" title="Advance to next dig site (resets px, bots &amp; power; keeps Gold &amp; Relic Perks)">
               Next Stage &rarr;
             </button>
-            <button id="btn-deflector" class="action-pill deflector-btn" type="button" title="Place Deflector (pauses balls)">
-              ⟋ <span id="deflector-count">0/2</span>
+            <button id="btn-brains" class="action-pill deflector-btn" type="button" title="Configure Automation Brains &amp; Squad Groups">
+              🧠 <span id="brains-count">0</span>
             </button>
             <button id="btn-overdrive" class="action-pill overdrive-btn" type="button" disabled>
               <span class="od-fill" id="od-fill"></span>
@@ -118,7 +118,7 @@
       <!-- Compact Upgrade Tray -->
       <aside class="upgrade-tray">
         <nav class="tray-tabs" role="tablist">
-          <button class="tab-btn active" data-tab="orbs" type="button" role="tab" aria-selected="true">Orbs</button>
+          <button class="tab-btn active" data-tab="orbs" type="button" role="tab" aria-selected="true">Bots</button>
           <button class="tab-btn" data-tab="power" type="button" role="tab" aria-selected="false">Power</button>
           <button class="tab-btn" data-tab="relics" type="button" role="tab" aria-selected="false">Relics ✦</button>
         </nav>
@@ -198,6 +198,23 @@
       <div class="upg-modal-actions">
         <button id="btn-next-stage-cancel" class="pill-btn secondary-pill" type="button">Keep Digging</button>
         <button id="btn-next-stage-confirm" class="upg-modal-buy gold-cost" type="button">Advance &rarr;</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Automation Brains & Squad Groups Modal -->
+  <div id="brains-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Automation Brains & Squads">
+    <div class="modal-card brains-modal-card">
+      <div class="modal-head">
+        <div>
+          <h2>AUTOMATION BRAINS</h2>
+          <span id="brains-modal-sub" class="upg-modal-meta">0 Brains · Squad cap 1 · Clock 1.00×</span>
+        </div>
+        <button id="btn-brains-close" class="icon-btn" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div id="brains-list" class="brains-list"></div>
+      <div class="upg-modal-actions">
+        <button id="btn-brains-done" class="pill-btn secondary-pill" type="button" style="width:100%">Resume Digging</button>
       </div>
     </div>
   </div>

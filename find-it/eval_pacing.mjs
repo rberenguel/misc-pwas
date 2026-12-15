@@ -81,7 +81,7 @@ function makeMidgameEngine(stage, upgLvl) {
   d.stage = stage;
   d.stageSeed = 7777;
   for (const p of POWER_UPGRADES) {
-    if (p.id === 'deflectorCap' || p.id === 'deflectorCd') continue;
+    if (p.id === 'brainCore' || p.id === 'squadLink' || p.id === 'hyperClock') continue;
     d.upgrades[p.id] = Math.min(p.max, Math.floor(upgLvl * 0.75));
   }
   d.upgrades.power = upgLvl;
@@ -147,7 +147,7 @@ function runGreedyBot(stage, perks = {}, simSec = 180) {
 
   const buyables = [
     ...BALL_UPGRADES.map((def) => ({ cat: 'ball', def })),
-    ...POWER_UPGRADES.filter((u) => u.id !== 'deflectorCap' && u.id !== 'deflectorCd').map((def) => ({ cat: 'power', def })),
+    ...POWER_UPGRADES.filter((u) => u.id !== 'brainCore' && u.id !== 'squadLink').map((def) => ({ cat: 'power', def })),
   ];
 
   let foundAt = null;
@@ -249,6 +249,34 @@ console.log('\n=== 5. BIGFLOAT DEEP-STAGE STRESS CHECK (Stage 1000, > 1e308) ===
     bought && Number.isFinite(hpBase.e) && hpBase.e > 400 && reloaded.data.pixels.e > 370,
     'Stage 1000 BigFloat + save/load',
     `stageHpBase=${formatNum(hpBase)}, stageValBase=${formatNum(valBase)}, bouncerCost=${formatNum(s1000Cost)}, reloadedPx=${formatNum(reloaded.data.pixels)}`
+  );
+}
+
+// --- 6. Automation Brains, Squads & Late-Game Hyper-Clock Check ---
+console.log('\n=== 6. AUTOMATION BRAINS, SQUADS & HYPER-CLOCK CHECK ===');
+{
+  global.localStorage.clear();
+  const st = new GameStorage();
+  const d = st.data;
+  d.stage = 1;
+  d.upgrades.power = 6;
+  d.upgrades.brainCore = 2;
+  d.upgrades.squadLink = 2; // 3 bots per brain
+  d.upgrades.hyperClock = 4; // 2.0x
+  d.perks.chronoDrive = 5;   // 2.0x -> 4.0x total clock
+  const eng = new GameEngine(st);
+  eng.balls = [];
+  const stats = eng.getStats();
+  for (let i = 0; i < 3; i++) eng.balls.push(eng._createBall('drill', START_X + 0.5, START_Y + 0.5, 0.2 + i * 0.3, stats));
+  for (let i = 0; i < 3; i++) eng.balls.push(eng._createBall('bouncer', START_X + 0.5, START_Y + 0.5, 2.0 + i * 0.5, stats));
+  eng.updateBrain(0, { targetType: 'drill', mode: 'push', enabled: true });
+  eng.updateBrain(1, { targetType: 'bouncer', mode: 'widen', enabled: true });
+  for (let i = 0; i < 60 * 3; i++) eng.update(1 / 60);
+  const { counts } = eng.getBrainAssignments(stats);
+  check(
+    counts[0] === 3 && counts[1] === 3 && stats.simSpeedMult >= 3.9 && eng.grid.minedCount > 40,
+    'Brains + Squads + Hyper-Clock',
+    `squads=[${counts.join(',')}], clock=${stats.simSpeedMult.toFixed(2)}x, 3s mined=${eng.grid.minedCount} blocks`
   );
 }
 

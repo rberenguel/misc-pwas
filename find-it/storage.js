@@ -37,7 +37,7 @@ export function createDefaultSave() {
     foundRelicIds: [],
     legendaryFinds: [],
     savedBalls: null, // [{ type, x, y, vx, vy }]
-    savedDeflectors: [], // [{ x, y, angle }]
+    brains: [], // [{ id, mode, targetType, enabled, anchorX, anchorY }]
     savedCamera: null, // { x, y, zoom }
     prefs: {
       muted: false,
@@ -97,10 +97,18 @@ export class GameStorage {
         );
       }
 
-      if (Array.isArray(p.savedDeflectors)) {
-        base.savedDeflectors = p.savedDeflectors.filter(
-          (df) => df && Number.isFinite(df.x) && Number.isFinite(df.y) && Number.isFinite(df.angle)
-        );
+      if (Array.isArray(p.brains)) {
+        const validModes = new Set(['widen', 'push', 'circle', 'hunter', 'sweep']);
+        base.brains = p.brains
+          .filter((br) => br && typeof br === 'object')
+          .map((br, idx) => ({
+            id: typeof br.id === 'string' ? br.id : `brain_${idx + 1}`,
+            mode: validModes.has(br.mode) ? br.mode : 'widen',
+            targetType: br.targetType === 'any' || validBalls.has(br.targetType) ? br.targetType : 'any',
+            enabled: br.enabled !== false,
+            anchorX: Number.isFinite(Number(br.anchorX)) ? Number(br.anchorX) : null,
+            anchorY: Number.isFinite(Number(br.anchorY)) ? Number(br.anchorY) : null,
+          }));
       }
 
       if (
