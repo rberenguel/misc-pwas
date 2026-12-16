@@ -37,11 +37,13 @@ export function createDefaultSave() {
     foundRelicIds: [],
     legendaryFinds: [],
     savedBalls: null, // [{ type, x, y, vx, vy }]
-    brains: [], // [{ id, mode, targetType, enabled, anchorX, anchorY }]
+    brains: [], // [{ id, mode, targetType, followIdx, enabled, anchorX, anchorY }]
+    brainBlueprint: [], // Persisted across stages: [{ mode, targetType, followIdx, enabled }]
     savedCamera: null, // { x, y, zoom }
     prefs: {
       muted: false,
       reducedShake: false,
+      autoBoostEnabled: true,
     },
   };
 }
@@ -97,17 +99,34 @@ export class GameStorage {
         );
       }
 
+      const validModes = new Set(['widen', 'push', 'circle', 'follow', 'hunter', 'sweep']);
       if (Array.isArray(p.brains)) {
-        const validModes = new Set(['widen', 'push', 'circle', 'hunter', 'sweep']);
         base.brains = p.brains
           .filter((br) => br && typeof br === 'object')
           .map((br, idx) => ({
             id: typeof br.id === 'string' ? br.id : `brain_${idx + 1}`,
             mode: validModes.has(br.mode) ? br.mode : 'widen',
-            targetType: br.targetType === 'any' || validBalls.has(br.targetType) ? br.targetType : 'any',
+            targetType:
+              br.targetType === 'any' || br.targetType === 'unassigned' || validBalls.has(br.targetType)
+                ? br.targetType
+                : 'any',
+            followIdx: Number.isInteger(br.followIdx) && br.followIdx >= 0 ? br.followIdx : 0,
             enabled: br.enabled !== false,
             anchorX: Number.isFinite(Number(br.anchorX)) ? Number(br.anchorX) : null,
             anchorY: Number.isFinite(Number(br.anchorY)) ? Number(br.anchorY) : null,
+          }));
+      }
+      if (Array.isArray(p.brainBlueprint)) {
+        base.brainBlueprint = p.brainBlueprint
+          .filter((bp) => bp && typeof bp === 'object')
+          .map((bp) => ({
+            mode: validModes.has(bp.mode) ? bp.mode : 'widen',
+            targetType:
+              bp.targetType === 'any' || bp.targetType === 'unassigned' || validBalls.has(bp.targetType)
+                ? bp.targetType
+                : 'any',
+            followIdx: Number.isInteger(bp.followIdx) && bp.followIdx >= 0 ? bp.followIdx : 0,
+            enabled: bp.enabled !== false,
           }));
       }
 
@@ -137,6 +156,7 @@ export class GameStorage {
       if (p.prefs && typeof p.prefs === 'object') {
         base.prefs.muted = Boolean(p.prefs.muted);
         base.prefs.reducedShake = Boolean(p.prefs.reducedShake);
+        base.prefs.autoBoostEnabled = p.prefs.autoBoostEnabled !== false;
       }
     } catch (_) {}
     return base;

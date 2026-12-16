@@ -77,6 +77,7 @@ const btnNextStageConfirm = document.getElementById('btn-next-stage-confirm');
 
 const brainsModal = document.getElementById('brains-modal');
 const brainsModalSub = document.getElementById('brains-modal-sub');
+const brainsToolbarEl = document.getElementById('brains-toolbar');
 const brainsListEl = document.getElementById('brains-list');
 const btnBrainsClose = document.getElementById('btn-brains-close');
 const btnBrainsDone = document.getElementById('btn-brains-done');
@@ -186,32 +187,82 @@ function syncPauseState() {
 // --- Automation Brains & Squad Groups Modal ---
 function renderBrainsModal() {
   if (!brainsListEl) return;
+  const d = storage.data;
   const stats = engine.getStats();
   const brains = engine.getBrains();
   const { counts } = engine.getBrainAssignments(stats);
+  const totalAssigned = counts.reduce((a, b) => a + b, 0);
+  const capStr = stats.squadCap >= 126 ? 'ALL' : String(stats.squadCap);
 
   if (brainsModalSub) {
-    brainsModalSub.textContent = `${brains.length} Brain${brains.length === 1 ? '' : 's'} · Squad cap ${stats.squadCap} · Clock ${stats.simSpeedMult.toFixed(2)}×`;
+    brainsModalSub.textContent = `${brains.length} Brain${brains.length === 1 ? '' : 's'} · ${totalAssigned}/${engine.balls.length} bots · Cap ${capStr} · Clock ${stats.simSpeedMult.toFixed(2)}×`;
+  }
+
+  // Toolbar: Blueprints (persist across stages) + Auto-Overdrive policy toggle
+  if (brainsToolbarEl) {
+    brainsToolbarEl.innerHTML = '';
+    if (brains.length > 0) {
+      const saveBpBtn = document.createElement('button');
+      saveBpBtn.type = 'button';
+      saveBpBtn.className = 'brain-mini-btn';
+      saveBpBtn.textContent = 'Save Blueprint';
+      saveBpBtn.addEventListener('click', () => {
+        engine.saveBrainBlueprint();
+        renderBrainsModal();
+      });
+      brainsToolbarEl.appendChild(saveBpBtn);
+
+      const bpCount = (d.brainBlueprint || []).length;
+      if (bpCount > 0) {
+        const loadBpBtn = document.createElement('button');
+        loadBpBtn.type = 'button';
+        loadBpBtn.className = 'brain-mini-btn on';
+        loadBpBtn.textContent = `Load Blueprint (${bpCount})`;
+        loadBpBtn.addEventListener('click', () => {
+          engine.applyBrainBlueprint();
+          renderBrainsModal();
+        });
+        brainsToolbarEl.appendChild(loadBpBtn);
+      }
+    }
+
+    if (stats.autoBoostUnlocked) {
+      const autoOn = d.prefs.autoBoostEnabled !== false;
+      const autoBtn = document.createElement('button');
+      autoBtn.type = 'button';
+      autoBtn.className = 'brain-mini-btn' + (autoOn ? ' on' : '');
+      autoBtn.textContent = `Auto-Boost ⚡: ${autoOn ? 'ON' : 'OFF'}`;
+      autoBtn.addEventListener('click', () => {
+        storage.setPrefs({ autoBoostEnabled: !autoOn });
+        renderBrainsModal();
+      });
+      brainsToolbarEl.appendChild(autoBtn);
+    }
   }
 
   brainsListEl.innerHTML = '';
   if (brains.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'brains-empty';
+    const bpCount = (d.brainBlueprint || []).length;
     empty.textContent =
-      'No Automation Brains yet. Buy "Automation Brain" in the Power tab (late-game) to program bot squads for BFS Widen, DFS Push, Anchor Circle, Relic/Vein Hunt, or Rim Sweep. Upgrade "Squad Relay" to link more bots per brain.';
+      `No Automation Brains yet. Buy "Automation Brain" in the Power tab (late-game) to program bot squads for BFS Widen, DFS Push, Anchor Circle, Follow Squad pipelines, Relic/Vein Hunt, or Rim Sweep.${bpCount > 0 ? ` (${bpCount}-slot Blueprint saved and will auto-apply as you unlock Brains.)` : ''}`;
     brainsListEl.appendChild(empty);
     return;
   }
 
   brains.forEach((br, idx) => {
     const modeInfo = BRAIN_MODES.find((m) => m.id === br.mode) || BRAIN_MODES[0];
+    const bStat = engine.brainStats[idx] || { bps: 0, dps: ZERO };
     const row = document.createElement('div');
     row.className = 'brain-row' + (br.enabled ? '' : ' inactive');
 
     const head = document.createElement('div');
     head.className = 'brain-row-head';
-    head.innerHTML = `<span>Brain #${idx + 1}</span><span class="brain-badge mono">${counts[idx]}/${stats.squadCap} bots</span>`;
+    head.innerHTML =
+      `<span>Brain #${idx + 1}</span>` +
+      `<span class="brain-telemetry mono">${bStat.bps.toFixed(1)} blk/s · ${formatNum(bStat.dps)}/s</span>` +
+      `<span class="brain-badge mono">${counts[idx]}/${capStr}</span>`;
 
     const controls = document.createElement('div');
     controls.className = 'brain-controls';
@@ -220,6 +271,7 @@ function renderBrainsModal() {
     targetSel.className = 'brain-select';
     targetSel.innerHTML =
       `<option value="any">Any Bot</option>` +
+      `<option value="unassigned">All Unassigned</option>` +
       BALL_UPGRADES.map((b) => `<option value="${b.id}">${b.name}s</option>`).join('');
     targetSel.value = br.targetType || 'any';
     targetSel.addEventListener('change', () => {
@@ -232,11 +284,31 @@ function renderBrainsModal() {
     modeSel.innerHTML = BRAIN_MODES.map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
     modeSel.value = br.mode || 'widen';
     modeSel.addEventListener('change', () => {
-      engine.updateBrain(idx, { mode: modeSel.value });
+      const nextMode = modeSel.value;
+      const patch = { mode: nextMode };
+      if (nextMode === 'follow' && br.followIdx === idx) {
+        patch.followIdx = idx === 0 && brains.length > 1 ? 1 : 0;
+      }
+      engine.updateBrain(idx, patch);
       renderBrainsModal();
     });
 
     controls.append(targetSel, modeSel);
+
+    if (br.mode === 'follow' && brains.length > 1) {
+      const followSel = document.createElement('select');
+      followSel.className = 'brain-select';
+      followSel.style.gridColumn = '1 / -1';
+      followSel.innerHTML = brains
+        .map((_, fi) => (fi === idx ? '' : `<option value="${fi}">Follow Brain #${fi + 1}</option>`))
+        .join('');
+      followSel.value = String(br.followIdx === idx ? (idx === 0 ? 1 : 0) : br.followIdx || 0);
+      followSel.addEventListener('change', () => {
+        engine.updateBrain(idx, { followIdx: Number(followSel.value) });
+        renderBrainsModal();
+      });
+      controls.appendChild(followSel);
+    }
 
     const foot = document.createElement('div');
     foot.className = 'brain-row-foot';

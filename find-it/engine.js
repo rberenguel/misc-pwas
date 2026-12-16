@@ -11,6 +11,7 @@ export const BRAIN_MODES = [
   { id: 'widen', label: 'Widen (BFS)', color: 0x38bdf8, hex: '#38bdf8', desc: 'Eats closest frontier blocks to expand a clean circle from center.' },
   { id: 'push', label: 'Deep Push (DFS)', color: 0xf472b6, hex: '#f472b6', desc: 'Tunnels toward the furthest frontier branch (great for Drills & Lasers).' },
   { id: 'circle', label: 'Anchor Circle', color: 0xfbbf24, hex: '#fbbf24', desc: 'Carves an expanding circular chamber around the anchored spot.' },
+  { id: 'follow', label: 'Follow Squad', color: 0x2dd4bf, hex: '#2dd4bf', desc: 'Trails another Brain squad to widen and dissolve its carved shafts.' },
   { id: 'hunter', label: 'Relic/Vein Hunt', color: 0x4ade80, hex: '#4ade80', desc: 'Steers toward nearby mineral veins, Relics, and the Legendary find.' },
   { id: 'sweep', label: 'Rim Sweep', color: 0xc084fc, hex: '#c084fc', desc: 'Sweeps tangentially along the outer wall to shave caverns smooth.' },
 ];
@@ -84,6 +85,10 @@ export class GameEngine {
     this._dpsAccum = ZERO;
     this._dpsTimer = 0;
     this.currentDps = BF.from(storage.data.lastDps);
+    this._brainBlocksAccum = [];
+    this._brainPxAccum = [];
+    this.brainStats = []; // [{ bps, dps }] per Brain index
+    this.brainLeadPositions = []; // [{ x, y }] live lead position per Brain for Follow pipelines & visuals
     this._sonarCooldown = 0;
     this._compassTimer = 0;
     this._tapCooldown = 0;
@@ -222,6 +227,7 @@ export class GameEngine {
       novaHits: 0,
       vortexTick: 0,
       brainTick: Math.random() * 0.22,
+      brainIdx: -1,
       brainMode: null,
       brainColor: null,
       trail: [],
@@ -295,13 +301,17 @@ export class GameEngine {
   syncBrains() {
     const d = this.storage.data;
     if (!Array.isArray(d.brains)) d.brains = [];
+    const bp = Array.isArray(d.brainBlueprint) ? d.brainBlueprint : [];
     const maxBrains = this.getStats().maxBrains;
     while (d.brains.length < maxBrains) {
+      const idx = d.brains.length;
+      const tpl = bp[idx] || null;
       d.brains.push({
-        id: `brain_${d.brains.length + 1}`,
-        mode: 'widen',
-        targetType: 'any',
-        enabled: true,
+        id: `brain_${idx + 1}`,
+        mode: tpl ? tpl.mode : 'widen',
+        targetType: tpl ? tpl.targetType : 'any',
+        followIdx: tpl && Number.isInteger(tpl.followIdx) ? tpl.followIdx : 0,
+        enabled: tpl ? tpl.enabled !== false : true,
         anchorX: null,
         anchorY: null,
       });
@@ -309,7 +319,56 @@ export class GameEngine {
     if (d.brains.length > maxBrains) {
       d.brains.length = maxBrains;
     }
+    while (this.brainStats.length < d.brains.length) {
+      this.brainStats.push({ bps: 0, dps: ZERO });
+      this._brainBlocksAccum.push(0);
+      this._brainPxAccum.push(ZERO);
+    }
+    this.brainStats.length = d.brains.length;
+    this._brainBlocksAccum.length = d.brains.length;
+    this._brainPxAccum.length = d.brains.length;
     return d.brains;
+  }
+
+  saveBrainBlueprint() {
+    const d = this.storage.data;
+    const brains = this.syncBrains();
+    d.brainBlueprint = brains.map((br) => ({
+      mode: br.mode,
+      targetType: br.targetType,
+      followIdx: Number.isInteger(br.followIdx) ? br.followIdx : 0,
+      enabled: br.enabled !== false,
+    }));
+    this.storage.markDirty();
+    this.storage.save(true);
+    return d.brainBlueprint.length;
+  }
+
+  applyBrainBlueprint() {
+    const d = this.storage.data;
+    const bp = Array.isArray(d.brainBlueprint) ? d.brainBlueprint : [];
+    const brains = this.syncBrains();
+    for (let i = 0; i < brains.length && i < bp.length; i++) {
+      brains[i].mode = bp[i].mode;
+      brains[i].targetType = bp[i].targetType;
+      brains[i].followIdx = Number.isInteger(bp[i].followIdx) ? bp[i].followIdx : 0;
+      brains[i].enabled = bp[i].enabled !== false;
+      if (brains[i].mode === 'circle' && brains[i].anchorX === null) {
+        this.reanchorBrain(i);
+      }
+    }
+    this.storage.markDirty();
+    this.storage.save(true);
+    return Math.min(brains.length, bp.length);
+  }
+
+  _recordBrainWork(brainIdx, brokenCount, pxBF) {
+    if (brainIdx === undefined || brainIdx === null || brainIdx < 0) return;
+    if (brainIdx >= this._brainBlocksAccum.length) return;
+    if (brokenCount > 0) this._brainBlocksAccum[brainIdx] += brokenCount;
+    if (pxBF && pxBF.gtZero && pxBF.gtZero()) {
+      this._brainPxAccum[brainIdx] = this._brainPxAccum[brainIdx].add(pxBF);
+    }
   }
 
   getBrains() {
@@ -343,34 +402,51 @@ export class GameEngine {
 
   /**
    * Maps each enabled Brain to up to `stats.squadCap` unassigned bots matching its targetType.
-   * Returns { botBrainMap: Map<bot, brain>, counts: number[] }.
+   * Supports specific bot types, 'any', and 'unassigned' (sweeps up all remaining unassigned bots).
+   * Returns { botBrainMap: Map<bot, { brain, idx }>, counts: number[], leadPositions: Array<{x,y}|null> }.
    */
   getBrainAssignments(stats = null) {
     const st = stats || this.getStats();
     const brains = this.syncBrains();
     const botBrainMap = new Map();
     const counts = new Array(brains.length).fill(0);
-    if (brains.length === 0) return { botBrainMap, counts };
+    const leadPositions = new Array(brains.length).fill(null);
+    if (brains.length === 0) return { botBrainMap, counts, leadPositions };
 
     const assigned = new Set();
-    for (let i = 0; i < brains.length; i++) {
-      const br = brains[i];
-      if (!br.enabled) continue;
-      let taken = 0;
-      for (const b of this.balls) {
-        if (taken >= st.squadCap) break;
-        if (assigned.has(b)) continue;
-        if (br.targetType !== 'any' && b.type !== br.targetType) continue;
-        assigned.add(b);
-        botBrainMap.set(b, br);
-        taken++;
+    // Pass 1: specific bot types & 'any'
+    // Pass 2: 'unassigned' catch-all brains (no bot left behind!)
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < brains.length; i++) {
+        const br = brains[i];
+        if (!br.enabled) continue;
+        const isCatchAll = br.targetType === 'unassigned';
+        if ((pass === 0 && isCatchAll) || (pass === 1 && !isCatchAll)) continue;
+
+        let taken = 0;
+        let sumX = 0;
+        let sumY = 0;
+        for (const b of this.balls) {
+          if (taken >= st.squadCap) break;
+          if (assigned.has(b)) continue;
+          if (!isCatchAll && br.targetType !== 'any' && b.type !== br.targetType) continue;
+          assigned.add(b);
+          botBrainMap.set(b, { brain: br, idx: i });
+          sumX += b.x;
+          sumY += b.y;
+          taken++;
+        }
+        counts[i] = taken;
+        if (taken > 0) {
+          leadPositions[i] = { x: sumX / taken, y: sumY / taken };
+        }
       }
-      counts[i] = taken;
     }
-    return { botBrainMap, counts };
+    this.brainLeadPositions = leadPositions;
+    return { botBrainMap, counts, leadPositions };
   }
 
-  _steerBotWithBrain(b, brain) {
+  _steerBotWithBrain(b, brain, brainIdx = -1, leadPositions = null) {
     const g = this.grid;
     const mode = brain.mode || 'widen';
 
@@ -378,6 +454,20 @@ export class GameEngine {
     if (mode === 'circle' && (brain.anchorX === null || brain.anchorY === null)) {
       brain.anchorX = Number(b.x.toFixed(2));
       brain.anchorY = Number(b.y.toFixed(2));
+    }
+
+    // Follow Squad pipeline: trail upstream Brain's vanguard position and widen walls around its shaft!
+    let followTarget = null;
+    if (mode === 'follow' && Array.isArray(leadPositions)) {
+      const targetIdx = Number.isInteger(brain.followIdx) ? brain.followIdx : 0;
+      if (targetIdx !== brainIdx && leadPositions[targetIdx]) {
+        followTarget = leadPositions[targetIdx];
+        const distToLead = Math.hypot(followTarget.x - b.x, followTarget.y - b.y);
+        if (distToLead > 7.5) {
+          this._blendBotHeading(b, Math.atan2(followTarget.y - b.y, followTarget.x - b.x), 0.5);
+          return;
+        }
+      }
     }
 
     // Hunter mode: if Legendary or an unfound Relic is within 45 blocks, bias directly toward it
@@ -445,6 +535,12 @@ export class GameEngine {
           // Anchor Circle: prefer solid cells CLOSEST to the brain's anchor point!
           const dAnchor = Math.hypot(cx - brain.anchorX, cy - brain.anchorY);
           score = -dAnchor * 2.5 - dist * 0.2;
+        } else if (mode === 'follow') {
+          // Follow Squad: chew frontier blocks closest to the upstream vanguard!
+          const fx = followTarget ? followTarget.x : WORLD_CX;
+          const fy = followTarget ? followTarget.y : WORLD_CY;
+          const dLead = Math.hypot(cx - fx, cy - fy);
+          score = -dLead * 2.4 - dist * 0.25;
         } else if (mode === 'hunter') {
           const chunk = g.chunks[(ty >> 7) * (GRID_W >> 7) + (tx >> 7)];
           const kind = chunk ? chunk.kind[((ty & 127) << 7) | (tx & 127)] : 0;
@@ -794,6 +890,15 @@ export class GameEngine {
       this.currentDps = this.currentDps.mul(0.65).add(sample.mul(0.35));
       this.storage.data.lastDps = this.currentDps;
       this._dpsAccum = ZERO;
+
+      for (let i = 0; i < this.brainStats.length; i++) {
+        const bpsSample = (this._brainBlocksAccum[i] || 0) / this._dpsTimer;
+        const dpsSample = (this._brainPxAccum[i] || ZERO).div(this._dpsTimer);
+        this.brainStats[i].bps = this.brainStats[i].bps * 0.55 + bpsSample * 0.45;
+        this.brainStats[i].dps = this.brainStats[i].dps.mul(0.55).add(dpsSample.mul(0.45));
+        this._brainBlocksAccum[i] = 0;
+        this._brainPxAccum[i] = ZERO;
+      }
       this._dpsTimer = 0;
     }
   }
@@ -801,6 +906,16 @@ export class GameEngine {
   _stepSimulation(dt, stats) {
     if (this._sonarCooldown > 0) this._sonarCooldown -= dt;
     if (this._tapCooldown > 0) this._tapCooldown -= dt;
+
+    // Auto-Boost (Auto-Overdrive Relic Perk): automatically fire Overdrive when full
+    if (
+      stats.autoBoostUnlocked &&
+      this.storage.data.prefs.autoBoostEnabled !== false &&
+      this.overdriveCharge >= 1 &&
+      this.overdriveTime === 0
+    ) {
+      this.activateOverdrive();
+    }
 
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
@@ -827,20 +942,22 @@ export class GameEngine {
 
     const odSpeed = this.overdriveTime > 0 ? stats.odSpeedMult : 1;
     const odYield = this.overdriveTime > 0 ? stats.odYieldMult : 1;
-    const { botBrainMap } = this.getBrainAssignments(stats);
+    const { botBrainMap, leadPositions } = this.getBrainAssignments(stats);
 
     // 1. Update main bots
     for (const b of this.balls) {
-      const brain = botBrainMap.get(b) || null;
-      if (brain) {
-        b.brainMode = brain.mode;
-        b.brainColor = BRAIN_MODE_COLOR[brain.mode] || 0x38bdf8;
+      const assign = botBrainMap.get(b) || null;
+      if (assign) {
+        b.brainIdx = assign.idx;
+        b.brainMode = assign.brain.mode;
+        b.brainColor = BRAIN_MODE_COLOR[assign.brain.mode] || 0x38bdf8;
         b.brainTick = (b.brainTick || 0) + dt;
         if (b.brainTick >= 0.22) {
           b.brainTick = 0;
-          this._steerBotWithBrain(b, brain);
+          this._steerBotWithBrain(b, assign.brain, assign.idx, leadPositions);
         }
       } else {
+        b.brainIdx = -1;
         b.brainMode = null;
         b.brainColor = null;
       }
@@ -871,8 +988,10 @@ export class GameEngine {
             stats.deepBreachMult
           );
           if (vRes.brokenCount > 0) {
+            const vPx = this._toBigPixels(vRes.totalPixels, stats.valueMult);
             this._bumpCombo(vRes.brokenCount);
-            this._awardPixels(this._toBigPixels(vRes.totalPixels, stats.valueMult));
+            this._awardPixels(vPx);
+            this._recordBrainWork(b.brainIdx, vRes.brokenCount, vPx);
             this._addOverdrive(0.004 * vRes.brokenCount);
             this.emit({
               type: 'vortex_pulse',
@@ -1189,7 +1308,9 @@ export class GameEngine {
     if (res) {
       if (res.brokenCount > 0) this._bumpCombo(res.brokenCount);
       if (res.totalPixels > 0) {
-        this._awardPixels(this._toBigPixels(res.totalPixels, stats.valueMult));
+        const earnedPx = this._toBigPixels(res.totalPixels, stats.valueMult);
+        this._awardPixels(earnedPx);
+        this._recordBrainWork(b.brainIdx, res.brokenCount, earnedPx);
         this._addOverdrive(0.0045 * res.brokenCount);
       }
       this.emit({

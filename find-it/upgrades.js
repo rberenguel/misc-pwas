@@ -337,12 +337,12 @@ export const POWER_UPGRADES = [
   {
     id: 'squadLink',
     name: 'Squad Relay',
-    tag: '+1 Bot/Brain',
-    desc: 'Links extra bots into each Automation Brain squad group.',
+    tag: '+Squad Cap',
+    desc: 'Links more bots per Automation Brain (max Lv 10 commands entire fleet).',
     color: '#a78bfa',
     baseCost: 62000,
-    growth: 2.4,
-    max: 8,
+    growth: 2.3,
+    max: 10,
   },
   {
     id: 'hyperClock',
@@ -353,6 +353,16 @@ export const POWER_UPGRADES = [
     baseCost: 52000,
     growth: 2.25,
     max: 12,
+  },
+  {
+    id: 'macroExcav',
+    name: 'Macro-Excavator',
+    tag: '+Macro AoE',
+    desc: 'Late-game seismic bore amplifier widening every bot carve radius for full-circle clears.',
+    color: '#fb7185',
+    baseCost: 125000,
+    growth: 2.35,
+    max: 8,
   },
 ];
 
@@ -477,6 +487,16 @@ export const RELIC_PERKS = [
     growth: 1.75,
     max: 12,
   },
+  {
+    id: 'autoBoost',
+    name: 'Auto-Overdrive',
+    tag: 'Auto ⚡',
+    desc: 'Automatically triggers Overdrive when full (+18% charge rate per extra level).',
+    color: '#c084fc',
+    baseCost: 14,
+    growth: 1.85,
+    max: 5,
+  },
 ];
 
 export function getUpgradeCost(def, level, saveData = null) {
@@ -544,9 +564,10 @@ export function getUpgradeDetails(category, def, saveData) {
       novaCharge: `Reduces bounces needed for Nova detonation and boosts blast damage. Current: every ${stats.novaHitsNeeded} hits for ${stats.novaDmgMult.toFixed(1)}× dmg.`,
       splitCount: `Spawns more mini-sparks from Splitter bots and extends their lifetime. Current: ${stats.splitCount} sparks for ${stats.splitLife.toFixed(1)}s.`,
       vortexPull: `Widens and strengthens the continuous gravity-chew aura around Vortex bots. Current radius: ${stats.vortexRadius.toFixed(1)} blocks.`,
-      brainCore: `Unlocks an Automation Brain core (currently ${stats.maxBrains}). Open 🧠 Brains to assign a bot or squad to Widen (BFS), Deep Push (DFS), Anchor Circle, Relic/Vein Hunt, or Rim Sweep.`,
-      squadLink: `Expands how many bots each Automation Brain can command simultaneously as a Squad Group. Current squad size: ${stats.squadCap} bot${stats.squadCap > 1 ? 's' : ''}/brain.`,
+      brainCore: `Unlocks an Automation Brain core (currently ${stats.maxBrains}). Open 🧠 Brains to assign bots/squads to Widen (BFS), Deep Push (DFS), Anchor Circle, Follow Squad, Relic/Vein Hunt, or Rim Sweep.`,
+      squadLink: `Expands how many bots each Automation Brain can command simultaneously as a Squad Group (Lv 10 covers all 126 bots). Current squad size: ${stats.squadCap >= 126 ? 'ALL' : stats.squadCap} bot${stats.squadCap > 1 ? 's' : ''}/brain.`,
       hyperClock: `Accelerates excavation simulation clock speed by +25% per level. Current total clock speed: ${stats.simSpeedMult.toFixed(2)}×.`,
+      macroExcav: `Adds +0.35 global carve radius per level to all bots & Vortex auras for late-game full-circle excavation. Current bonus: +${stats.macroSplash.toFixed(2)} blocks.`,
     };
     return notes[id] || def.desc;
   }
@@ -565,6 +586,7 @@ export function getUpgradeDetails(category, def, saveData) {
     goldenSight: `Periodically emits a golden beacon pulse at the dig site's Legendary Artifact so you can steer bots toward it.`,
     starterBoost: `Grants +${stats.starterBonusOrbs} extra Bouncer dig-bots queued at the start of every new dig site.`,
     chronoDrive: `Permanent +20% excavation clock speed per level (stacks with Hyper-Clock). Current total clock: ${stats.simSpeedMult.toFixed(2)}×.`,
+    autoBoost: `Unlocks automatic Overdrive triggering (toggleable in 🧠 Brains) and adds +18% Overdrive charge speed per extra level (Lv ${p.autoBoost || 0}/5).`,
   };
   return notes[id] || def.desc;
 }
@@ -579,10 +601,17 @@ export function computeStats(saveData) {
   const greedMult = BF.pow(1.25, p.greed || 0);
   const valueMult = BF.pow(1.18, u.value || 0).mul(greedMult);
 
+  const squadCaps = [1, 2, 4, 6, 9, 13, 18, 25, 35, 50, 126];
+  const squadCap = squadCaps[Math.min(squadCaps.length - 1, u.squadLink || 0)];
+  const macroSplash = (u.macroExcav || 0) * 0.35;
+  const baseSplash = (u.radius || 0) > 0 ? 0.65 + (u.radius - 1) * 0.16 : 0;
+  const autoBoostLvl = p.autoBoost || 0;
+
   return {
     damage: stageDmgMastery.mul(relicMightMult).mul(BF.pow(1.2, u.power || 0)),
     speedMult: 1 + (u.speed || 0) * 0.1,
-    splashRadius: (u.radius || 0) > 0 ? 0.65 + (u.radius - 1) * 0.16 : 0,
+    splashRadius: baseSplash + macroSplash,
+    macroSplash,
     tapDamage: stageDmgMastery.mul(relicMightMult).mul(BF.pow(1.24, u.tap || 0)).mul(1.6),
     tapSplash: (u.tapSplash || 0) > 0 ? 0.8 + (u.tapSplash - 1) * 0.2 : 0,
     valueMult,
@@ -602,7 +631,7 @@ export function computeStats(saveData) {
     novaDmgMult: 1.9 + (u.novaCharge || 0) * 0.28,
     splitCount: 2 + Math.floor((u.splitCount || 0) / 2),
     splitLife: 1.5 + (u.splitCount || 0) * 0.22,
-    vortexRadius: 1.35 + (u.vortexPull || 0) * 0.15,
+    vortexRadius: 1.35 + (u.vortexPull || 0) * 0.15 + macroSplash * 0.65,
     vortexDpsMult: 1.0 + (u.vortexPull || 0) * 0.18,
     deepBreachMult: 1 + (u.wallBreaker || 0) * 0.18,
     comboBonusPerStack: (u.comboMult || 0) * 0.012,
@@ -611,12 +640,13 @@ export function computeStats(saveData) {
     odYieldMult: 1.45 + (u.odPower || 0) * 0.12,
     sonarRadius: 8 + (p.sonar || 0) * 4,
     overdriveDuration: 6.0 + (p.overdrive || 0) * 0.8,
-    overdriveChargeMult: 1 + (p.overdrive || 0) * 0.12,
+    overdriveChargeMult: (1 + (p.overdrive || 0) * 0.12) * (1 + Math.max(0, autoBoostLvl - 1) * 0.18),
+    autoBoostUnlocked: autoBoostLvl > 0,
     relicGoldBonus: p.relicLuck || 0,
     goldenSightLevel: p.goldenSight || 0,
     starterBonusOrbs: p.starterBoost || 0,
     maxBrains: u.brainCore || 0,
-    squadCap: 1 + (u.squadLink || 0),
+    squadCap,
     simSpeedMult: (1 + (u.hyperClock || 0) * 0.25) * (1 + (p.chronoDrive || 0) * 0.2),
   };
 }

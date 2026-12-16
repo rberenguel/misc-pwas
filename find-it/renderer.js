@@ -927,18 +927,30 @@ export class PixiRenderer {
     }
 
     const brains = engine.getBrains ? engine.getBrains() : [];
-    for (const br of brains) {
-      if (!br.enabled || br.mode !== 'circle' || br.anchorX === null || br.anchorY === null) continue;
-      const ax = this.worldToScreenX(br.anchorX);
-      const ay = this.worldToScreenY(br.anchorY);
-      const ar = Math.max(8, 0.75 * this.zoom);
-      this.screenFxGfx.circle(ax, ay, ar);
-      this.screenFxGfx.stroke({ width: 1.3, color: 0xfbbf24, alpha: 0.65 });
-      this.screenFxGfx.moveTo(ax - 5, ay);
-      this.screenFxGfx.lineTo(ax + 5, ay);
-      this.screenFxGfx.moveTo(ax, ay - 5);
-      this.screenFxGfx.lineTo(ax, ay + 5);
-      this.screenFxGfx.stroke({ width: 1.2, color: 0xfbbf24, alpha: 0.8 });
+    const leads = engine.brainLeadPositions || [];
+    for (let bi = 0; bi < brains.length; bi++) {
+      const br = brains[bi];
+      if (!br.enabled) continue;
+      if (br.mode === 'circle' && br.anchorX !== null && br.anchorY !== null) {
+        const ax = this.worldToScreenX(br.anchorX);
+        const ay = this.worldToScreenY(br.anchorY);
+        const ar = Math.max(8, 0.75 * this.zoom);
+        this.screenFxGfx.circle(ax, ay, ar);
+        this.screenFxGfx.stroke({ width: 1.3, color: 0xfbbf24, alpha: 0.65 });
+        this.screenFxGfx.moveTo(ax - 5, ay);
+        this.screenFxGfx.lineTo(ax + 5, ay);
+        this.screenFxGfx.moveTo(ax, ay - 5);
+        this.screenFxGfx.lineTo(ax, ay + 5);
+        this.screenFxGfx.stroke({ width: 1.2, color: 0xfbbf24, alpha: 0.8 });
+      } else if (br.mode === 'follow' && leads[bi] && leads[br.followIdx] && br.followIdx !== bi) {
+        const sx1 = this.worldToScreenX(leads[bi].x);
+        const sy1 = this.worldToScreenY(leads[bi].y);
+        const sx2 = this.worldToScreenX(leads[br.followIdx].x);
+        const sy2 = this.worldToScreenY(leads[br.followIdx].y);
+        this.screenFxGfx.moveTo(sx1, sy1);
+        this.screenFxGfx.lineTo(sx2, sy2);
+        this.screenFxGfx.stroke({ width: 1.2, color: 0x2dd4bf, alpha: 0.45 });
+      }
     }
 
     // Slingshot aim preview (anchor bot + dotted launch line opposite drag + subtle pullback tether)

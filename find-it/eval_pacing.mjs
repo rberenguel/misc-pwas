@@ -81,7 +81,7 @@ function makeMidgameEngine(stage, upgLvl) {
   d.stage = stage;
   d.stageSeed = 7777;
   for (const p of POWER_UPGRADES) {
-    if (p.id === 'brainCore' || p.id === 'squadLink' || p.id === 'hyperClock') continue;
+    if (p.id === 'brainCore' || p.id === 'squadLink' || p.id === 'hyperClock' || p.id === 'macroExcav') continue;
     d.upgrades[p.id] = Math.min(p.max, Math.floor(upgLvl * 0.75));
   }
   d.upgrades.power = upgLvl;
@@ -252,31 +252,49 @@ console.log('\n=== 5. BIGFLOAT DEEP-STAGE STRESS CHECK (Stage 1000, > 1e308) ===
   );
 }
 
-// --- 6. Automation Brains, Squads & Late-Game Hyper-Clock Check ---
-console.log('\n=== 6. AUTOMATION BRAINS, SQUADS & HYPER-CLOCK CHECK ===');
+// --- 6. Automation Brains, Pipelines, Telemetry, Blueprints, Auto-Boost & 100% Coverage ---
+console.log('\n=== 6. FACTORIO AUTOMATION SUITE (PIPELINES, TELEMETRY, BLUEPRINTS, AUTO-BOOST, 100% FLEET) ===');
 {
   global.localStorage.clear();
   const st = new GameStorage();
   const d = st.data;
   d.stage = 1;
   d.upgrades.power = 6;
-  d.upgrades.brainCore = 2;
-  d.upgrades.squadLink = 2; // 3 bots per brain
+  d.upgrades.brainCore = 3;
+  d.upgrades.squadLink = 10; // ALL (126 cap -> 100% fleet coverage!)
   d.upgrades.hyperClock = 4; // 2.0x
+  d.upgrades.macroExcav = 4; // +1.40 global macro splash
   d.perks.chronoDrive = 5;   // 2.0x -> 4.0x total clock
+  d.perks.autoBoost = 2;     // unlocks Auto-Overdrive!
   const eng = new GameEngine(st);
   eng.balls = [];
   const stats = eng.getStats();
-  for (let i = 0; i < 3; i++) eng.balls.push(eng._createBall('drill', START_X + 0.5, START_Y + 0.5, 0.2 + i * 0.3, stats));
-  for (let i = 0; i < 3; i++) eng.balls.push(eng._createBall('bouncer', START_X + 0.5, START_Y + 0.5, 2.0 + i * 0.5, stats));
+  for (let i = 0; i < 4; i++) eng.balls.push(eng._createBall('drill', START_X + 0.5, START_Y + 0.5, 0.2 + i * 0.2, stats));
+  for (let i = 0; i < 4; i++) eng.balls.push(eng._createBall('corroder', START_X + 0.5, START_Y + 0.5, 0.2 + i * 0.2, stats));
+  for (let i = 0; i < 12; i++) eng.balls.push(eng._createBall('bouncer', START_X + 0.5, START_Y + 0.5, i * 0.5, stats));
   eng.updateBrain(0, { targetType: 'drill', mode: 'push', enabled: true });
-  eng.updateBrain(1, { targetType: 'bouncer', mode: 'widen', enabled: true });
+  eng.updateBrain(1, { targetType: 'corroder', mode: 'follow', followIdx: 0, enabled: true });
+  eng.updateBrain(2, { targetType: 'unassigned', mode: 'widen', enabled: true });
+  eng.saveBrainBlueprint();
+
+  // Trigger Auto-Boost by charging OD to 1.0 and stepping 3s
+  eng.overdriveCharge = 1.0;
   for (let i = 0; i < 60 * 3; i++) eng.update(1 / 60);
   const { counts } = eng.getBrainAssignments(stats);
+  const totalControlled = counts.reduce((a, b) => a + b, 0);
+  const telemetryOk = eng.brainStats.some((bs) => bs.bps > 0 && bs.dps.gtZero());
+  const autoBoostFired = eng.overdriveTime > 0 || eng.overdriveCharge < 1.0;
+
+  // Test Blueprint auto-restore on nextStage() when buying back Brains
+  eng.nextStage();
+  d.upgrades.brainCore = 2;
+  const restoredBrains = eng.syncBrains();
+  const bpOk = restoredBrains[0].mode === 'push' && restoredBrains[1].mode === 'follow' && restoredBrains[1].followIdx === 0;
+
   check(
-    counts[0] === 3 && counts[1] === 3 && stats.simSpeedMult >= 3.9 && eng.grid.minedCount > 40,
-    'Brains + Squads + Hyper-Clock',
-    `squads=[${counts.join(',')}], clock=${stats.simSpeedMult.toFixed(2)}x, 3s mined=${eng.grid.minedCount} blocks`
+    totalControlled === 20 && telemetryOk && autoBoostFired && bpOk && stats.squadCap >= 126,
+    'Pipelines + Telemetry + Blueprints + Auto-Boost + 100% Coverage',
+    `controlled=${totalControlled}/20, squads=[${counts.join(',')}], clock=${stats.simSpeedMult.toFixed(2)}x, macroSplash=+${stats.macroSplash.toFixed(2)}, autoBoost=${autoBoostFired}, bpRestored=${bpOk}`
   );
 }
 
