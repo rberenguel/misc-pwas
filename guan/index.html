@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#161513" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>GUĀN 關 — Hex Frontier</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="gl-canvas"></canvas>
+    <div id="callout-layer"></div>
+
+    <!-- Top Rymdkapsel-style Minimalist Bar -->
+    <header id="top-bar">
+      <div class="top-left">
+        <div class="brand">
+          <span class="seal">關</span>
+          <span class="title">GUĀN</span>
+        </div>
+        <div class="wave-box peaceful" id="wave-box" title="Raids begin once your settlement grows rich enough to attract steppe scouts">
+          <div class="wave-label" id="wave-label">PEACEFUL · RICHNESS 0 / 14</div>
+          <div class="wave-track"><div class="wave-fill" id="wave-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="stele-strip" id="stele-strip" title="Decipher all 4 Frontier Steles to win"></div>
+
+      <div class="top-right">
+        <div class="res-pill" title="Grain — harvested from Pastures to grow population">
+          <span class="dot grain"></span><b id="res-grain">6</b>
+          <span class="sub" id="res-grain-next">/6</span>
+        </div>
+        <div class="res-pill" title="Stone — quarried from Ridges to claim land pieces">
+          <span class="dot stone"></span><b id="res-stone">8</b>
+        </div>
+        <div class="res-pill" title="Villagers / Hamlet Capacity">
+          <span class="dot pop"></span><b id="res-pop">5</b><span class="sub" id="res-popcap">/6</span>
+        </div>
+        <div class="res-pill" title="Manned Watchtower Slots">
+          <span class="dot tower"></span><b id="res-towers">1/1</b>
+        </div>
+
+        <div class="ctrl-group">
+          <button id="btn-cam-left" class="icon-btn" title="Rotate Board Left (Q)">⟲</button>
+          <button id="btn-cam-right" class="icon-btn" title="Rotate Board Right (E)">⟳</button>
+          <button id="btn-center" class="icon-btn" title="Reset Camera (C)">◎</button>
+          <button id="btn-pause" class="icon-btn" title="Pause / Resume (Space)">⏸</button>
+          <button id="btn-speed" class="icon-btn" title="Toggle 1× / 2× Speed">1×</button>
+          <button id="btn-help" class="icon-btn" title="Biome & Synergy Guide (?)">?</button>
+          <button id="btn-mute" class="icon-btn" title="Toggle Audio (M)">🔊</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Raid Alert Banner -->
+    <div id="raid-banner" class="hidden">
+      <span class="raid-dot"></span>
+      <span id="raid-banner-text">HOOFBEATS FROM THE NORTH-EAST</span>
+    </div>
+
+    <!-- Left Vertical 3-Piece Tetrahex Draft Tray -->
+    <aside id="draft-tray">
+      <div class="tray-head">
+        <span>LAND PIECES</span>
+        <button id="btn-rotate" class="mini-btn rotate-btn" title="Rotate selected piece 60° (Free · R or Right-Click)">↻ Rotate 60°</button>
+      </div>
+      <div id="draft-cards"></div>
+      <button id="btn-reroll" class="reroll-bar-btn" title="Replace all 3 offered pieces with new ones">
+        <span>New 3 Pieces</span>
+        <span class="reroll-badge" id="reroll-cost"><span class="dot grain"></span>2 Grain</span>
+      </button>
+      <div class="tray-hint">Click to stake · R rotate piece · Q/E or right-drag rotate board</div>
+    </aside>
+
+    <!-- Touch Placement Confirm Bar (shown on mobile after tapping a hex to preview) -->
+    <div id="touch-confirm" class="hidden">
+      <button id="btn-touch-stake" class="touch-btn stake">✓ STAKE HERE</button>
+      <button id="btn-touch-rotate" class="touch-btn">↻ ROTATE</button>
+      <button id="btn-touch-cancel" class="touch-btn cancel">✕</button>
+    </div>
+
+    <!-- Live Placement Synergy Feedback Pill -->
+    <div id="preview-pill" class="hidden"></div>
+
+    <!-- Collapsible Biome Synergy Legend -->
+    <div id="legend-card" class="hidden">
+      <div class="legend-title">BIOME SYNERGIES</div>
+      <div class="legend-row"><span class="sw road"></span><b>Road</b> Fast villager &amp; pikeman movement</div>
+      <div class="legend-row"><span class="sw pasture"></span><b>Pasture</b> Grain · <b>3+ = Granary</b> · <b>+Canal = 2× Crops</b></div>
+      <div class="legend-row"><span class="sw water"></span><b>Canal</b> Hard barrier to cavalry! Links Hamlets/Granaries with <b>trade boats</b></div>
+      <div class="legend-row"><span class="sw ridge"></span><b>Ridge</b> Wall &amp; Stone · <b>2+ = Watchtower</b> · <b>3+/Canal = Fortified</b></div>
+      <div class="legend-row"><span class="sw hamlet"></span><b>Hamlet</b> +2 Worker cap (spends Grain for new workers) · <b>2+ = Courtyard (+3)</b></div>
+      <div class="legend-foot"><b>Garrison</b> workers man Watchtowers &amp; fight on foot as <b>Pikemen</b>. Click any razed tile or assign <b>BUILD</b> to repair it.</div>
+    </div>
+
+    <!-- Bottom Rymdkapsel-style Worker Priority Bar -->
+    <footer id="bottom-bar">
+      <div class="roles-wrap" id="roles-wrap">
+        <div class="role-card" data-role="harvest">
+          <div class="role-top">
+            <span class="role-name harvest">HARVEST</span>
+            <div class="role-btns">
+              <button class="step-btn" data-role="harvest" data-delta="-1">−</button>
+              <b class="role-count" id="count-harvest">2</b>
+              <button class="step-btn" data-role="harvest" data-delta="1">+</button>
+            </div>
+          </div>
+          <div class="role-pips" id="pips-harvest"></div>
+          <div class="role-sub">Grain &amp; Stone</div>
+        </div>
+
+        <div class="role-card" data-role="build">
+          <div class="role-top">
+            <span class="role-name build">BUILD</span>
+            <div class="role-btns">
+              <button class="step-btn" data-role="build" data-delta="-1">−</button>
+              <b class="role-count" id="count-build">2</b>
+              <button class="step-btn" data-role="build" data-delta="1">+</button>
+            </div>
+          </div>
+          <div class="role-pips" id="pips-build"></div>
+          <div class="role-sub" id="sub-build">Stake &amp; Rebuild</div>
+        </div>
+
+        <div class="role-card" data-role="garrison">
+          <div class="role-top">
+            <span class="role-name garrison">GARRISON</span>
+            <div class="role-btns">
+              <button class="step-btn" data-role="garrison" data-delta="-1">−</button>
+              <b class="role-count" id="count-garrison">2</b>
+              <button class="step-btn" data-role="garrison" data-delta="1">+</button>
+            </div>
+          </div>
+          <div class="role-pips" id="pips-garrison"></div>
+          <div class="role-sub">Towers &amp; Pikemen</div>
+        </div>
+
+        <div class="role-card" data-role="scholar">
+          <div class="role-top">
+            <span class="role-name scholar">SCHOLAR</span>
+            <div class="role-btns">
+              <button class="step-btn" data-role="scholar" data-delta="-1">−</button>
+              <b class="role-count" id="count-scholar">0</b>
+              <button class="step-btn" data-role="scholar" data-delta="1">+</button>
+            </div>
+          </div>
+          <div class="role-pips" id="pips-scholar"></div>
+          <div class="role-sub">Study Steles</div>
+        </div>
+      </div>
+
+      <button id="btn-rally" class="rally-btn" title="Toggle Rally Horn: Send villagers to all Watchtowers (G)">
+        <span class="rally-icon">📯</span>
+        <span class="rally-text" id="rally-text">RALLY TOWERS</span>
+      </button>
+    </footer>
+
+    <!-- Title / Start Overlay -->
+    <div id="title-overlay" class="modal">
+      <div class="modal-card">
+        <div class="modal-seal">關</div>
+        <h1>GUĀN</h1>
+        <p class="modal-sub">
+          Shape a frontier pass out of <b>4-hex biome pieces</b>. Connect matching terrain to raise
+          <b>Watchtowers</b>, <b>Granaries</b>, and <b>Irrigated Terraces</b> — funneling spectral steppe
+          horsemen out of the dark no-man's-land while pushing outward to decipher the <b>4 Ancient Steles</b>.
+        </p>
+        <p class="modal-credit">
+          Inspired by <em>Rymdkapsel</em> and bus discussions with a work friend during a visit to CERN.
+        </p>
+        <div class="quick-rules">
+          <div><span class="sw ridge"></span><b>Watchtowers &amp; On-Map Pikemen</b><span>Garrison workers staff towers (click to prioritize) &amp; defend your borders — never leaving claimed land</span></div>
+          <div><span class="sw water"></span><b>Rivers Block Wraiths &amp; Float Boats</b><span>Spectral horsemen cannot cross Canals; link Hamlets/Granaries for trade sampans</span></div>
+          <div><span class="sw hamlet"></span><b>Hamlets Breed Workers</b><span>Each Hamlet adds +2 cap and turns Grain into new workers to replace fallen defenders</span></div>
+          <div><span class="sw pasture"></span><b>Peaceful Start → Richness 14</b><span>R rotates clockwise · Q/E rotates board · Hover any tile to inspect</span></div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-start" class="primary-btn">OPEN THE PASS</button>
+          <button id="btn-zen" class="secondary-btn" title="Peaceful builder with no raids">ZEN MODE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Victory / Game Over Modal -->
+    <div id="end-overlay" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-seal" id="end-seal">關</div>
+        <h2 id="end-title">THE PASS HAS FALLEN</h2>
+        <p class="modal-sub" id="end-stats"></p>
+        <div class="modal-actions">
+          <button id="btn-endless" class="secondary-btn hidden">CONTINUE ENDLESS</button>
+          <button id="btn-restart" class="primary-btn">NEW FRONTIER</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

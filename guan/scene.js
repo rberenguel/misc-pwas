@@ -1,0 +1,1595 @@
+/**
+ * GUĀN — Isometric Three.js Renderer (Rymdkapsel-inspired flat-shaded mineral palette).
+ * Features:
+ * - Rotatable isometric play area (smooth 60° / drag orbit + yaw-aware panning)
+ * - Sleek frontier Watchtowers, dynamic connected Rivers/Canals & bank-aligned bridges
+ * - Rich 3D placement ghost showing per-hex biome silhouettes + neighbor upgrade previews
+ */
+
+import * as THREE from 'three';
+import {
+  BIOME,
+  BIOME_INFO,
+  HEX_DIRS,
+  HEX_RADIUS,
+  hexToWorld,
+  worldToHex,
+  hexDist,
+  hexKey,
+} from './hex.js';
+
+const ROLE_HAT_COLORS = {
+  harvest:  0x8bc962,
+  build:    0xd8b16a,
+  garrison: 0xe6534f,
+  scholar:  0x5ecfd4,
+};
+
+function makeHexPrismGeo(radius, height) {
+  const g = new THREE.CylinderGeometry(radius, radius, height, 6);
+  g.rotateY(Math.PI / 6); // Align flat-top hexes with hexToWorld
+  return g;
+}
+
+function makeHexOutlineGeo(radius) {
+  const pts = [];
+  for (let i = 0; i <= 6; i++) {
+    const a = (i * Math.PI) / 3;
+    pts.push(new THREE.Vector3(Math.cos(a) * radius, 0, Math.sin(a) * radius));
+  }
+  return new THREE.BufferGeometry().setFromPoints(pts);
+}
+
+function makeRingGeo(innerR, outerR, segs = 36) {
+  const g = new THREE.RingGeometry(innerR, outerR, segs);
+  g.rotateX(-Math.PI / 2);
+  return g;
+}
+
+// Angle in XZ plane from center (0,0) toward HEX_DIRS[dirIdx]
+const DIR_ANGLES = HEX_DIRS.map((d) => {
+  const wp = hexToWorld(d.q, d.r, 1);
+  return Math.atan2(wp.z, wp.x);
+});
+
+export class GuanScene {
+  constructor(canvas, calloutLayer) {
+    this.canvas = canvas;
+    this.calloutLayer = calloutLayer;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setClearColor(0x161513, 1);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+
+    // Rotatable isometric orthographic camera aligned symmetrically to flat-top hexes
+    this.frustumSize = 20;
+    this.targetFrustumSize = 20;
+    this.camTarget = new THREE.Vector3(0, 0, 0);
+    this.camGoal = new THREE.Vector3(0, 0, 0);
+    this.camYaw = Math.PI / 2;
+    this.camYawGoal = Math.PI / 2;
+
+    const aspect = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+    this.camera = new THREE.OrthographicCamera(
+      (-this.frustumSize * aspect) / 2,
+      (this.frustumSize * aspect) / 2,
+      this.frustumSize / 2,
+      -this.frustumSize / 2,
+      -80,
+      160
+    );
+    this.updateCameraTransform();
+
+    this.raycaster = new THREE.Raycaster();
+    this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+    // Warm mineral lighting
+    const hemi = new THREE.HemisphereLight(0xfff5e4, 0x262320, 0.94);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.05);
+    sun.position.set(18, 32, 14);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.camera.near = 2;
+    sun.shadow.camera.far = 90;
+    const d = 26;
+    sun.shadow.camera.left = -d;
+    sun.shadow.camera.right = d;
+    sun.shadow.camera.top = d;
+    sun.shadow.camera.bottom = -d;
+    sun.shadow.bias = -0.0008;
+    this.scene.add(sun);
+
+    const rim = new THREE.DirectionalLight(0x6da6b8, 0.35);
+    rim.position.set(-20, 14, -18);
+    this.scene.add(rim);
+
+    // Shared geometries
+    this.geo = {
+      hexRoad:         makeHexPrismGeo(HEX_RADIUS * 0.955, 0.20),
+      hexPasture:      makeHexPrismGeo(HEX_RADIUS * 0.955, 0.22),
+      hexWater:        makeHexPrismGeo(HEX_RADIUS * 0.955, 0.14),
+      hexRidge:        makeHexPrismGeo(HEX_RADIUS * 0.955, 0.42),
+      hexHamlet:       makeHexPrismGeo(HEX_RADIUS * 0.955, 0.26),
+      hexGhost:        makeHexPrismGeo(HEX_RADIUS * 0.935, 0.18),
+      hexOutline:      makeHexOutlineGeo(HEX_RADIUS * 0.96),
+      hexOutlineSmall: makeHexOutlineGeo(HEX_RADIUS * 0.80),
+      box:  new THREE.BoxGeometry(1, 1, 1),
+      cone: new THREE.ConeGeometry(0.5, 1, 4),
+      cyl6: new THREE.CylinderGeometry(0.5, 0.5, 1, 6),
+      beam: new THREE.CylinderGeometry(0.36, 0.48, 4.0, 8, 1, true),
+    };
+
+    // Shared materials
+    this.mats = {
+      [BIOME.ROAD]:     new THREE.MeshLambertMaterial({ color: BIOME_INFO[BIOME.ROAD].topHex }),
+      [BIOME.PASTURE]:  new THREE.MeshLambertMaterial({ color: BIOME_INFO[BIOME.PASTURE].topHex }),
+      pastureIrrigated: new THREE.MeshLambertMaterial({ color: 0x90c65d }),
+      [BIOME.WATER]:    new THREE.MeshLambertMaterial({ color: BIOME_INFO[BIOME.WATER].topHex }),
+      waterBank:        new THREE.MeshLambertMaterial({ color: 0x2c6369 }),
+      waterFlow:        new THREE.MeshBasicMaterial({ color: 0x76ced6, transparent: true, opacity: 0.42 }),
+      [BIOME.RIDGE]:    new THREE.MeshLambertMaterial({ color: BIOME_INFO[BIOME.RIDGE].topHex }),
+      [BIOME.HAMLET]:   new THREE.MeshLambertMaterial({ color: BIOME_INFO[BIOME.HAMLET].topHex }),
+      blueprintFloor:   new THREE.MeshBasicMaterial({ color: 0x262420, transparent: true, opacity: 0.72 }),
+      razed:            new THREE.MeshLambertMaterial({ color: 0x3b3330 }),
+      darkRoof:         new THREE.MeshLambertMaterial({ color: 0x2d323a }),
+      wood:             new THREE.MeshLambertMaterial({ color: 0x96633d }),
+      woodDark:         new THREE.MeshLambertMaterial({ color: 0x674228 }),
+      gold:             new THREE.MeshLambertMaterial({ color: 0xefd06b }),
+      stoneBlock:       new THREE.MeshLambertMaterial({ color: 0x9aa4b0 }),
+      towerStone:       new THREE.MeshLambertMaterial({ color: 0x56606d }),
+      beaconLit:        new THREE.MeshBasicMaterial({ color: 0xffbf57 }),
+      beaconOff:        new THREE.MeshLambertMaterial({ color: 0x3a3f46 }),
+      ivory:            new THREE.MeshLambertMaterial({ color: 0xf4f1e8 }),
+      pikeShaft:        new THREE.MeshLambertMaterial({ color: 0x6b4528 }),
+      pikeBlade:        new THREE.MeshBasicMaterial({ color: 0xdfe7f0 }),
+      boatHull:         new THREE.MeshLambertMaterial({ color: 0x724729 }),
+      boatSail:         new THREE.MeshLambertMaterial({ color: 0xf0e4c8 }),
+      scaffold:         new THREE.MeshBasicMaterial({ color: 0xe6c873, transparent: true, opacity: 0.65 }),
+      wraithSteed:      new THREE.MeshLambertMaterial({ color: 0x1a1e26, transparent: true, opacity: 0.78 }),
+      wraithCloak:      new THREE.MeshLambertMaterial({ color: 0x101218, transparent: true, opacity: 0.88 }),
+      wraithGlow:       new THREE.MeshBasicMaterial({ color: 0xff3d57 }),
+      wraithMist:       new THREE.MeshBasicMaterial({ color: 0x6c8ca0, transparent: true, opacity: 0.42 }),
+      wraithAura:       new THREE.MeshBasicMaterial({ color: 0x8a2840, transparent: true, opacity: 0.30 }),
+      arrowPlayer:      new THREE.MeshBasicMaterial({ color: 0xfff0b3 }),
+      arrowEnemy:       new THREE.MeshBasicMaterial({ color: 0xff4567 }),
+      steleBody:        new THREE.MeshLambertMaterial({ color: 0x2a3338 }),
+    };
+
+    // Scene groups
+    this.steppeGroup = new THREE.Group();
+    this.tileGroup = new THREE.Group();
+    this.steleGroup = new THREE.Group();
+    this.entityGroup = new THREE.Group();
+    this.boatGroup = new THREE.Group();
+    this.raidRouteGroup = new THREE.Group();
+    this.arrowGroup = new THREE.Group();
+    this.previewGroup = new THREE.Group();
+    this.fxGroup = new THREE.Group();
+    this.scene.add(
+      this.steppeGroup,
+      this.tileGroup,
+      this.steleGroup,
+      this.boatGroup,
+      this.raidRouteGroup,
+      this.entityGroup,
+      this.arrowGroup,
+      this.previewGroup,
+      this.fxGroup
+    );
+
+    // Pools / Maps
+    this.tileMeshes = new Map();
+    this.steleMeshes = new Map();
+    this.villagerMeshes = new Map();
+    this.raiderMeshes = new Map();
+    this.boatMeshes = new Map();
+    this.arrowMeshes = [];
+    this.particles = [];
+    this.callouts = [];
+    this.previewBadges = [];
+    this.lastMapVersion = -1;
+    this.lastRaidRouteVersion = -1;
+    this.animClock = 0;
+
+    // Raid direction compass beacon
+    this.raidBeacon = this.createRaidBeacon();
+    this.scene.add(this.raidBeacon);
+
+    this.buildSteppeBackdrop();
+    this.resize();
+  }
+
+  buildSteppeBackdrop() {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(140, 140),
+      new THREE.MeshLambertMaterial({ color: 0x181714 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.02;
+    ground.receiveShadow = true;
+    this.steppeGroup.add(ground);
+
+    const linePts = [];
+    const r = HEX_RADIUS * 0.96;
+    for (let q = -14; q <= 14; q++) {
+      for (let rr = -14; rr <= 14; rr++) {
+        if (hexDist(0, 0, q, rr) > 14) continue;
+        const wp = hexToWorld(q, rr);
+        for (let i = 0; i < 6; i++) {
+          const a1 = (i * Math.PI) / 3;
+          const a2 = ((i + 1) * Math.PI) / 3;
+          linePts.push(
+            wp.x + Math.cos(a1) * r, 0.005, wp.z + Math.sin(a1) * r,
+            wp.x + Math.cos(a2) * r, 0.005, wp.z + Math.sin(a2) * r
+          );
+        }
+      }
+    }
+    const gridGeo = new THREE.BufferGeometry();
+    gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(linePts, 3));
+    const gridMat = new THREE.LineBasicMaterial({
+      color: 0x3b372f,
+      transparent: true,
+      opacity: 0.28,
+    });
+    this.steppeGroup.add(new THREE.LineSegments(gridGeo, gridMat));
+  }
+
+  createRaidBeacon() {
+    const g = new THREE.Group();
+    const chevronShape = new THREE.Shape();
+    chevronShape.moveTo(0, 1.1);
+    chevronShape.lineTo(0.95, -0.7);
+    chevronShape.lineTo(0, -0.25);
+    chevronShape.lineTo(-0.95, -0.7);
+    chevronShape.closePath();
+    const geom = new THREE.ShapeGeometry(chevronShape);
+    geom.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(
+      geom,
+      new THREE.MeshBasicMaterial({
+        color: 0xe64553,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    g.add(mesh);
+    g.visible = false;
+    return g;
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.updateCameraFrustum();
+  }
+
+  updateCameraFrustum() {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    const aspect = w / Math.max(1, h);
+    this.camera.left = (-this.frustumSize * aspect) / 2;
+    this.camera.right = (this.frustumSize * aspect) / 2;
+    this.camera.top = this.frustumSize / 2;
+    this.camera.bottom = -this.frustumSize / 2;
+    this.camera.updateProjectionMatrix();
+  }
+
+  updateCameraTransform() {
+    const horizDist = 42.0; // ~44° elevation keeps all 6 hex rotations crisp & evenly spaced
+    const height = 40.5;
+    this.camera.position.set(
+      this.camTarget.x + Math.cos(this.camYaw) * horizDist,
+      height,
+      this.camTarget.z + Math.sin(this.camYaw) * horizDist
+    );
+    this.camera.lookAt(this.camTarget);
+  }
+
+  rotateCameraStep(dir = 1) {
+    // 60° hex-aligned rotation steps
+    this.camYawGoal += dir * (Math.PI / 3);
+  }
+
+  orbitCameraByRadians(deltaRad) {
+    this.camYawGoal += deltaRad;
+  }
+
+  panByScreenDelta(dxPx, dyPx) {
+    const h = Math.max(1, this.canvas.clientHeight);
+    const unitsPerPx = this.frustumSize / h;
+    // Derive exact screen-Right and screen-Down ground vectors from current camera yaw
+    const rightX = Math.sin(this.camYaw);
+    const rightZ = -Math.cos(this.camYaw);
+    const downX = Math.cos(this.camYaw);
+    const downZ = Math.sin(this.camYaw);
+
+    const moveRight = -dxPx * unitsPerPx;
+    const moveDown = -dyPx * unitsPerPx * 1.48;
+
+    this.camGoal.x = THREE.MathUtils.clamp(this.camGoal.x + moveRight * rightX + moveDown * downX, -18, 18);
+    this.camGoal.z = THREE.MathUtils.clamp(this.camGoal.z + moveRight * rightZ + moveDown * downZ, -18, 18);
+  }
+
+  panByKeys(rx, ry, dt) {
+    if (rx === 0 && ry === 0) return;
+    const speed = this.frustumSize * 0.72 * dt;
+    const rightX = Math.sin(this.camYaw);
+    const rightZ = -Math.cos(this.camYaw);
+    const downX = Math.cos(this.camYaw);
+    const downZ = Math.sin(this.camYaw);
+    this.camGoal.x = THREE.MathUtils.clamp(this.camGoal.x + (rx * rightX + ry * downX) * speed, -18, 18);
+    this.camGoal.z = THREE.MathUtils.clamp(this.camGoal.z + (rx * rightZ + ry * downZ) * speed, -18, 18);
+  }
+
+  zoomBy(factor) {
+    this.targetFrustumSize = THREE.MathUtils.clamp(this.targetFrustumSize * factor, 10.5, 34);
+  }
+
+  centerCamera() {
+    this.camGoal.set(0, 0, 0);
+    this.targetFrustumSize = 20;
+    this.camYawGoal = Math.PI / 2;
+  }
+
+  screenToHex(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera({ x: ndcX, y: ndcY }, this.camera);
+    const hit = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+      return worldToHex(hit.x, hit.z);
+    }
+    return null;
+  }
+
+  worldToScreen(x, y, z) {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    return {
+      x: (v.x * 0.5 + 0.5) * w,
+      y: (-v.y * 0.5 + 0.5) * h,
+    };
+  }
+
+  syncTiles(sim) {
+    if (this.lastMapVersion === sim.mapVersion) {
+      this.animateTiles(sim);
+      return;
+    }
+    this.lastMapVersion = sim.mapVersion;
+
+    while (this.tileGroup.children.length > 0) {
+      this.tileGroup.remove(this.tileGroup.children[0]);
+    }
+    this.tileMeshes.clear();
+
+    for (const [key, tile] of sim.tiles.entries()) {
+      const f = sim.features.get(key) || {};
+      const g = this.buildTileMesh(tile, f, sim.tiles, sim.priorityTowers.has(key));
+      const wp = hexToWorld(tile.q, tile.r);
+      g.position.set(wp.x, 0, wp.z);
+      this.tileGroup.add(g);
+      this.tileMeshes.set(key, g);
+    }
+  }
+
+  buildTileMesh(tile, f, tileMap, isPriorityTower = false) {
+    const g = new THREE.Group();
+    g.userData = { tileKey: tile.key };
+
+    // Staked land blueprint (Water always starts built so no builder floats on water!)
+    if (!tile.built) {
+      const base = new THREE.Mesh(
+        this.geo.hexWater,
+        new THREE.MeshBasicMaterial({
+          color: BIOME_INFO[tile.biome].topHex,
+          transparent: true,
+          opacity: 0.32,
+        })
+      );
+      base.position.y = 0.06;
+      g.add(base);
+
+      const outline = new THREE.Line(
+        this.geo.hexOutline,
+        new THREE.LineBasicMaterial({ color: BIOME_INFO[tile.biome].topHex })
+      );
+      outline.position.y = 0.14;
+      g.add(outline);
+
+      const inner = new THREE.Line(
+        this.geo.hexOutlineSmall,
+        new THREE.LineBasicMaterial({ color: 0xf4dfa2, transparent: true, opacity: 0.72 })
+      );
+      inner.position.y = 0.15;
+      g.add(inner);
+
+      const prog = new THREE.Mesh(
+        this.geo.box,
+        new THREE.MeshBasicMaterial({ color: BIOME_INFO[tile.biome].topHex })
+      );
+      prog.scale.set(0.32, 0.05, 0.32);
+      prog.position.y = 0.15;
+      g.userData.progBar = prog;
+      g.add(prog);
+      return g;
+    }
+
+    let baseGeo = this.geo.hexRoad;
+    let baseH = 0.20;
+    let mat = this.mats[tile.biome];
+
+    if (tile.biome === BIOME.PASTURE) {
+      baseGeo = this.geo.hexPasture;
+      baseH = 0.22;
+      if (f.irrigated) mat = this.mats.pastureIrrigated;
+    } else if (tile.biome === BIOME.WATER) {
+      baseGeo = this.geo.hexWater;
+      baseH = 0.14;
+    } else if (tile.biome === BIOME.RIDGE) {
+      baseGeo = this.geo.hexRidge;
+      baseH = 0.42;
+    } else if (tile.biome === BIOME.HAMLET) {
+      baseGeo = this.geo.hexHamlet;
+      baseH = 0.26;
+    }
+
+    if (tile.destroyed) {
+      mat = this.mats.razed;
+    }
+
+    const base = new THREE.Mesh(baseGeo, mat);
+    base.position.y = baseH * 0.5;
+    base.receiveShadow = true;
+    base.castShadow = true;
+    g.add(base);
+    g.userData.baseMesh = base;
+
+    const hpBar = new THREE.Mesh(
+      this.geo.box,
+      new THREE.MeshBasicMaterial({ color: tile.destroyed ? 0xf2c95c : 0xe64848 })
+    );
+    hpBar.scale.set(0.85, 0.06, 0.1);
+    hpBar.position.set(0, baseH + 0.18, 0);
+    hpBar.visible = false;
+    g.userData.hpBar = hpBar;
+    g.add(hpBar);
+
+    if (tile.destroyed) {
+      for (let i = 0; i < 3; i++) {
+        const r = new THREE.Mesh(this.geo.box, this.mats.stoneBlock);
+        r.scale.set(0.22, 0.14, 0.22);
+        r.position.set((i - 1) * 0.26, baseH + 0.06, (i % 2 - 0.5) * 0.2);
+        r.rotation.y = i * 0.8;
+        g.add(r);
+      }
+      const repairOutline = new THREE.Line(
+        this.geo.hexOutlineSmall,
+        new THREE.LineBasicMaterial({ color: 0xe8be64, transparent: true, opacity: 0.45 })
+      );
+      repairOutline.position.y = baseH + 0.04;
+      g.userData.repairOutline = repairOutline;
+      g.add(repairOutline);
+      return g;
+    }
+
+    if (tile.biome === BIOME.ROAD) {
+      const paver = new THREE.Mesh(this.geo.box, new THREE.MeshLambertMaterial({ color: 0xcab082 }));
+      paver.scale.set(0.36, 0.04, 0.36);
+      paver.position.y = baseH + 0.01;
+      paver.rotation.y = Math.PI / 4;
+      g.add(paver);
+    }
+
+    if (tile.biome === BIOME.WATER) {
+      this.buildDynamicWaterDetails(g, tile, tileMap, baseH);
+    }
+
+    if (tile.biome === BIOME.PASTURE) {
+      if (f.granary) {
+        const plinth = new THREE.Mesh(this.geo.box, this.mats.wood);
+        plinth.scale.set(0.64, 0.34, 0.64);
+        plinth.rotation.y = Math.PI / 4;
+        plinth.position.y = baseH + 0.17;
+        plinth.castShadow = true;
+        g.add(plinth);
+
+        const roof1 = new THREE.Mesh(this.geo.cone, this.mats.darkRoof);
+        roof1.scale.set(1.06, 0.30, 1.06);
+        roof1.position.y = baseH + 0.45;
+        roof1.castShadow = true;
+        g.add(roof1);
+
+        const finial = new THREE.Mesh(this.geo.box, this.mats.gold);
+        finial.scale.set(0.11, 0.11, 0.11);
+        finial.rotation.y = Math.PI / 4;
+        finial.position.y = baseH + 0.62;
+        g.add(finial);
+      } else {
+        const tuftMat = f.irrigated ? this.mats.gold : new THREE.MeshLambertMaterial({ color: 0x9ec46a });
+        const offsets = [[-0.28, -0.2], [0.25, -0.22], [-0.22, 0.24], [0.28, 0.2]];
+        for (const [ox, oz] of offsets) {
+          const tuft = new THREE.Mesh(this.geo.box, tuftMat);
+          tuft.scale.set(0.16, f.irrigated ? 0.2 : 0.12, 0.16);
+          tuft.position.set(ox, baseH + (f.irrigated ? 0.1 : 0.06), oz);
+          g.add(tuft);
+        }
+      }
+    }
+
+    if (tile.biome === BIOME.HAMLET) {
+      const body = new THREE.Mesh(this.geo.box, this.mats.ivory);
+      body.scale.set(f.courtyard ? 0.68 : 0.54, 0.30, f.courtyard ? 0.68 : 0.54);
+      body.rotation.y = Math.PI / 4;
+      body.position.y = baseH + 0.15;
+      body.castShadow = true;
+      g.add(body);
+
+      const roof = new THREE.Mesh(this.geo.cone, this.mats.darkRoof);
+      roof.scale.set(f.courtyard ? 1.08 : 0.88, 0.28, f.courtyard ? 1.08 : 0.88);
+      roof.position.y = baseH + 0.42;
+      roof.castShadow = true;
+      g.add(roof);
+
+      if (f.courtyard) {
+        const lantern = new THREE.Mesh(this.geo.box, this.mats.beaconLit);
+        lantern.scale.set(0.11, 0.11, 0.11);
+        lantern.position.set(0, baseH + 0.58, 0);
+        g.add(lantern);
+      }
+    }
+
+    if (tile.biome === BIOME.RIDGE) {
+      if (f.watchtower) {
+        this.buildSleekWatchtower(g, baseH, f.fortified, isPriorityTower);
+      } else {
+        const wall = new THREE.Mesh(this.geo.box, this.mats.towerStone);
+        wall.scale.set(0.74, 0.24, 0.30);
+        wall.position.set(0, baseH + 0.12, -0.14);
+        wall.castShadow = true;
+        g.add(wall);
+
+        const block1 = new THREE.Mesh(this.geo.box, this.mats.stoneBlock);
+        block1.scale.set(0.22, 0.16, 0.22);
+        block1.position.set(-0.22, baseH + 0.08, 0.26);
+        g.add(block1);
+
+        const block2 = new THREE.Mesh(this.geo.box, this.mats.stoneBlock);
+        block2.scale.set(0.18, 0.14, 0.18);
+        block2.position.set(0.2, baseH + 0.07, 0.24);
+        g.add(block2);
+      }
+    }
+
+    return g;
+  }
+
+  /**
+   * Sleeker, finely proportioned frontier Watchtower (no chunky cube minaret!).
+   */
+  buildSleekWatchtower(g, baseH, fortified, isPriority = false) {
+    const shaftH = fortified ? 0.74 : 0.56;
+    const shaftW = fortified ? 0.44 : 0.38;
+
+    if (isPriority) {
+      const halo = new THREE.Mesh(
+        makeRingGeo(0.72, 0.88, 6),
+        new THREE.MeshBasicMaterial({ color: 0xf5d472, transparent: true, opacity: 0.85 })
+      );
+      halo.rotation.y = Math.PI / 6;
+      halo.position.y = baseH + 0.03;
+      g.add(halo);
+    }
+
+    // Slight stepped plinth (angled 45° so two sunlit faces always show)
+    const plinth = new THREE.Mesh(this.geo.box, this.mats.towerStone);
+    plinth.scale.set(shaftW + 0.14, 0.12, shaftW + 0.14);
+    plinth.rotation.y = Math.PI / 4;
+    plinth.position.y = baseH + 0.06;
+    plinth.castShadow = true;
+    g.add(plinth);
+
+    // Slender stone tower shaft
+    const shaft = new THREE.Mesh(this.geo.box, this.mats.towerStone);
+    shaft.scale.set(shaftW, shaftH, shaftW);
+    shaft.rotation.y = Math.PI / 4;
+    shaft.position.y = baseH + 0.12 + shaftH * 0.5;
+    shaft.castShadow = true;
+    g.add(shaft);
+
+    // Slim wooden parapet deck
+    const deckY = baseH + 0.12 + shaftH;
+    const deck = new THREE.Mesh(this.geo.box, this.mats.darkRoof);
+    deck.scale.set(shaftW + 0.18, 0.08, shaftW + 0.18);
+    deck.rotation.y = Math.PI / 4;
+    deck.position.y = deckY + 0.03;
+    deck.castShadow = true;
+    g.add(deck);
+
+    // Subtle peaked frontier eave for Fortified towers
+    if (fortified) {
+      const eave = new THREE.Mesh(this.geo.cone, this.mats.darkRoof);
+      eave.scale.set(0.82, 0.20, 0.82);
+      eave.position.y = deckY + 0.24;
+      g.add(eave);
+    }
+
+    // Small refined beacon ember (lights up bright amber when manned!)
+    const brazier = new THREE.Mesh(this.geo.box, this.mats.beaconOff);
+    brazier.scale.set(0.11, 0.11, 0.11);
+    brazier.rotation.y = Math.PI / 4;
+    brazier.position.y = deckY + (fortified ? 0.36 : 0.13);
+    g.userData.brazier = brazier;
+    g.add(brazier);
+  }
+
+  /**
+   * Dynamically connects adjacent Water hexes into continuous winding canals/rivers,
+   * frames land banks with subtle stone curbs, and aligns wooden bridges directly between
+   * land banks rather than placing a fixed plank!
+   */
+  buildDynamicWaterDetails(g, tile, tileMap, baseH) {
+    const waterDirs = [];
+    const landDirs = [];
+
+    for (let d = 0; d < 6; d++) {
+      const n = HEX_DIRS[d];
+      const nt = tileMap.get(hexKey(tile.q + n.q, tile.r + n.r));
+      if (nt && nt.built && !nt.destroyed) {
+        if (nt.biome === BIOME.WATER) waterDirs.push(d);
+        else landDirs.push(d);
+      }
+    }
+
+    // 1. Seamless turquoise river connectors flowing across edges to adjacent Water hexes
+    const ripples = [];
+    for (const d of waterDirs) {
+      const ang = DIR_ANGLES[d];
+      const arm = new THREE.Mesh(this.geo.box, this.mats[BIOME.WATER]);
+      arm.scale.set(0.92, baseH, 0.72);
+      arm.position.set(Math.cos(ang) * 0.46, baseH * 0.5, Math.sin(ang) * 0.46);
+      arm.rotation.y = -ang;
+      arm.receiveShadow = true;
+      g.add(arm);
+
+      const flow = new THREE.Mesh(this.geo.box, this.mats.waterFlow);
+      flow.scale.set(0.46, 0.02, 0.10);
+      flow.position.set(Math.cos(ang) * 0.42, baseH + 0.015, Math.sin(ang) * 0.42);
+      flow.rotation.y = -ang;
+      flow.userData = { baseDist: 0.42, ang };
+      ripples.push(flow);
+      g.add(flow);
+    }
+
+    // If isolated pond/spring, add a gentle center shimmer
+    if (waterDirs.length === 0) {
+      const ripple = new THREE.Mesh(this.geo.box, this.mats.waterFlow);
+      ripple.scale.set(0.48, 0.02, 0.12);
+      ripple.position.y = baseH + 0.015;
+      ripples.push(ripple);
+      g.add(ripple);
+    }
+    g.userData.ripples = ripples;
+
+    // 2. Subtle carved canal embankments along edges touching non-water land
+    for (const d of landDirs) {
+      const ang = DIR_ANGLES[d];
+      const edgeDist = HEX_RADIUS * 0.80;
+      const curb = new THREE.Mesh(this.geo.box, this.mats.waterBank);
+      curb.scale.set(0.09, 0.06, 0.82);
+      curb.position.set(Math.cos(ang) * edgeDist, baseH + 0.02, Math.sin(ang) * edgeDist);
+      curb.rotation.y = -ang;
+      g.add(curb);
+    }
+
+    // 3. Smart bank-to-bank timber bridge:
+    //    - Prefer an opposing land pair (d and d+3) -> clean straight bridge spanning across the river!
+    //    - Otherwise if land sits at an obtuse angle (d and d+2) across a river bend -> angled pier bridge!
+    const landSet = new Set(landDirs);
+    let straightDir = -1;
+    for (const d of landDirs) {
+      if (landSet.has((d + 3) % 6)) {
+        straightDir = d;
+        break;
+      }
+    }
+
+    if (straightDir !== -1) {
+      const ang = DIR_ANGLES[straightDir];
+      const bridge = new THREE.Group();
+      bridge.rotation.y = -ang;
+
+      const deck = new THREE.Mesh(this.geo.box, this.mats.wood);
+      deck.scale.set(1.58, 0.06, 0.28);
+      deck.position.y = baseH + 0.055;
+      deck.castShadow = true;
+      bridge.add(deck);
+
+      // Subtle side timber rails
+      for (const rz of [-0.13, 0.13]) {
+        const rail = new THREE.Mesh(this.geo.box, this.mats.woodDark);
+        rail.scale.set(1.52, 0.05, 0.035);
+        rail.position.set(0, baseH + 0.095, rz);
+        bridge.add(rail);
+      }
+      g.add(bridge);
+    } else if (landDirs.length >= 2 && waterDirs.length >= 1) {
+      // Check for an obtuse land pair (distance 2 around the hex) to form a neat 120° bent footbridge
+      let pair = null;
+      for (const d of landDirs) {
+        if (landSet.has((d + 2) % 6)) {
+          pair = [d, (d + 2) % 6];
+          break;
+        }
+      }
+      if (pair) {
+        const pier = new THREE.Mesh(this.geo.box, this.mats.woodDark);
+        pier.scale.set(0.28, 0.08, 0.28);
+        pier.position.y = baseH + 0.04;
+        g.add(pier);
+
+        for (const d of pair) {
+          const ang = DIR_ANGLES[d];
+          const span = new THREE.Mesh(this.geo.box, this.mats.wood);
+          span.scale.set(0.84, 0.055, 0.24);
+          span.position.set(Math.cos(ang) * 0.42, baseH + 0.055, Math.sin(ang) * 0.42);
+          span.rotation.y = -ang;
+          span.castShadow = true;
+          g.add(span);
+        }
+      }
+    }
+  }
+
+  animateTiles(sim) {
+    this.animClock += 0.03;
+    for (const [key, g] of this.tileMeshes.entries()) {
+      const tile = sim.tiles.get(key);
+      if (!tile) continue;
+
+      // Crisp spring pop-in animation when new land is staked
+      const age = sim.time - tile.placedAt;
+      if (age >= 0 && age < 0.28) {
+        const t = age / 0.28;
+        const s = 0.35 + 0.65 * Math.min(1, t * 1.15);
+        g.scale.set(1, s, 1);
+      } else if (g.scale.y !== 1) {
+        g.scale.set(1, 1, 1);
+      }
+
+      if (!tile.built && g.userData.progBar) {
+        const p = Math.max(0.05, tile.buildProgress / 100);
+        g.userData.progBar.scale.y = p * 0.55;
+        g.userData.progBar.position.y = 0.14 + p * 0.275;
+      }
+
+      if (g.userData.repairOutline) {
+        const isPrio = sim.priorityRepairKey === tile.key;
+        g.userData.repairOutline.material.opacity = isPrio
+          ? 0.65 + Math.sin(this.animClock * 4) * 0.3
+          : tile.hp > 2
+            ? 0.75
+            : 0.28;
+      }
+
+      if (g.userData.brazier) {
+        const manned = tile.occupants.length > 0;
+        g.userData.brazier.material = manned ? this.mats.beaconLit : this.mats.beaconOff;
+        if (manned) {
+          const s = 0.115 + Math.sin(this.animClock * 3.5 + tile.q) * 0.018;
+          g.userData.brazier.scale.set(s, s * 1.15, s);
+        } else {
+          g.userData.brazier.scale.set(0.10, 0.10, 0.10);
+        }
+      }
+
+      if (g.userData.ripples) {
+        for (const r of g.userData.ripples) {
+          if (r.userData && r.userData.ang !== undefined) {
+            const slide = Math.sin(this.animClock * 1.4 + tile.q + tile.r) * 0.12;
+            const d = r.userData.baseDist + slide;
+            r.position.x = Math.cos(r.userData.ang) * d;
+            r.position.z = Math.sin(r.userData.ang) * d;
+          } else {
+            r.position.x = Math.sin(this.animClock + tile.q * 0.9 + tile.r) * 0.14;
+          }
+        }
+      }
+
+      if (g.userData.hpBar) {
+        // Show golden rebuild bar on razed tiles being repaired, or red damage bar on injured tiles
+        const rebuildingRazed = tile.destroyed && tile.hp > 2;
+        const damagedBuilt = tile.built && !tile.destroyed && tile.hp < tile.maxHp * 0.96;
+        g.userData.hpBar.visible = rebuildingRazed || damagedBuilt;
+        if (rebuildingRazed) {
+          const pct = Math.min(1, tile.hp / (tile.maxHp * 0.65));
+          g.userData.hpBar.scale.x = Math.max(0.08, pct * 0.85);
+        } else if (damagedBuilt) {
+          g.userData.hpBar.scale.x = Math.max(0.06, (tile.hp / tile.maxHp) * 0.85);
+        }
+      }
+    }
+  }
+
+  syncSteles(sim, t) {
+    for (const stele of sim.steles) {
+      let g = this.steleMeshes.get(stele.key);
+      if (!g) {
+        g = new THREE.Group();
+        const wp = hexToWorld(stele.q, stele.r);
+        g.position.set(wp.x, 0, wp.z);
+
+        const base = new THREE.Mesh(this.geo.hexHamlet, this.mats.steleBody);
+        base.position.y = 0.13;
+        g.add(base);
+
+        const pillar = new THREE.Mesh(this.geo.box, this.mats.steleBody);
+        pillar.scale.set(0.40, 1.8, 0.24);
+        pillar.position.y = 1.05;
+        pillar.castShadow = true;
+        g.add(pillar);
+
+        const seal = new THREE.Mesh(
+          this.geo.box,
+          new THREE.MeshBasicMaterial({ color: stele.color })
+        );
+        seal.scale.set(0.22, 0.22, 0.22);
+        seal.position.y = 2.25;
+        g.userData.seal = seal;
+        g.add(seal);
+
+        const beam = new THREE.Mesh(
+          this.geo.beam,
+          new THREE.MeshBasicMaterial({
+            color: stele.color,
+            transparent: true,
+            opacity: 0.11,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        beam.position.y = 2.3;
+        g.userData.beam = beam;
+        g.add(beam);
+
+        const ring = new THREE.Mesh(
+          makeRingGeo(0.74, 0.90, 24),
+          new THREE.MeshBasicMaterial({
+            color: stele.color,
+            transparent: true,
+            opacity: 0.25,
+          })
+        );
+        ring.position.y = 0.28;
+        g.userData.ring = ring;
+        g.add(ring);
+
+        this.steleGroup.add(g);
+        this.steleMeshes.set(stele.key, g);
+      }
+
+      g.userData.seal.rotation.y = t * 1.4;
+      g.userData.seal.position.y = 2.25 + Math.sin(t * 2.5 + stele.q) * 0.09;
+      if (stele.completed) {
+        g.userData.beam.material.opacity = 0.24;
+        g.userData.ring.material.opacity = 0.85;
+      } else if (stele.connected) {
+        g.userData.beam.material.opacity = 0.16 + (stele.progress / 100) * 0.14;
+        g.userData.ring.material.opacity = 0.45 + Math.sin(t * 4) * 0.2;
+      } else {
+        g.userData.beam.material.opacity = 0.075;
+        g.userData.ring.material.opacity = 0.18;
+      }
+    }
+  }
+
+  syncVillagers(sim) {
+    const alive = new Set();
+    for (const v of sim.villagers) {
+      alive.add(v.id);
+      let g = this.villagerMeshes.get(v.id);
+      if (!g) {
+        g = new THREE.Group();
+        const body = new THREE.Mesh(this.geo.box, this.mats.ivory);
+        body.scale.set(0.18, 0.38, 0.18);
+        body.position.y = 0.19;
+        body.castShadow = true;
+        g.add(body);
+
+        const hatMat = new THREE.MeshLambertMaterial({ color: ROLE_HAT_COLORS[v.role] });
+        const hat = new THREE.Mesh(this.geo.cone, hatMat);
+        hat.scale.set(0.36, 0.14, 0.36);
+        hat.position.y = 0.43;
+        g.userData.hat = hat;
+        g.add(hat);
+
+        const carry = new THREE.Mesh(this.geo.box, this.mats.gold);
+        carry.scale.set(0.16, 0.16, 0.16);
+        carry.position.set(0, 0.56, 0);
+        carry.visible = false;
+        g.userData.carry = carry;
+        g.add(carry);
+
+        // Frontier Pikeman halberd (shown whenever worker is a non-tower Garrison Pikeman!)
+        const pikeGroup = new THREE.Group();
+        const shaft = new THREE.Mesh(this.geo.box, this.mats.pikeShaft);
+        shaft.scale.set(0.04, 0.88, 0.04);
+        shaft.position.set(0.14, 0.44, 0.04);
+        pikeGroup.add(shaft);
+        const blade = new THREE.Mesh(this.geo.cone, this.mats.pikeBlade);
+        blade.scale.set(0.11, 0.24, 0.11);
+        blade.position.set(0.14, 0.96, 0.04);
+        pikeGroup.add(blade);
+        pikeGroup.visible = false;
+        g.userData.pike = pikeGroup;
+        g.add(pikeGroup);
+
+        // Villager HP bar (visible when injured in combat)
+        const vhp = new THREE.Mesh(this.geo.box, new THREE.MeshBasicMaterial({ color: 0x8de870 }));
+        vhp.scale.set(0.36, 0.04, 0.05);
+        vhp.position.set(0, 0.78, 0);
+        vhp.visible = false;
+        g.userData.hp = vhp;
+        g.add(vhp);
+
+        this.entityGroup.add(g);
+        this.villagerMeshes.set(v.id, g);
+      }
+
+      let baseY = 0.24;
+      if (v.state === 'garrisoned' && v.garrisonKey) {
+        const f = sim.features.get(v.garrisonKey);
+        baseY = f?.fortified ? 1.30 : 1.12;
+      } else {
+        const t = sim.tiles.get(hexKey(v.q, v.r));
+        if (t && !t.destroyed && t.biome === BIOME.RIDGE) baseY = 0.44;
+        else if (t && !t.destroyed && t.biome === BIOME.WATER) baseY = 0.18;
+      }
+      const bob = v.state === 'moving' ? Math.abs(Math.sin(v.bobPhase)) * 0.07 : 0;
+      g.position.set(v.x, baseY + bob, v.z);
+      g.rotation.y = v.facing || 0;
+
+      g.userData.hat.material.color.setHex(ROLE_HAT_COLORS[v.role] || 0xffffff);
+
+      // Show Pike on Garrison Pikemen and lunge forward when fighting!
+      g.userData.pike.visible = Boolean(v.isPikeman);
+      if (v.isPikeman) {
+        const thrust = v.state === 'fighting' ? 0.65 + Math.sin(this.animClock * 8 + v.id) * 0.35 : 0.18;
+        g.userData.pike.rotation.x = thrust;
+      }
+
+      const hpRatio = v.hp / v.maxHp;
+      g.userData.hp.visible = hpRatio < 0.96;
+      if (g.userData.hp.visible) {
+        g.userData.hp.scale.x = Math.max(0.04, hpRatio * 0.36);
+      }
+
+      if (v.carry) {
+        g.userData.carry.visible = true;
+        g.userData.carry.material = v.carry === 'grain' ? this.mats.gold : this.mats.stoneBlock;
+      } else {
+        g.userData.carry.visible = false;
+      }
+    }
+
+    for (const [id, g] of this.villagerMeshes.entries()) {
+      if (!alive.has(id)) {
+        this.entityGroup.remove(g);
+        this.villagerMeshes.delete(id);
+      }
+    }
+  }
+
+  syncRaiders(sim) {
+    const alive = new Set();
+    for (const r of sim.raiders) {
+      alive.add(r.id);
+      let g = this.raiderMeshes.get(r.id);
+      if (!g) {
+        g = new THREE.Group();
+        const isLancer = r.kind === 'lancer';
+
+        // Eerie ground shadow/mist aura under the floating spirit steed
+        const aura = new THREE.Mesh(makeRingGeo(0.08, isLancer ? 0.52 : 0.42, 12), this.mats.wraithAura);
+        aura.position.y = 0.04;
+        g.add(aura);
+
+        // Shadowy spectral horse body (slightly hovering, translucent obsidian)
+        const horse = new THREE.Mesh(this.geo.box, this.mats.wraithSteed);
+        horse.scale.set(0.24, 0.24, 0.60);
+        horse.position.y = 0.28;
+        g.add(horse);
+
+        // Spectral horse head + glowing crimson eye slit
+        const head = new THREE.Mesh(this.geo.box, this.mats.wraithSteed);
+        head.scale.set(0.14, 0.22, 0.20);
+        head.position.set(0, 0.44, 0.28);
+        head.rotation.x = 0.35;
+        g.add(head);
+
+        const horseEye = new THREE.Mesh(this.geo.box, this.mats.wraithGlow);
+        horseEye.scale.set(0.15, 0.035, 0.05);
+        horseEye.position.set(0, 0.48, 0.35);
+        g.add(horseEye);
+
+        // Hooded Nazgûl-style phantom rider silhouette
+        const cloakBody = new THREE.Mesh(this.geo.cone, this.mats.wraithCloak);
+        cloakBody.scale.set(isLancer ? 0.52 : 0.44, isLancer ? 0.56 : 0.46, isLancer ? 0.52 : 0.44);
+        cloakBody.rotation.y = Math.PI / 4;
+        cloakBody.position.set(0, isLancer ? 0.62 : 0.56, -0.02);
+        g.add(cloakBody);
+
+        // Trailing tattered cloak tail streaming behind in the wind
+        const cloakTail = new THREE.Mesh(this.geo.box, this.mats.wraithCloak);
+        cloakTail.scale.set(0.18, 0.14, 0.46);
+        cloakTail.position.set(0, 0.46, -0.30);
+        cloakTail.rotation.x = -0.35;
+        g.userData.cloakTail = cloakTail;
+        g.add(cloakTail);
+
+        // Glowing wraith eyes peering from beneath the hood
+        const eyes = new THREE.Mesh(this.geo.box, this.mats.wraithGlow);
+        eyes.scale.set(0.12, 0.04, 0.05);
+        eyes.position.set(0, isLancer ? 0.72 : 0.65, 0.08);
+        g.add(eyes);
+
+        // Heavy Wraith Lancer gets a jagged dark crown + glowing crimson spectral lance!
+        if (isLancer) {
+          const crown = new THREE.Mesh(this.geo.cone, this.mats.wraithGlow);
+          crown.scale.set(0.18, 0.22, 0.18);
+          crown.position.set(0, 0.94, -0.02);
+          g.add(crown);
+
+          const lance = new THREE.Mesh(this.geo.box, this.mats.wraithGlow);
+          lance.scale.set(0.04, 0.04, 0.95);
+          lance.position.set(0.16, 0.54, 0.36);
+          g.add(lance);
+        } else {
+          // Fluttering crimson-ember wraith pennant
+          const pennant = new THREE.Mesh(this.geo.box, this.mats.wraithGlow);
+          pennant.scale.set(0.04, 0.36, 0.20);
+          pennant.position.set(0.12, 0.72, -0.16);
+          g.add(pennant);
+        }
+
+        const hp = new THREE.Mesh(this.geo.box, new THREE.MeshBasicMaterial({ color: 0xff5a66 }));
+        hp.scale.set(0.55, 0.05, 0.06);
+        hp.position.set(0, 1.16, 0);
+        g.userData.hp = hp;
+        g.add(hp);
+
+        this.entityGroup.add(g);
+        this.raiderMeshes.set(r.id, g);
+      }
+
+      // Eerie gliding/floating spirit-gallop slightly above the dark no-man's-land
+      const glideY = 0.12 + Math.sin(r.gallopPhase * 0.7) * 0.08;
+      g.position.set(r.x, glideY, r.z);
+      g.rotation.y = Math.atan2(r.vx, r.vz);
+      g.rotation.x = Math.sin(r.gallopPhase * 0.7) * 0.08;
+      if (g.userData.cloakTail) {
+        g.userData.cloakTail.rotation.x = -0.35 + Math.sin(r.gallopPhase) * 0.16;
+      }
+
+      const hpRatio = Math.max(0.05, r.hp / r.maxHp);
+      g.userData.hp.visible = hpRatio < 0.99;
+      g.userData.hp.scale.x = hpRatio * 0.55;
+    }
+
+    for (const [id, g] of this.raiderMeshes.entries()) {
+      if (!alive.has(id)) {
+        this.entityGroup.remove(g);
+        this.raiderMeshes.delete(id);
+      }
+    }
+  }
+
+  syncArrows(sim) {
+    while (this.arrowMeshes.length < sim.arrows.length) {
+      const m = new THREE.Mesh(this.geo.box, this.mats.arrowPlayer);
+      m.scale.set(0.05, 0.05, 0.42);
+      this.arrowGroup.add(m);
+      this.arrowMeshes.push(m);
+    }
+
+    for (let i = 0; i < this.arrowMeshes.length; i++) {
+      const m = this.arrowMeshes[i];
+      if (i >= sim.arrows.length) {
+        m.visible = false;
+        continue;
+      }
+      const a = sim.arrows[i];
+      m.visible = true;
+      m.material = a.fromPlayer ? this.mats.arrowPlayer : this.mats.arrowEnemy;
+
+      const t = a.t;
+      const arcH = a.fromPlayer ? 1.85 : 0.9;
+      const x = THREE.MathUtils.lerp(a.sx, a.tx, t);
+      const z = THREE.MathUtils.lerp(a.sz, a.tz, t);
+      const y = THREE.MathUtils.lerp(a.sy, 0.25, t) + Math.sin(t * Math.PI) * arcH;
+      m.position.set(x, y, z);
+
+      const nt = Math.min(1, t + 0.04);
+      const nx = THREE.MathUtils.lerp(a.sx, a.tx, nt);
+      const nz = THREE.MathUtils.lerp(a.sz, a.tz, nt);
+      const ny = THREE.MathUtils.lerp(a.sy, 0.25, nt) + Math.sin(nt * Math.PI) * arcH;
+      m.lookAt(nx, ny, nz);
+    }
+  }
+
+  /**
+   * Rich 3D ghost placement preview:
+   * - Shows clear biome silhouettes on all 4 ghost hexes so you know exact biome layout
+   * - Highlights EXISTING NEIGHBOR hexes and NEW hexes that transform (rising Watchtower,
+   *   Fortified upgrade, rising Granary, 2× Irrigated Crops, Walled Courtyard, Stele link)
+   * - Pins crisp floating micro-badges right above each transformed hex!
+   */
+  renderPlacementPreview(preview, sim) {
+    while (this.previewGroup.children.length > 0) {
+      this.previewGroup.remove(this.previewGroup.children[0]);
+    }
+    this.clearPreviewBadges();
+    if (!preview) return;
+
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.006);
+    const liftY = 0.22 + pulse * 0.045;
+
+    // 1. Render the 4 hovered ghost hexes with distinct biome miniature silhouettes
+    for (const c of preview.cells) {
+      const wp = hexToWorld(c.q, c.r);
+      const cellGroup = new THREE.Group();
+      cellGroup.position.set(wp.x, liftY, wp.z);
+
+      const biomeColor = BIOME_INFO[c.biome].topHex;
+      const slabColor = preview.valid ? biomeColor : 0xd9434e;
+      const slabH = c.biome === BIOME.RIDGE ? 0.34 : c.biome === BIOME.WATER ? 0.12 : 0.20;
+
+      const hexMesh = new THREE.Mesh(
+        c.biome === BIOME.RIDGE ? this.geo.hexRidge : this.geo.hexGhost,
+        new THREE.MeshLambertMaterial({
+          color: slabColor,
+          transparent: true,
+          opacity: preview.valid ? 0.80 : 0.42,
+        })
+      );
+      hexMesh.position.y = slabH * 0.5;
+      cellGroup.add(hexMesh);
+
+      // Crisp luminous border
+      const outline = new THREE.Line(
+        this.geo.hexOutline,
+        new THREE.LineBasicMaterial({ color: preview.valid ? 0xfff0be : 0xff7078 })
+      );
+      outline.position.y = slabH + 0.03;
+      cellGroup.add(outline);
+
+      // Biome miniature silhouette on top so you immediately recognize each hex's biome!
+      if (preview.valid) {
+        const topY = slabH;
+        const iconMat = new THREE.MeshBasicMaterial({
+          color: 0xf7efe0,
+          transparent: true,
+          opacity: 0.82,
+        });
+        if (c.biome === BIOME.HAMLET) {
+          const roof = new THREE.Mesh(this.geo.cone, new THREE.MeshBasicMaterial({ color: 0x2d323a, transparent: true, opacity: 0.85 }));
+          roof.scale.set(0.75, 0.26, 0.75);
+          roof.rotation.y = Math.PI / 4;
+          roof.position.y = topY + 0.20;
+          cellGroup.add(roof);
+        } else if (c.biome === BIOME.RIDGE) {
+          const wall = new THREE.Mesh(this.geo.box, new THREE.MeshBasicMaterial({ color: 0xb9c5d3, transparent: true, opacity: 0.75 }));
+          wall.scale.set(0.62, 0.20, 0.26);
+          wall.position.y = topY + 0.12;
+          cellGroup.add(wall);
+        } else if (c.biome === BIOME.PASTURE) {
+          const tuft = new THREE.Mesh(this.geo.box, new THREE.MeshBasicMaterial({ color: 0xf2d974, transparent: true, opacity: 0.85 }));
+          tuft.scale.set(0.32, 0.14, 0.32);
+          tuft.position.y = topY + 0.08;
+          cellGroup.add(tuft);
+        } else if (c.biome === BIOME.WATER) {
+          const wave = new THREE.Mesh(this.geo.box, new THREE.MeshBasicMaterial({ color: 0x9cf0f7, transparent: true, opacity: 0.8 }));
+          wave.scale.set(0.65, 0.04, 0.16);
+          wave.position.y = topY + 0.03;
+          cellGroup.add(wave);
+        } else if (c.biome === BIOME.ROAD) {
+          const paver = new THREE.Mesh(this.geo.box, iconMat);
+          paver.scale.set(0.34, 0.04, 0.34);
+          paver.rotation.y = Math.PI / 4;
+          paver.position.y = topY + 0.03;
+          cellGroup.add(paver);
+        }
+      }
+
+      this.previewGroup.add(cellGroup);
+    }
+
+    if (!preview.valid || !preview.effects) return;
+
+    // 2. Render dynamic neighbor & new-hex synergy transformation previews!
+    const bowMult = sim.boons.bow ? 1.35 : 1.0;
+
+    for (const eff of preview.effects) {
+      const wp = hexToWorld(eff.q, eff.r);
+
+      if (eff.kind === 'watchtower' || eff.kind === 'fortified_tower' || eff.kind === 'fortified_upgrade') {
+        const isFort = eff.kind !== 'watchtower';
+        const r = (isFort ? 8.0 : 6.4) * bowMult;
+
+        // Watchtower firing range ring
+        const rangeRing = new THREE.Mesh(
+          makeRingGeo(r - 0.14, r, 48),
+          new THREE.MeshBasicMaterial({
+            color: 0xf5cf6b,
+            transparent: true,
+            opacity: 0.30 + pulse * 0.12,
+          })
+        );
+        rangeRing.position.set(wp.x, 0.30, wp.z);
+        this.previewGroup.add(rangeRing);
+
+        // Rising translucent golden Watchtower hologram right on the new OR neighbor hex!
+        const holoMat = new THREE.MeshBasicMaterial({
+          color: 0xffd778,
+          transparent: true,
+          opacity: 0.55 + pulse * 0.2,
+        });
+        const spire = new THREE.Mesh(this.geo.box, holoMat);
+        spire.scale.set(0.38, isFort ? 0.80 : 0.62, 0.38);
+        spire.position.set(wp.x, 0.54 + (isFort ? 0.40 : 0.31) + pulse * 0.08, wp.z);
+        this.previewGroup.add(spire);
+
+        const cap = new THREE.Mesh(this.geo.cone, holoMat);
+        cap.scale.set(0.76, 0.22, 0.76);
+        cap.rotation.y = Math.PI / 4;
+        cap.position.set(wp.x, 0.54 + (isFort ? 0.90 : 0.70) + pulse * 0.08, wp.z);
+        this.previewGroup.add(cap);
+
+        this.addPreviewBadge(wp.x, 1.55, wp.z, eff.label, 'tower');
+      } else if (eff.kind === 'granary') {
+        const holoMat = new THREE.MeshBasicMaterial({
+          color: 0xffe280,
+          transparent: true,
+          opacity: 0.60 + pulse * 0.2,
+        });
+        const pav = new THREE.Mesh(this.geo.cone, holoMat);
+        pav.scale.set(0.95, 0.32, 0.95);
+        pav.rotation.y = Math.PI / 4;
+        pav.position.set(wp.x, 0.62 + pulse * 0.08, wp.z);
+        this.previewGroup.add(pav);
+
+        const ring = new THREE.Mesh(
+          makeRingGeo(0.72, 0.92, 6),
+          new THREE.MeshBasicMaterial({ color: 0xf6d86e, transparent: true, opacity: 0.65 })
+        );
+        ring.rotation.y = Math.PI / 6;
+        ring.position.set(wp.x, 0.32, wp.z);
+        this.previewGroup.add(ring);
+
+        this.addPreviewBadge(wp.x, 1.25, wp.z, eff.label, 'granary');
+      } else if (eff.kind === 'irrigated') {
+        // Bright pulsing emerald-gold ring right on the irrigated Pasture (often an existing neighbor!)
+        const ring = new THREE.Mesh(
+          makeRingGeo(0.68, 0.90, 6),
+          new THREE.MeshBasicMaterial({
+            color: 0x9cf272,
+            transparent: true,
+            opacity: 0.55 + pulse * 0.35,
+          })
+        );
+        ring.rotation.y = Math.PI / 6;
+        ring.position.set(wp.x, 0.32, wp.z);
+        this.previewGroup.add(ring);
+
+        this.addPreviewBadge(wp.x, 0.95, wp.z, eff.label, 'crop');
+      } else if (eff.kind === 'courtyard') {
+        const ring = new THREE.Mesh(
+          makeRingGeo(0.72, 0.92, 6),
+          new THREE.MeshBasicMaterial({
+            color: 0xf49d72,
+            transparent: true,
+            opacity: 0.55 + pulse * 0.3,
+          })
+        );
+        ring.rotation.y = Math.PI / 6;
+        ring.position.set(wp.x, 0.34, wp.z);
+        this.previewGroup.add(ring);
+
+        this.addPreviewBadge(wp.x, 1.1, wp.z, eff.label, 'hamlet');
+      } else if (eff.kind === 'stele') {
+        this.addPreviewBadge(wp.x, 2.3, wp.z, eff.label, 'stele');
+      }
+    }
+
+    // Glowing tether line to any Stele connected by this placement
+    if (preview.steleLinks) {
+      for (const link of preview.steleLinks) {
+        const from = hexToWorld(link.fromQ, link.fromR);
+        const to = hexToWorld(link.stele.q, link.stele.r);
+        const pts = [
+          new THREE.Vector3(from.x, 0.45, from.z),
+          new THREE.Vector3(to.x, 1.2, to.z),
+        ];
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: 0x7ef0e4 })
+        );
+        this.previewGroup.add(line);
+      }
+    }
+  }
+
+  clearPreviewBadges() {
+    for (const el of this.previewBadges) el.remove();
+    this.previewBadges = [];
+  }
+
+  addPreviewBadge(x, y, z, text, styleKind) {
+    if (!this.calloutLayer) return;
+    const sp = this.worldToScreen(x, y, z);
+    const el = document.createElement('div');
+    el.className = `preview-badge ${styleKind}`;
+    el.textContent = text;
+    el.style.transform = `translate(${sp.x}px, ${sp.y}px) translate(-50%, -100%)`;
+    this.calloutLayer.appendChild(el);
+    this.previewBadges.push(el);
+  }
+
+  updateRaidBeacon(sim, t) {
+    const show = sim.raidsUnlocked && (sim.warningFired || sim.waveActive);
+    this.raidBeacon.visible = show;
+    if (!show) return;
+    const angle = sim.nextSector.angle;
+    const pulse = 13.4 + Math.sin(t * 6) * 0.55;
+    this.raidBeacon.position.set(Math.cos(angle) * pulse, 0.35, Math.sin(angle) * pulse);
+    this.raidBeacon.rotation.y = -angle - Math.PI / 2;
+    this.raidBeacon.children[0].material.opacity = 0.55 + Math.sin(t * 7) * 0.3;
+  }
+
+  consumeAndUpdateFx(sim, dt) {
+    const events = sim.consumeFxEvents();
+    for (const ev of events) {
+      if (ev.type === 'callout') {
+        this.spawnCallout(ev.x, ev.z, ev.text, ev.color);
+      } else if (ev.type === 'wisp' || ev.type === 'dust' || ev.type === 'splash') {
+        const col = ev.type === 'wisp'
+          ? (Math.random() < 0.35 ? 0xc23850 : 0x5c7385)
+          : ev.type === 'splash'
+            ? 0x86dce3
+            : 0x9b896a;
+        this.spawnParticle(
+          ev.x + (Math.random() - 0.5) * 0.30,
+          ev.type === 'wisp' ? 0.28 : 0.16,
+          ev.z + (Math.random() - 0.5) * 0.30,
+          col,
+          ev.type === 'wisp' ? 0.17 : 0.18,
+          ev.type === 'wisp' ? 0.85 : 0.55,
+          false,
+          ev.type === 'wisp'
+        );
+      } else if (ev.type === 'hit' || ev.type === 'raider_die' || ev.type === 'build_done') {
+        const count = ev.type === 'raider_die' ? 10 : 4;
+        const col =
+          ev.type === 'raider_die'
+            ? 0xd93855
+            : ev.type === 'build_done'
+              ? BIOME_INFO[ev.biome]?.topHex || 0xf4d37a
+              : ev.color || 0xf6d365;
+        for (let i = 0; i < count; i++) {
+          this.spawnParticle(ev.x, 0.45, ev.z, col, 0.2, 0.65, true, ev.type === 'raider_die');
+        }
+      }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this.fxGroup.remove(p.mesh);
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      if (p.floatUp) {
+        p.vy += 0.35 * dt; // Spectral wisps curl gently skyward!
+      } else {
+        p.vy -= 3.2 * dt;
+        if (p.mesh.position.y < 0.05) p.mesh.position.y = 0.05;
+      }
+      const s = p.size * (1 - p.age / p.life);
+      p.mesh.scale.set(s, s, s);
+    }
+
+    for (let i = this.callouts.length - 1; i >= 0; i--) {
+      const c = this.callouts[i];
+      c.age += dt;
+      if (c.age >= c.life) {
+        c.el.remove();
+        this.callouts.splice(i, 1);
+        continue;
+      }
+      const sp = this.worldToScreen(c.x, 0.8 + c.age * 0.9, c.z);
+      c.el.style.transform = `translate(${sp.x}px, ${sp.y}px) translate(-50%, -50%)`;
+      c.el.style.opacity = String(Math.min(1, (1 - c.age / c.life) * 1.4));
+    }
+  }
+
+  spawnParticle(x, y, z, colorHex, size, life, burst = false, floatUp = false) {
+    if (this.particles.length > 130) return;
+    const mesh = new THREE.Mesh(
+      this.geo.box,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: floatUp,
+        opacity: floatUp ? 0.65 : 1,
+      })
+    );
+    mesh.position.set(x, y, z);
+    mesh.scale.set(size, size, size);
+    this.fxGroup.add(mesh);
+    const a = Math.random() * Math.PI * 2;
+    const sp = burst ? 1.4 + Math.random() * 1.6 : 0.25 + Math.random() * 0.35;
+    this.particles.push({
+      mesh,
+      vx: Math.cos(a) * sp,
+      vy: floatUp ? 0.55 + Math.random() * 0.55 : burst ? 1.6 + Math.random() * 1.5 : 0.7,
+      vz: Math.sin(a) * sp,
+      size,
+      age: 0,
+      life,
+      floatUp,
+    });
+  }
+
+  spawnCallout(x, z, text, color = '#f4d37a') {
+    if (!this.calloutLayer) return;
+    const el = document.createElement('div');
+    el.className = 'world-callout';
+    el.textContent = text;
+    el.style.color = color;
+    this.calloutLayer.appendChild(el);
+    this.callouts.push({ el, x, z, age: 0, life: 2.3 });
+  }
+
+  /**
+   * Render charming miniature Chinese canal sampans gliding along waterways between Hamlets/Granaries!
+   */
+  syncBoats(sim) {
+    const alive = new Set();
+    for (const b of sim.boats) {
+      alive.add(b.id);
+      let g = this.boatMeshes.get(b.id);
+      if (!g) {
+        g = new THREE.Group();
+        const hull = new THREE.Mesh(this.geo.box, this.mats.boatHull);
+        hull.scale.set(0.24, 0.09, 0.56);
+        hull.position.y = 0.05;
+        hull.castShadow = true;
+        g.add(hull);
+
+        const mast = new THREE.Mesh(this.geo.box, this.mats.woodDark);
+        mast.scale.set(0.03, 0.42, 0.03);
+        mast.position.set(0, 0.26, 0.02);
+        g.add(mast);
+
+        const sail = new THREE.Mesh(this.geo.box, this.mats.boatSail);
+        sail.scale.set(0.04, 0.30, 0.26);
+        sail.position.set(0.02, 0.30, 0.04);
+        sail.rotation.y = 0.25;
+        g.add(sail);
+
+        const cargo = new THREE.Mesh(this.geo.box, this.mats.gold);
+        cargo.scale.set(0.14, 0.12, 0.14);
+        cargo.position.set(0, 0.14, -0.14);
+        g.userData.cargo = cargo;
+        g.add(cargo);
+
+        this.boatGroup.add(g);
+        this.boatMeshes.set(b.id, g);
+      }
+
+      const bob = Math.sin(this.animClock * 2.2 + b.id) * 0.02;
+      g.position.set(b.x, 0.14 + bob, b.z);
+      g.rotation.y = b.heading;
+      g.rotation.z = Math.sin(this.animClock * 1.8 + b.id) * 0.06;
+      g.userData.cargo.material = b.cargo === 'grain' ? this.mats.gold : this.mats.stoneBlock;
+    }
+
+    for (const [id, g] of this.boatMeshes.entries()) {
+      if (!alive.has(id)) {
+        this.boatGroup.remove(g);
+        this.boatMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Show the exact route incoming steppe cavalry will ride around your Canals & Ridges
+   * during raid warnings / active raids so river funneling is immediately obvious!
+   */
+  syncRaidRoute(sim) {
+    const show = sim.raidsUnlocked && (sim.warningFired || sim.waveActive);
+    this.raidRouteGroup.visible = show;
+    if (!show) return;
+
+    const sig = `${sim.mapVersion}:${sim.nextSector.name}`;
+    if (this.lastRaidRouteVersion !== sig) {
+      this.lastRaidRouteVersion = sig;
+      while (this.raidRouteGroup.children.length > 0) {
+        this.raidRouteGroup.remove(this.raidRouteGroup.children[0]);
+      }
+
+      const pts = sim.getRaidPreviewPath();
+      if (pts.length >= 2) {
+        const linePts = pts.map((p) => new THREE.Vector3(p.x, 0.34, p.z));
+        const line = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(linePts),
+          new THREE.LineBasicMaterial({ color: 0xe64855, transparent: true, opacity: 0.72 })
+        );
+        this.raidRouteGroup.add(line);
+
+        // Stepping chevron beads along the funnel path
+        for (let i = 0; i < pts.length; i += 2) {
+          const bead = new THREE.Mesh(
+            this.geo.box,
+            new THREE.MeshBasicMaterial({ color: 0xff6b78, transparent: true, opacity: 0.85 })
+          );
+          bead.scale.set(0.18, 0.06, 0.18);
+          bead.rotation.y = Math.PI / 4;
+          bead.position.set(pts[i].x, 0.36, pts[i].z);
+          bead.userData.stepIdx = i;
+          this.raidRouteGroup.add(bead);
+        }
+      }
+    }
+
+    // Pulse beads forward along the charge path
+    for (const child of this.raidRouteGroup.children) {
+      if (child.userData.stepIdx !== undefined) {
+        const wave = 0.45 + 0.55 * Math.sin(this.animClock * 4 - child.userData.stepIdx * 0.65);
+        child.material.opacity = wave;
+      }
+    }
+  }
+
+  render(sim, preview, dt) {
+    const k = Math.min(1, dt * 10);
+    this.camTarget.lerp(this.camGoal, k);
+    this.camYaw += (this.camYawGoal - this.camYaw) * k;
+    if (Math.abs(this.frustumSize - this.targetFrustumSize) > 0.02) {
+      this.frustumSize += (this.targetFrustumSize - this.frustumSize) * k;
+      this.updateCameraFrustum();
+    }
+    this.updateCameraTransform();
+
+    this.syncTiles(sim);
+    this.syncSteles(sim, sim.time);
+    this.syncBoats(sim);
+    this.syncRaidRoute(sim);
+    this.syncVillagers(sim);
+    this.syncRaiders(sim);
+    this.syncArrows(sim);
+    this.renderPlacementPreview(preview, sim);
+    this.updateRaidBeacon(sim, sim.time);
+    this.consumeAndUpdateFx(sim, dt);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+}

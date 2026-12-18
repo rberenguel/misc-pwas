@@ -1,0 +1,9 @@
+{
+  "name": "GUĀN — Hex Frontier",
+  "short_name": "GUĀN",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#161513",
+  "theme_color": "#161513",
+  "description": "Biome-driven hex frontier builder & steppe raid defense inspired by Rymdkapsel."
+}
