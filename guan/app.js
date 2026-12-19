@@ -599,8 +599,12 @@ function updateHud() {
   ui.resJade.textContent = sim.jade;
   if (ui.resJadeCap) ui.resJadeCap.textContent = `/${jadeCap}`;
   ui.pillJade.title = `Jade ${sim.jade}/${jadeCap} (Vault cap = 1.5× most expensive Jade purchase) — Rites, Tile Swaps & Lancers`;
+  const inBattle = sim.waveActive || sim.raiders.length > 0;
   ui.btnJadeRite.classList.toggle('hidden', !showJade);
-  ui.btnJadeRite.disabled = sim.jade < 3;
+  ui.btnJadeRite.disabled = sim.jade < 3 || inBattle;
+  ui.btnJadeRite.title = inBattle
+    ? 'Cannot invoke Jade Rite during battle'
+    : 'Spend 3 Jade: heal workers, restore razed plots & make selected piece Free';
 
   if (ui.btnSwapTiles) {
     const swapCost = sim.getTileSwapJadeCost();

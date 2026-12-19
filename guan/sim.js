@@ -1000,13 +1000,18 @@ export class GuanSim {
   }
 
   invokeJadeRite() {
+    if (this.waveActive || this.raiders.length > 0) {
+      return { ok: false, reason: 'Cannot invoke Jade Rite during battle' };
+    }
     if (this.jade < 3) return { ok: false, reason: 'Need 3 Jade' };
     this.jade -= 3;
     for (const v of this.villagers) v.hp = v.maxHp;
     for (const t of this.tiles.values()) {
       t.destroyed = false;
+      t.rebuildPaid = false;
       t.hp = t.maxHp;
     }
+    this.lastWallBreach = null;
     const p = this.draft[this.selectedDraftIdx];
     if (p) p.stoneCost = 0;
     this.recomputeWorld(false);
