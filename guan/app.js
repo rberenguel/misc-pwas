@@ -1,17 +1,22 @@
 /**
- * GUĀN — Main Controller: Wires GuanSim, GuanScene, GuanAudio,
- * Mini Biome Previews, Play-Area Rotation, and Desktop + Mobile Touch Controls.
+ * GUĀN — Main Controller: Wires GuanSim, Washi GuanScene, Hanko Seals,
+ * Relic Choice Modals, Hidden Veins, Play-Area Rotation & Desktop/Mobile Controls.
  */
 
-import { BIOME, BIOME_INFO, getPieceCellsAt, hexToWorld, hexKey } from './hex.js';
+import { BIOME, BIOME_INFO, getPieceCellsAt, hexToWorld, hexKey, getDepthZone } from './hex.js';
 import { GuanSim, ROLES } from './sim.js';
 import { GuanScene } from './scene.js';
 import { GuanAudio } from './audio.js';
+import { renderHankoSealCanvas } from './washi.js';
 
 const canvas = document.getElementById('gl-canvas');
 const calloutLayer = document.getElementById('callout-layer');
 
 const ui = {
+  brandSealSlot: document.getElementById('brand-seal-slot'),
+  modalSealSlot: document.getElementById('modal-seal-slot'),
+  relicSealSlot: document.getElementById('relic-seal-slot'),
+  endSealSlot: document.getElementById('end-seal-slot'),
   waveBox: document.getElementById('wave-box'),
   waveLabel: document.getElementById('wave-label'),
   waveFill: document.getElementById('wave-fill'),
@@ -19,6 +24,10 @@ const ui = {
   resGrain: document.getElementById('res-grain'),
   resGrainNext: document.getElementById('res-grain-next'),
   resStone: document.getElementById('res-stone'),
+  pillJade: document.getElementById('pill-jade'),
+  resJade: document.getElementById('res-jade'),
+  pillCinnabar: document.getElementById('pill-cinnabar'),
+  resCinnabar: document.getElementById('res-cinnabar'),
   resPop: document.getElementById('res-pop'),
   resPopCap: document.getElementById('res-popcap'),
   resTowers: document.getElementById('res-towers'),
@@ -26,6 +35,7 @@ const ui = {
   raidBannerText: document.getElementById('raid-banner-text'),
   draftCards: document.getElementById('draft-cards'),
   rerollCost: document.getElementById('reroll-cost'),
+  btnJadeRite: document.getElementById('btn-jade-rite'),
   previewPill: document.getElementById('preview-pill'),
   touchConfirm: document.getElementById('touch-confirm'),
   btnTouchStake: document.getElementById('btn-touch-stake'),
@@ -44,15 +54,24 @@ const ui = {
   btnRally: document.getElementById('btn-rally'),
   rallyText: document.getElementById('rally-text'),
   titleOverlay: document.getElementById('title-overlay'),
-  btnStart: document.getElementById('btn-start'),
+  btnStartLong: document.getElementById('btn-start-long'),
+  btnStartFast: document.getElementById('btn-start-fast'),
   btnZen: document.getElementById('btn-zen'),
+  relicOverlay: document.getElementById('relic-overlay'),
+  relicEyebrow: document.getElementById('relic-eyebrow'),
+  relicTitle: document.getElementById('relic-title'),
+  relicStory: document.getElementById('relic-story'),
+  relicChoices: document.getElementById('relic-choices'),
   endOverlay: document.getElementById('end-overlay'),
-  endSeal: document.getElementById('end-seal'),
   endTitle: document.getElementById('end-title'),
   endStats: document.getElementById('end-stats'),
   btnEndless: document.getElementById('btn-endless'),
   btnRestart: document.getElementById('btn-restart'),
 };
+
+// Stamp real hand-carved tsuba vermilion hanko seals into the HUD & splash!
+ui.brandSealSlot.appendChild(renderHankoSealCanvas('關', { size: 28, seed: 12 }));
+ui.modalSealSlot.appendChild(renderHankoSealCanvas('關', { size: 58, seed: 24 }));
 
 const audio = new GuanAudio();
 const scene = new GuanScene(canvas, calloutLayer);
@@ -94,6 +113,16 @@ const sim = new GuanSim({
       case 'stele_connected':
       case 'stele_completed':
         audio.playStele();
+        renderDraftTray();
+        break;
+      case 'relic_event':
+        audio.playStele();
+        showRelicModal(payload.relic);
+        break;
+      case 'relic_resolved':
+        audio.playWaveCleared();
+        renderDraftTray();
+        renderSteleAndSealsStrip();
         break;
       case 'victory':
         audio.playStele();
@@ -109,9 +138,8 @@ const sim = new GuanSim({
 sim.paused = true;
 let started = false;
 
-// Pointer & Multi-Touch State
 let hoverHex = null;
-let touchPreviewHex = null; // Mobile tap-to-preview lock before confirming
+let touchPreviewHex = null;
 const activePointers = new Map();
 let isDragging = false;
 let dragMoved = false;
@@ -132,7 +160,6 @@ function drawMiniPiece(canvasEl, piece, yaw = scene.camYawGoal) {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
 
-  // Project using the exact camera yaw so 2D tray cards ALWAYS match 3D board orientation
   const sinY = Math.sin(yaw);
   const cosY = Math.cos(yaw);
 
@@ -177,12 +204,11 @@ function drawMiniPiece(canvasEl, piece, yaw = scene.camYawGoal) {
     ctx.closePath();
     ctx.fillStyle = BIOME_INFO[p.biome].color;
     ctx.fill();
-    ctx.strokeStyle = '#181613';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = '#33281d';
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
-    // Subtle tiny center glyph inside each mini-hex so biomes are unmistakable
-    ctx.fillStyle = 'rgba(255, 250, 238, 0.72)';
+    ctx.fillStyle = 'rgba(255, 250, 238, 0.80)';
     if (p.biome === BIOME.HAMLET) {
       ctx.fillRect(sx - 2, sy - 2, 4, 4);
     } else if (p.biome === BIOME.RIDGE) {
@@ -245,6 +271,31 @@ function renderDraftTray() {
     : 'Free';
 }
 
+function renderSteleAndSealsStrip() {
+  ui.steleStrip.innerHTML = '';
+  for (const s of sim.steles) {
+    const pip = document.createElement('div');
+    pip.className = 'stele-pip' + (s.completed ? ' done' : s.connected ? ' connected' : '');
+    pip.title = `${s.name}: ${s.boon}`;
+    const pctText = s.completed ? '★' : s.connected ? `${Math.floor(s.progress)}%` : '·';
+    pip.innerHTML = `<span class="diamond"></span><span class="st-pct">${pctText}</span>`;
+    ui.steleStrip.appendChild(pip);
+  }
+  for (const seal of sim.collectedSeals) {
+    const chop = renderHankoSealCanvas(seal.kanji, {
+      size: 22,
+      color: seal.isAntiquity ? '#9e6814' : '#a8261e',
+      inverted: true,
+      seed: seal.kanji.charCodeAt(0),
+    });
+    chop.className = 'collector-chop';
+    chop.title = `Excavated: ${seal.name}`;
+    ui.steleStrip.appendChild(chop);
+  }
+}
+
+let lastSteleSig = '';
+
 function updateHud() {
   ui.resGrain.textContent = sim.grain;
   ui.resGrainNext.textContent = `/${sim.getSpawnGrainCost()}`;
@@ -252,14 +303,25 @@ function updateHud() {
   ui.resPop.textContent = sim.villagers.length;
   ui.resPopCap.textContent = `/${sim.getPopCap()}`;
 
+  const showJade = sim.veinSight >= 1 || sim.jade > 0;
+  ui.pillJade.classList.toggle('hidden', !showJade);
+  ui.resJade.textContent = sim.jade;
+  ui.btnJadeRite.classList.toggle('hidden', !showJade);
+  ui.btnJadeRite.disabled = sim.jade < 3;
+
+  const showCinn = sim.veinSight >= 2 || sim.cinnabar > 0;
+  ui.pillCinnabar.classList.toggle('hidden', !showCinn);
+  ui.resCinnabar.textContent = sim.cinnabar;
+
   const tw = sim.getWatchtowerStats();
   ui.resTowers.textContent = `${tw.manned}/${tw.totalSlots}`;
 
-  // Wave / Peaceful Richness / Zen Mode Bar
+  // Top Status Bar
+  const depthInfo = getDepthZone(sim.maxTileHexDist, 0);
   if (sim.zenMode) {
     const rich = sim.getRichness();
     ui.waveBox.className = 'wave-box peaceful';
-    ui.waveLabel.textContent = `ZEN MODE · PEACEFUL PASS · RICHNESS ${rich}`;
+    ui.waveLabel.textContent = `ZEN · ${depthInfo.name.toUpperCase()} · RICHNESS ${rich}`;
     ui.waveFill.style.width = '100%';
     ui.raidBanner.classList.add('hidden');
   } else if (!sim.raidsUnlocked) {
@@ -286,30 +348,17 @@ function updateHud() {
       ui.raidBannerText.textContent = `SPECTRAL HOOFBEATS FROM THE ${sim.nextSector.name} (${secs}s)`;
     } else {
       ui.waveBox.className = 'wave-box';
-      ui.waveLabel.textContent = `CALM · WAVE ${sim.waveNumber + 1} IN ${secs}s`;
+      ui.waveLabel.textContent = `${depthInfo.name.toUpperCase()} · NEXT RAID ~${secs}s`;
       ui.raidBanner.classList.add('hidden');
     }
   }
 
-  // Stele progress strip
-  if (ui.steleStrip.children.length !== sim.steles.length) {
-    ui.steleStrip.innerHTML = '';
-    for (const s of sim.steles) {
-      const pip = document.createElement('div');
-      pip.className = 'stele-pip';
-      pip.title = `${s.name}: ${s.boon}`;
-      pip.innerHTML = `<span class="diamond"></span><span class="st-pct"></span>`;
-      ui.steleStrip.appendChild(pip);
-    }
+  const steleSig = sim.steles.map((s) => `${s.connected}:${s.completed}:${Math.floor(s.progress)}`).join('|') + '#' + sim.collectedSeals.length;
+  if (steleSig !== lastSteleSig) {
+    lastSteleSig = steleSig;
+    renderSteleAndSealsStrip();
   }
-  sim.steles.forEach((s, idx) => {
-    const pip = ui.steleStrip.children[idx];
-    pip.className = 'stele-pip' + (s.completed ? ' done' : s.connected ? ' connected' : '');
-    const pctEl = pip.querySelector('.st-pct');
-    pctEl.textContent = s.completed ? '★' : s.connected ? `${Math.floor(s.progress)}%` : '·';
-  });
 
-  // Role quotas & villager pips
   const razedCount = sim.getRazedCount();
   for (const role of ROLES) {
     const count = sim.roleQuotas[role];
@@ -325,10 +374,11 @@ function updateHud() {
       }
     }
   }
+
   const buildSub = document.getElementById('sub-build');
   if (buildSub) {
-    buildSub.textContent = razedCount > 0 ? `Rebuild ${razedCount} razed!` : 'Structures & Repair';
-    buildSub.style.color = razedCount > 0 ? '#f2c95c' : '';
+    buildSub.textContent = razedCount > 0 ? `Rebuild ${razedCount} razed!` : 'Stake & Rebuild';
+    buildSub.style.color = razedCount > 0 ? '#a8261e' : '';
   }
 
   ui.btnRally.classList.toggle('hidden', sim.zenMode);
@@ -354,27 +404,30 @@ function describeExistingHex(hex) {
   if (!hex) return null;
   const key = hexKey(hex.q, hex.r);
 
-  // Check Steles first
+  const relic = sim.relics.find((r) => r.key === key && r.discovered);
+  if (relic) {
+    if (relic.excavated) return `◈ ${relic.name} (Excavated)`;
+    if (relic.connected) return `◈ ${relic.name} (${Math.floor(relic.progress)}%) — SCHOLARS excavating`;
+    return `◈ ${relic.name} — Expand tiles to touch this ${relic.isAntiquity ? 'Antiquity' : 'Ruin'}, then assign SCHOLARS`;
+  }
+
   const stele = sim.steles.find((s) => s.key === key);
   if (stele) {
-    if (stele.completed) {
-      return `★ ${stele.name} (Deciphered) — ${stele.boon}`;
-    }
-    if (stele.connected) {
-      return `✦ ${stele.name} (${Math.floor(stele.progress)}%) — Assign SCHOLARS to unlock: ${stele.boon}`;
-    }
+    if (stele.completed) return `★ ${stele.name} (Deciphered) — ${stele.boon}`;
+    if (stele.connected) return `✦ ${stele.name} (${Math.floor(stele.progress)}%) — Assign SCHOLARS (${stele.boon})`;
     return `✦ ${stele.name} — Expand tiles to touch it, then assign SCHOLARS (${stele.boon})`;
   }
 
   const t = sim.tiles.get(key);
   if (!t) return null;
 
-  if (t.destroyed) {
-    return '⚒ Razed plot — click to prioritize rebuild (assign BUILD workers)';
-  }
-  if (!t.built) {
-    return `⚒ Building ${BIOME_INFO[t.biome].name} (${Math.floor(t.buildProgress)}%) — constructed by BUILD workers`;
-  }
+  if (t.destroyed) return '⚒ Razed plot — click to prioritize rebuild (assign BUILD workers)';
+  if (!t.built) return `⚒ Building ${BIOME_INFO[t.biome].name} (${Math.floor(t.buildProgress)}%) — constructed by BUILD workers`;
+
+  const vein = sim.veinSight >= 1 ? sim.getVein(hex.q, hex.r) : null;
+  const veinTag = vein && vein.tier <= sim.veinSight
+    ? (vein.kind === 'jade' ? ' · ◆ Jade Vein (HARVEST mines Jade!)' : ' · ◆ Cinnabar Vein (HARVEST mines Cinnabar!)')
+    : '';
 
   const f = sim.features.get(key) || {};
   switch (t.biome) {
@@ -382,38 +435,33 @@ function describeExistingHex(hex) {
       if (f.watchtower) {
         const cap = f.fortified ? 2 : 1;
         const prio = sim.priorityTowers.has(key) ? '★ PRIORITY ' : '';
-        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers) — Click to toggle Priority Garrison`;
+        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers) — Click to toggle Priority Garrison${veinTag}`;
       }
-      return '⛏ Stone Quarry & Wall — HARVEST workers mine Stone here · Connect 2+ Ridges → Watchtower';
+      return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower${veinTag}`;
     case BIOME.PASTURE:
-      if (f.granary) {
-        return `🏛 Granary${f.irrigated ? ' (Irrigated 2×)' : ''} — Local Grain dropoff & faster harvest · Link via Canal → Trade Boat`;
-      }
-      if (f.irrigated) {
-        return '✦ Irrigated Pasture (2× Grain) — HARVEST workers gather double Grain here · Connect 3+ → Granary';
-      }
-      return '🌾 Pasture — HARVEST workers gather Grain here · Put next to Canal for 2× · Connect 3+ → Granary';
+      if (f.granary) return `🏛 Granary${f.irrigated ? ' (Irrigated 2×)' : ''} — Local Grain dropoff · Link via Canal → Trade Boat${veinTag}`;
+      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary${veinTag}`;
+      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary${veinTag}`;
     case BIOME.WATER:
-      return '🌊 Canal — Blocks steppe cavalry · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
+      return '🌊 Canal — Blocks spectral horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
     case BIOME.HAMLET:
-      return f.courtyard
-        ? '🏯 Walled Courtyard (+3 Worker cap) — Stores Grain & Stone · Automatically spawns workers from Grain'
-        : '🏠 Hamlet (+2 Worker cap) — Stores Grain & Stone · Spends Grain to spawn new workers · Connect 2+ → Courtyard';
+      return (f.courtyard
+        ? '🏯 Walled Courtyard (+3 Worker cap) — Stores resources & breeds workers from Grain'
+        : '🏠 Hamlet (+2 Worker cap) — Breeds workers from Grain · 2+ → Courtyard') + veinTag;
     case BIOME.ROAD:
-      return '🛤 Imperial Road — Workers & Pikemen move 40% faster · Great for reaching Steles';
+      return `🛤 Imperial Road — Workers & Pikemen move 40% faster${veinTag}`;
     default:
       return BIOME_INFO[t.biome]?.role || null;
   }
 }
 
 function updatePreviewUi(preview, activeHex) {
-  if (!started || sim.gameOver) {
+  if (!started || sim.gameOver || sim.pendingRelicChoice) {
     ui.previewPill.classList.add('hidden');
     ui.touchConfirm.classList.add('hidden');
     return;
   }
 
-  // When hovering an existing tile or Stele, inspect it clearly instead of showing an overlap error!
   if (activeHex) {
     const info = describeExistingHex(activeHex);
     if (info) {
@@ -451,59 +499,78 @@ function updatePreviewUi(preview, activeHex) {
   }
 }
 
+function showRelicModal(relic) {
+  ui.relicSealSlot.innerHTML = '';
+  ui.relicSealSlot.appendChild(
+    renderHankoSealCanvas(relic.kanji, {
+      size: 58,
+      color: relic.isAntiquity ? '#9e6814' : '#a8261e',
+      inverted: true,
+      seed: relic.kanji.charCodeAt(0) + 7,
+    })
+  );
+  ui.relicEyebrow.textContent = relic.isAntiquity ? 'ANTIQUITY OF THE WORLD UNEARTHED' : 'BURIED RUIN EXCAVATED';
+  ui.relicTitle.textContent = relic.name;
+  ui.relicStory.textContent = relic.story;
+  ui.relicChoices.innerHTML = '';
+
+  for (const ch of relic.choices) {
+    const btn = document.createElement('button');
+    btn.className = 'relic-choice-btn';
+    btn.innerHTML = `<div class="relic-choice-title">${ch.title}</div><div class="relic-choice-desc">${ch.desc}</div>`;
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      ui.relicOverlay.classList.add('hidden');
+      sim.resolveRelicChoice(ch.id);
+    });
+    ui.relicChoices.appendChild(btn);
+  }
+  ui.relicOverlay.classList.remove('hidden');
+}
+
 function showEndModal(isVictory) {
+  ui.endSealSlot.innerHTML = '';
+  ui.endSealSlot.appendChild(
+    renderHankoSealCanvas(isVictory ? '勝' : '破', {
+      size: 58,
+      color: isVictory ? '#9e6814' : '#a8261e',
+      inverted: true,
+      seed: isVictory ? 99 : 13,
+    })
+  );
   ui.endOverlay.classList.remove('hidden');
   if (isVictory) {
-    ui.endSeal.textContent = '勝';
     ui.endTitle.textContent = 'ALL FOUR STELES DECIPHERED';
-    ui.endStats.textContent = `Your pass withstood ${sim.waveNumber} steppe waves, defeated ${sim.raidersDefeated} raiders, and staked ${sim.totalPiecesPlaced} frontier tracts.`;
+    ui.endStats.textContent = `Your pass withstood ${sim.waveNumber} wraith waves, defeated ${sim.raidersDefeated} horsemen, unearthed ${sim.collectedSeals.length} relics, and staked ${sim.totalPiecesPlaced} frontier tracts.`;
     ui.btnEndless.classList.remove('hidden');
   } else {
-    ui.endSeal.textContent = '破';
     ui.endTitle.textContent = 'THE PASS HAS FALLEN';
-    ui.endStats.textContent = `Survived ${sim.waveNumber} waves · ${sim.raidersDefeated} raiders defeated · ${sim.steles.filter((s) => s.completed).length}/4 Steles deciphered.`;
+    ui.endStats.textContent = `Survived ${sim.waveNumber} waves · ${sim.raidersDefeated} wraiths defeated · ${sim.collectedSeals.length} relics unearthed · ${sim.steles.filter((s) => s.completed).length}/4 Steles.`;
     ui.btnEndless.classList.add('hidden');
   }
 }
 
-// --- Controls & Events ---
-
-ui.btnStart.addEventListener('click', () => {
+function startMode(mode) {
   audio.unlock();
-  sim.reset({ zenMode: false });
+  sim.reset({ mode });
   started = true;
   sim.paused = false;
   ui.titleOverlay.classList.add('hidden');
-  scene.lastMapVersion = -1;
-  renderDraftTray();
-  audio.playStele();
-});
-
-ui.btnZen.addEventListener('click', () => {
-  audio.unlock();
-  sim.reset({ zenMode: true });
-  // In Zen Mode start everyone on economy/building instead of garrison
-  sim.roleQuotas = { harvest: 3, build: 2, garrison: 0, scholar: 0 };
-  sim.rebalanceVillagerRoles();
-  started = true;
-  sim.paused = false;
-  ui.titleOverlay.classList.add('hidden');
-  scene.lastMapVersion = -1;
-  renderDraftTray();
-  audio.playStele();
-});
-
-ui.btnRestart.addEventListener('click', () => {
-  audio.unlock();
-  sim.reset({ zenMode: sim.zenMode });
-  started = true;
-  touchPreviewHex = null;
-  hoverHex = null;
+  ui.relicOverlay.classList.add('hidden');
   ui.endOverlay.classList.add('hidden');
   scene.lastMapVersion = -1;
+  scene.lastVeinSig = '';
   scene.centerCamera();
   renderDraftTray();
-});
+  renderSteleAndSealsStrip();
+  audio.playStele();
+}
+
+ui.btnStartLong.addEventListener('click', () => startMode('long'));
+ui.btnStartFast.addEventListener('click', () => startMode('fast'));
+ui.btnZen.addEventListener('click', () => startMode('zen'));
+
+ui.btnRestart.addEventListener('click', () => startMode(sim.mode));
 
 ui.btnEndless.addEventListener('click', () => {
   sim.endless = true;
@@ -525,6 +592,7 @@ ui.btnCenter.addEventListener('click', () => {
 });
 
 ui.btnPause.addEventListener('click', () => {
+  if (sim.pendingRelicChoice) return;
   sim.paused = !sim.paused;
 });
 
@@ -554,21 +622,23 @@ ui.btnReroll.addEventListener('click', () => {
   if (!res.ok) audio.playError();
 });
 
+ui.btnJadeRite.addEventListener('click', () => {
+  audio.unlock();
+  const res = sim.invokeJadeRite();
+  if (!res.ok) audio.playError();
+});
+
 ui.btnRally.addEventListener('click', () => {
   audio.unlock();
   sim.toggleRallyHorn();
 });
 
-// Touch confirmation bar buttons
 ui.btnTouchStake.addEventListener('click', () => {
   audio.unlock();
   if (!touchPreviewHex) return;
   const res = sim.placeSelectedPiece(touchPreviewHex.q, touchPreviewHex.r);
-  if (res.ok) {
-    touchPreviewHex = null;
-  } else {
-    audio.playError();
-  }
+  if (res.ok) touchPreviewHex = null;
+  else audio.playError();
 });
 
 ui.btnTouchRotate.addEventListener('click', () => {
@@ -580,7 +650,6 @@ ui.btnTouchCancel.addEventListener('click', () => {
   touchPreviewHex = null;
 });
 
-// Role priority buttons & cards
 document.querySelectorAll('.step-btn').forEach((btn) => {
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -601,7 +670,6 @@ document.querySelectorAll('.role-card').forEach((card) => {
   });
 });
 
-// Canvas pointer & multi-touch interactions
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -629,14 +697,11 @@ canvas.addEventListener('pointermove', (e) => {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
   }
 
-  // Two-finger pinch zoom & twist camera rotation on mobile/trackpad touch
   if (activePointers.size === 2) {
     const [p1, p2] = [...activePointers.values()];
     const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
     const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
-    if (lastPinchDist && dist > 10) {
-      scene.zoomBy(lastPinchDist / dist);
-    }
+    if (lastPinchDist && dist > 10) scene.zoomBy(lastPinchDist / dist);
     if (lastPinchAngle !== null) {
       let da = angle - lastPinchAngle;
       if (da > Math.PI) da -= Math.PI * 2;
@@ -655,7 +720,6 @@ canvas.addEventListener('pointermove', (e) => {
     const dy = e.clientY - lastPtrY;
     if (Math.hypot(dx, dy) > 5 || dragMoved) {
       dragMoved = true;
-      // Right-drag or Shift+drag orbits the play area! Left-drag pans!
       if (dragButton === 2 || e.shiftKey) {
         scene.orbitCameraByRadians(dx * 0.0085);
         renderDraftTray();
@@ -681,7 +745,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (!isDragging) return;
   if (activePointers.size === 0) isDragging = false;
 
-  if (!dragMoved && started) {
+  if (!dragMoved && started && !sim.pendingRelicChoice) {
     if (e.pointerType === 'touch') {
       const h = scene.screenToHex(e.clientX, e.clientY);
       if (!h) return;
@@ -703,7 +767,6 @@ canvas.addEventListener('pointerup', (e) => {
     } else if (dragButton === 0) {
       const h = scene.screenToHex(e.clientX, e.clientY);
       if (h) {
-        // Clicking an existing razed plot prioritizes rebuilding it; clicking a Watchtower toggles Priority Garrison!
         if (sim.interactExistingTileAt(h.q, h.r)) {
           audio.playSelect();
           return;
@@ -736,15 +799,15 @@ canvas.addEventListener('wheel', (e) => {
   scene.zoomBy(factor);
 }, { passive: false });
 
-// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   keysHeld.add(k);
 
   if (!started) {
-    if (k === 'enter' || k === ' ') ui.btnStart.click();
+    if (k === 'enter' || k === ' ') ui.btnStartLong.click();
     return;
   }
+  if (sim.pendingRelicChoice) return;
 
   if (k === 'r') {
     if (!e.repeat) sim.rotateSelectedPiece(1);
@@ -768,7 +831,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     sim.paused = !sim.paused;
   } else if (k === 'g') {
-    sim.toggleRallyHorn();
+    if (!sim.zenMode) sim.toggleRallyHorn();
   } else if (k === 'c') {
     scene.centerCamera();
     renderDraftTray();
@@ -792,6 +855,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 
 renderDraftTray();
+renderSteleAndSealsStrip();
 updateHud();
 
 let lastTime = performance.now();
@@ -811,9 +875,11 @@ function frame(now) {
 
   const activeHex = touchPreviewHex || (!isDragging ? hoverHex : null);
   const hoveringOccupied = activeHex
-    ? sim.tiles.has(hexKey(activeHex.q, activeHex.r)) || sim.steleKeys.has(hexKey(activeHex.q, activeHex.r))
+    ? sim.tiles.has(hexKey(activeHex.q, activeHex.r)) ||
+      sim.steleKeys.has(hexKey(activeHex.q, activeHex.r)) ||
+      sim.relics.some((r) => r.discovered && r.key === hexKey(activeHex.q, activeHex.r))
     : false;
-  const preview = started && activeHex && !hoveringOccupied
+  const preview = started && activeHex && !hoveringOccupied && !sim.pendingRelicChoice
     ? sim.previewPiece(activeHex.q, activeHex.r)
     : null;
 

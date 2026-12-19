@@ -15,12 +15,77 @@ export const BIOME = {
 };
 
 export const BIOME_INFO = {
-  [BIOME.ROAD]:    { name: 'Road',    color: '#b89968', topHex: 0xb89968, sideHex: 0x7c6542, role: 'Fast path & stele reach' },
-  [BIOME.PASTURE]: { name: 'Pasture', color: '#79a857', topHex: 0x79a857, sideHex: 0x4f7137, role: 'Grain; 3+ = Granary; +Canal = 2×' },
-  [BIOME.WATER]:   { name: 'Canal',   color: '#3c8e96', topHex: 0x3c8e96, sideHex: 0x245a60, role: 'Blocks cavalry, irrigates & floats boats' },
-  [BIOME.RIDGE]:   { name: 'Ridge',   color: '#6b7785', topHex: 0x6b7785, sideHex: 0x444c56, role: 'Wall & Stone; 2+ = Watchtower' },
-  [BIOME.HAMLET]:  { name: 'Hamlet',  color: '#c96848', topHex: 0xc96848, sideHex: 0x86402a, role: '+2 Worker cap & spawns workers' },
+  [BIOME.ROAD]:    { name: 'Road',    color: '#cbb286', topHex: 0xcbb286, sideHex: 0x917a54, role: 'Fast path & frontier reach' },
+  [BIOME.PASTURE]: { name: 'Pasture', color: '#7ea664', topHex: 0x7ea664, sideHex: 0x567443, role: 'Grain; 3+ = Granary; +Canal = 2×' },
+  [BIOME.WATER]:   { name: 'Canal',   color: '#4c8e99', topHex: 0x4c8e99, sideHex: 0x31616a, role: 'Blocks wraiths, irrigates & floats boats' },
+  [BIOME.RIDGE]:   { name: 'Ridge',   color: '#6e737b', topHex: 0x6e737b, sideHex: 0x494d54, role: 'Wall & Stone; 2+ = Watchtower' },
+  [BIOME.HAMLET]:  { name: 'Hamlet',  color: '#c26045', topHex: 0xc26045, sideHex: 0x873f2c, role: '+2 Worker cap & spawns workers' },
 };
+
+/**
+ * A Fire Upon the Deep-inspired Radial Depth Zones:
+ *  Zone 1 (<= 7):  Inner Pass — safe hearthland & first hidden Jade veins
+ *  Zone 2 (<= 14): Jade Steppe — rich Jade veins, Ruins & Steles
+ *  Zone 3 (<= 20): Deep Frontier — Cinnabar veins & Antiquities of the World
+ */
+export function getDepthZone(q, r) {
+  const d = hexDist(0, 0, q, r);
+  if (d <= 7) return { zone: 1, name: 'Inner Pass' };
+  if (d <= 14) return { zone: 2, name: 'Jade Steppe' };
+  return { zone: 3, name: 'Deep Frontier' };
+}
+
+/**
+ * Deterministically seed hidden geological veins across the 20-hex frontier.
+ * "They were always there — we just couldn't see them yet!"
+ * Returns Map<hexKey, { q, r, kind: 'jade' | 'cinnabar', tier: 1 | 2 }>.
+ */
+/**
+ * Deterministic infinite hidden geological vein lookup:
+ * "They were always there — we just couldn't see them yet!"
+ * Works for ANY (q, r) across an unbounded frontier.
+ */
+export function getVeinAt(q, r, seed = 8842, blockedKeys = null) {
+  const k = hexKey(q, r);
+  if (blockedKeys && blockedKeys.has(k)) return null;
+
+  // Guarantee 2 Jade veins right under / beside the starting settlement so the Jade Sight reveal hits home!
+  if ((q === 0 && r === -1) || (q === 2 && r === 0)) {
+    return { q, r, kind: 'jade', tier: 1 };
+  }
+
+  const d = hexDist(0, 0, q, r);
+  if (d < 2) return null;
+
+  // Deterministic 2D integer hash -> [0, 1)
+  let n = Math.imul(q + 31337, 374761393) + Math.imul(r - 19283, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  const roll = ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+
+  if (d <= 15 && roll < 0.045) {
+    return { q, r, kind: 'jade', tier: 1 };
+  }
+  if (d >= 9 && roll < 0.040) {
+    return { q, r, kind: 'cinnabar', tier: 2 };
+  }
+  if (d > 15 && roll >= 0.040 && roll < 0.072) {
+    return { q, r, kind: 'jade', tier: 1 };
+  }
+  return null;
+}
+
+export function generateHiddenVeins(seed = 8842, blockedKeys = new Set(), initialRadius = 24) {
+  const veins = new Map();
+  for (let q = -initialRadius; q <= initialRadius; q++) {
+    for (let r = -initialRadius; r <= initialRadius; r++) {
+      if (hexDist(0, 0, q, r) > initialRadius) continue;
+      const v = getVeinAt(q, r, seed, blockedKeys);
+      if (v) veins.set(hexKey(q, r), v);
+    }
+  }
+  return veins;
+}
 
 // 6 axial neighbor directions in CCW order (flat-top hexes)
 export const HEX_DIRS = [
@@ -498,18 +563,18 @@ function bfsWaterPath(startKey, goalKey, waterComp) {
   return null;
 }
 
-export function validatePlacement(cells, tileMap, steleKeys, maxRadius = 15) {
+export function validatePlacement(cells, tileMap, landmarkKeys, maxRadius = Infinity) {
   let touchesSettlement = false;
   for (const c of cells) {
-    if (hexDist(0, 0, c.q, c.r) > maxRadius) {
+    if (Number.isFinite(maxRadius) && hexDist(0, 0, c.q, c.r) > maxRadius) {
       return { valid: false, reason: 'Outside frontier bounds' };
     }
     const k = hexKey(c.q, c.r);
     if (tileMap.has(k)) {
       return { valid: false, reason: 'Overlaps existing tile' };
     }
-    if (steleKeys.has(k)) {
-      return { valid: false, reason: 'Cannot build on top of a Stele' };
+    if (landmarkKeys.has(k)) {
+      return { valid: false, reason: 'Cannot build on top of a Landmark' };
     }
     if (!touchesSettlement) {
       for (const n of hexNeighbors(c.q, c.r)) {
@@ -526,7 +591,7 @@ export function validatePlacement(cells, tileMap, steleKeys, maxRadius = 15) {
   return { valid: true, reason: '' };
 }
 
-export function previewPlacementSynergies(cells, tileMap, _currentFeatures, steles) {
+export function previewPlacementSynergies(cells, tileMap, _currentFeatures, steles, relics = [], getVeinFn = null, veinSight = 0) {
   const beforeMap = new Map();
   for (const [k, t] of tileMap.entries()) {
     if (!t.destroyed) beforeMap.set(k, t);
@@ -549,7 +614,24 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   let newGranaries = 0;
   let newIrrigated = 0;
   let newCourtyards = 0;
+  let claimsJade = 0;
+  let claimsCinnabar = 0;
   const effects = [];
+
+  for (const c of cells) {
+    if (getVeinFn && veinSight >= 1) {
+      const v = getVeinFn(c.q, c.r);
+      if (v && v.tier <= veinSight && c.biome !== BIOME.WATER) {
+        if (v.kind === 'jade') {
+          claimsJade++;
+          effects.push({ q: c.q, r: c.r, key: hexKey(c.q, c.r), isNeighbor: false, kind: 'jade', label: '◆ JADE VEIN' });
+        } else if (v.kind === 'cinnabar') {
+          claimsCinnabar++;
+          effects.push({ q: c.q, r: c.r, key: hexKey(c.q, c.r), isNeighbor: false, kind: 'cinnabar', label: '◆ CINNABAR VEIN' });
+        }
+      }
+    }
+  }
 
   for (const [k, nf] of afterFeatures.entries()) {
     const of = beforeFeatures.get(k);
@@ -619,10 +701,31 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
     }
   }
 
+  let connectsRelic = false;
+  for (const relic of relics) {
+    if (!relic.discovered || relic.connected || relic.excavated) continue;
+    for (const n of hexNeighbors(relic.q, relic.r)) {
+      const nk = hexKey(n.q, n.r);
+      if (newKeys.has(nk)) {
+        connectsRelic = true;
+        steleLinks.push({ fromQ: n.q, fromR: n.r, stele: relic });
+        effects.push({
+          q: relic.q, r: relic.r, key: relic.key, isNeighbor: true,
+          kind: 'relic',
+          label: relic.isAntiquity ? '◈ ANTIQUITY SITE' : '◈ EXCAVATE RUIN',
+        });
+        break;
+      }
+    }
+  }
+
   const newWaterway = afterRoutes > beforeRoutes;
 
   const tags = [];
-  if (steleLinks.length > 0) tags.push('✦ Connects Stele!');
+  if (connectsRelic) tags.push('◈ Connects Ruin!');
+  if (steleLinks.length > 0 && !connectsRelic) tags.push('✦ Connects Stele!');
+  if (claimsJade > 0) tags.push(`◆ +${claimsJade} Jade Vein`);
+  if (claimsCinnabar > 0) tags.push(`◆ +${claimsCinnabar} Cinnabar Vein`);
   if (newTowers > 0) tags.push(`+${newTowers} Watchtower`);
   if (newFortified > 0) tags.push(`+${newFortified} Fortified`);
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);
@@ -640,7 +743,7 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
  * - RIDGES are heavy barriers (cost = 18.0), strongly funneling cavalry around walls!
  * - Open steppe & Roads: cost 1.0.
  */
-export function buildCavalryFlowField(tileMap, arenaRadius = 18) {
+export function buildCavalryFlowField(tileMap, arenaRadius = 23) {
   const dist = new Map();
   const next = new Map();
   const pq = [];
@@ -708,14 +811,15 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 18) {
  * Trace a sample path along the cavalry flow-field from an incoming compass angle
  * so the player can visually see how Rivers and Ridges bend the horde's charge!
  */
-export function traceCavalryPreviewPath(sectorAngle, cavalryFlow, maxSteps = 22) {
-  const startX = Math.cos(sectorAngle) * 19.5;
-  const startZ = Math.sin(sectorAngle) * 19.5;
+export function traceCavalryPreviewPath(sectorAngle, cavalryFlow, spawnWorldRadius = 26.5, maxSteps = 30) {
+  const startX = Math.cos(sectorAngle) * spawnWorldRadius;
+  const startZ = Math.sin(sectorAngle) * spawnWorldRadius;
   let cur = worldToHex(startX, startZ);
-  // Clamp start into arena radius 16
-  while (hexDist(0, 0, cur.q, cur.r) > 16) {
+  let tries = 0;
+  while (!cavalryFlow.next.has(hexKey(cur.q, cur.r)) && tries < 12) {
     const wp = hexToWorld(cur.q, cur.r);
-    cur = worldToHex(wp.x * 0.9, wp.z * 0.9);
+    cur = worldToHex(wp.x * 0.88, wp.z * 0.88);
+    tries++;
   }
 
   const pts = [];

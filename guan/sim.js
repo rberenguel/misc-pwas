@@ -9,6 +9,8 @@ import {
   hexNeighbors,
   hexToWorld,
   worldToHex,
+  getDepthZone,
+  getVeinAt,
   generateDraftPiece,
   getPieceCellsAt,
   computeTileFeatures,
@@ -23,10 +25,162 @@ import {
 export const ROLES = ['harvest', 'build', 'garrison', 'scholar'];
 
 const STELE_DEFS = [
-  { id: 'bow',     q: 6,  r: -7, name: 'Stele of the Hornbow',  boon: '+35% Watchtower range & arrow damage', color: 0xf0c05a },
-  { id: 'earth',   q: -7, r: 1,  name: 'Stele of Rammed Earth', boon: '+50% wall durability & rebuild speed', color: 0xd98a5b },
-  { id: 'sluice',  q: 7,  r: -1, name: 'Stele of Canal Locks',  boon: '+50% Pasture yield & faster births',   color: 0x62d0c4 },
-  { id: 'courier', q: -5, r: 8,  name: 'Stele of Swift Riders', boon: '+35% villager & pikeman speed',        color: 0xa4d96c },
+  { id: 'bow',     q: 6,  r: -7, name: 'Stele of the Hornbow',  boon: '+35% Watchtower range & arrow damage', color: 0xb88424 },
+  { id: 'earth',   q: -7, r: 1,  name: 'Stele of Rammed Earth', boon: '+50% wall durability & rebuild speed', color: 0xa44e32 },
+  { id: 'sluice',  q: 7,  r: -1, name: 'Stele of Canal Locks',  boon: '+50% Pasture yield & faster births',   color: 0x2c7a7e },
+  { id: 'courier', q: -5, r: 8,  name: 'Stele of Swift Riders', boon: '+35% villager & pikeman speed',        color: 0x4b7f3e },
+];
+
+// Stellaris-style Buried Relics & Chain-Revealed Antiquities of the World!
+const RELIC_DEFS = [
+  {
+    id: 'compass',
+    q: 4, r: -1,
+    kanji: '玉',
+    name: "The Geomancer's Compass",
+    isAntiquity: false,
+    discovered: true,
+    story: 'Beneath weathered flagstones, your scholars unearth a bronze lodestone spoon engraved with subterranean ley lines. Holding it over the parchment reveals shimmering seams of uncut Jade that were beneath your pass all along.',
+    choices: [
+      {
+        id: 'attune_jade',
+        title: 'Attune the Jade Needle',
+        desc: 'Unlock Jade Sight (reveals hidden Jade Veins for workers to mine) & reveal The Sunken Bronze Bell in the Jade Steppe.',
+      },
+      {
+        id: 'survey_pass',
+        title: 'Survey & Reinforce',
+        desc: 'Unlock Jade Sight, gain +4 Stone & +1 Villager immediately, and reveal The Sunken Bronze Bell.',
+      },
+    ],
+  },
+  {
+    id: 'observatory',
+    q: -5, r: -1,
+    kanji: '星',
+    name: 'Ruined Star Observatory',
+    isAntiquity: false,
+    discovered: true,
+    story: 'A collapsed armillary tower still points toward deep strata in the outer frontier. Its bronze tablets speak of crimson Cinnabar seams far beyond the Inner Pass.',
+    choices: [
+      {
+        id: 'deep_sight',
+        title: 'Chart the Deep Veins',
+        desc: 'Unlock Deep Sight (reveals Cinnabar Veins — each Cinnabar mined adds +8% tower & pikeman power) & reveal The Obsidian Gate.',
+      },
+      {
+        id: 'brass_optics',
+        title: 'Regrind Watchtower Lenses',
+        desc: 'Unlock Deep Sight, permanently extend Watchtower range +25%, and reveal The Obsidian Gate.',
+      },
+    ],
+  },
+  {
+    id: 'sluice_ledger',
+    q: -2, r: 6,
+    kanji: '舟',
+    name: 'Forgotten Sluice Ledger',
+    isAntiquity: false,
+    discovered: true,
+    story: 'Oilskin scrolls sealed inside a brick cistern detail ancient Grand Canal lockworks and imperial river barges.',
+    choices: [
+      {
+        id: 'grand_barges',
+        title: 'Enact the Canal Charter',
+        desc: 'Canal Trade Boats deliver double cargo (+2 Grain / +2 Stone) & reveal The Lotus Aqueduct.',
+      },
+      {
+        id: 'river_guard',
+        title: 'Arm the River Militia',
+        desc: 'Pikemen gain +35 max HP & faster stride, plus reveal The Lotus Aqueduct.',
+      },
+    ],
+  },
+  {
+    id: 'armory',
+    q: 3, r: 5,
+    kanji: '戟',
+    name: 'Terracotta Armory',
+    isAntiquity: false,
+    discovered: true,
+    story: 'Rows of silent clay halberdiers stand guard over racks of bronze polearms untouched for centuries.',
+    choices: [
+      {
+        id: 'reforge_pikes',
+        title: 'Reforge the Bronze Halberds',
+        desc: 'Pikemen deal +40% damage against spectral horsemen (+2 Jade).',
+      },
+      {
+        id: 'raise_banner',
+        title: 'Raise the Ancestral Banner',
+        desc: '+2 Villagers immediately & +3 permanent Worker cap (+2 Jade).',
+      },
+    ],
+  },
+  // --- CHAIN-REVEALED ANTIQUITIES OF THE WORLD (Outer Frontier & Beyond!) ---
+  {
+    id: 'bronze_bell',
+    q: 11, r: -5,
+    kanji: '鐘',
+    name: 'Antiquity: The Sunken Bronze Bell',
+    isAntiquity: true,
+    discovered: false,
+    story: 'Half-buried in the Jade Steppe sits an immense dynasty bell cast with cloud-scroll reliefs. Its chime carries across leagues of parchment.',
+    choices: [
+      {
+        id: 'bell_hearth',
+        title: 'Hang Above the Hearth',
+        desc: '+4 Jade, +2 Villagers, and faster worker growth across all Hamlets.',
+      },
+      {
+        id: 'bell_toll',
+        title: 'Toll Against the Dark',
+        desc: '+4 Jade & spectral wraith horsemen suffer -20% HP permanently.',
+      },
+    ],
+  },
+  {
+    id: 'obsidian_gate',
+    q: -13, r: -2,
+    kanji: '門',
+    name: 'Antiquity: The Obsidian Gate',
+    isAntiquity: true,
+    discovered: false,
+    story: 'In the Deep Frontier stands a monolithic black gate carved before any living record. Beyond it, the wraiths gather in silence.',
+    choices: [
+      {
+        id: 'seal_gate',
+        title: 'Seal the Outer Threshold',
+        desc: '+5 Jade, +3 Cinnabar, and +30% durability on all walls and Hamlets.',
+      },
+      {
+        id: 'study_gate',
+        title: 'Transcribe the Gate Script',
+        desc: '+7 Jade, +2 Cinnabar, and Scholars excavate & study 50% faster.',
+      },
+    ],
+  },
+  {
+    id: 'lotus_aqueduct',
+    q: -6, r: 14,
+    kanji: '蓮',
+    name: 'Antiquity: The Lotus Aqueduct',
+    isAntiquity: true,
+    discovered: false,
+    story: 'Tiered marble channels feed crystal mountain water out into the arid southern steppe.',
+    choices: [
+      {
+        id: 'imperial_paddies',
+        title: 'Flood the Imperial Terraces',
+        desc: '+4 Jade & all Pastures harvest 40% faster.',
+      },
+      {
+        id: 'jade_barges',
+        title: 'Charter Jade River Barges',
+        desc: '+3 Jade & Canal Trade Boats now also ferry +1 Jade on deliveries!',
+      },
+    ],
+  },
 ];
 
 const SECTOR_NAMES = [
@@ -51,7 +205,9 @@ export class GuanSim {
   }
 
   reset(opts = {}) {
-    this.zenMode = Boolean(opts.zenMode);
+    this.mode = opts.mode || (opts.zenMode ? 'zen' : 'long'); // 'long' | 'fast' | 'zen'
+    this.zenMode = this.mode === 'zen';
+    this.worldSeed = opts.seed || 8842;
     this.time = 0;
     this.paused = false;
     this.speed = 1;
@@ -61,15 +217,21 @@ export class GuanSim {
 
     this.grain = 6;
     this.stone = 8;
+    this.jade = 0;
+    this.cinnabar = 0;
+    this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Deep Cinnabar Sight
+    this.pendingRelicChoice = null;
+    this.collectedSeals = [];
     this.totalPiecesPlaced = 0;
     this.raidersDefeated = 0;
 
     this.tiles = new Map();
     this.features = new Map();
     this.cavalryFlow = { dist: new Map(), next: new Map() };
-    this.boats = []; // Toy canal sampans gliding along waterways between Hamlets/Granaries
+    this.boats = [];
     this.priorityRepairKey = null;
-    this.priorityTowers = new Set(); // Player-marked priority Watchtowers
+    this.priorityTowers = new Set();
+    this.maxTileHexDist = 4;
     this.mapVersion = 1;
 
     this.steles = STELE_DEFS.map((d) => ({
@@ -81,11 +243,32 @@ export class GuanSim {
     }));
     this.steleKeys = new Set(this.steles.map((s) => s.key));
 
+    this.relics = RELIC_DEFS.map((d) => ({
+      ...d,
+      key: hexKey(d.q, d.r),
+      connected: false,
+      progress: 0,
+      excavated: false,
+    }));
+    this.relicKeys = new Set(this.relics.map((r) => r.key));
+    this.landmarkKeys = new Set([...this.steleKeys, ...this.relicKeys]);
+
     this.boons = {
       bow: false,
       earth: false,
       sluice: false,
       courier: false,
+      brassOptics: false,
+      grandBarges: false,
+      jadeBarges: false,
+      riverGuard: false,
+      reforgePikes: false,
+      extraCap: 0,
+      bellHearth: false,
+      bellToll: false,
+      sealGate: false,
+      studyFast: false,
+      imperialPaddies: false,
     };
 
     this.villagers = [];
@@ -93,8 +276,8 @@ export class GuanSim {
     this.roleQuotas = {
       harvest: 2,
       build: 1,
-      garrison: 2, // 1 Watchtower Archer + 1 Frontier Pikeman right away!
-      scholar: 0,
+      garrison: this.zenMode ? 0 : 1,
+      scholar: this.zenMode ? 2 : 1,
     };
     this.savedQuotas = null;
     this.rallyActive = false;
@@ -103,13 +286,12 @@ export class GuanSim {
     this.arrows = [];
     this.fxEvents = [];
 
-    // Wave pacing — raids dormant until Richness >= 14
-    this.raidThreshold = 14;
+    this.raidThreshold = this.mode === 'fast' ? 10 : 14;
     this.raidsUnlocked = false;
     this.waveNumber = 0;
     this.waveActive = false;
-    this.waveTimer = 75;
-    this.waveDuration = 75;
+    this.waveTimer = this.mode === 'fast' ? 45 : 85;
+    this.waveDuration = this.waveTimer;
     this.nextSector = this.pickNextSector();
     this.warningFired = false;
 
@@ -124,6 +306,10 @@ export class GuanSim {
       this.spawnVillager(0, 0);
     }
     this.rebalanceVillagerRoles();
+  }
+
+  getVein(q, r) {
+    return getVeinAt(q, r, this.worldSeed, this.landmarkKeys);
   }
 
   initStartingSettlement() {
@@ -167,7 +353,7 @@ export class GuanSim {
   }
 
   getBaseMaxHp(biome) {
-    const mult = this.boons?.earth ? 1.5 : 1.0;
+    const mult = (this.boons?.earth ? 1.5 : 1.0) * (this.boons?.sealGate ? 1.3 : 1.0);
     switch (biome) {
       case BIOME.RIDGE: return Math.round(240 * mult);
       case BIOME.HAMLET: return Math.round(180 * mult);
@@ -237,12 +423,22 @@ export class GuanSim {
     const piece = this.draft[this.selectedDraftIdx];
     if (!piece) return null;
     const cells = getPieceCellsAt(piece, anchorQ, anchorR);
-    const check = validatePlacement(cells, this.tiles, this.steleKeys, 14);
+    // Unbounded expansion in Long & Zen modes! Fast mode stays a compact 16-hex arena.
+    const maxR = this.mode === 'fast' ? 16 : Infinity;
+    const check = validatePlacement(cells, this.tiles, this.landmarkKeys, maxR);
     const affordable = this.stone >= piece.stoneCost;
     const valid = check.valid && affordable;
     const reason = !affordable ? `Need ${piece.stoneCost} Stone` : check.reason;
     const diff = check.valid
-      ? previewPlacementSynergies(cells, this.tiles, this.features, this.steles)
+      ? previewPlacementSynergies(
+          cells,
+          this.tiles,
+          this.features,
+          this.steles,
+          this.relics,
+          (q, r) => this.getVein(q, r),
+          this.veinSight
+        )
       : { tags: [], effects: [], steleLinks: [], afterFeatures: null };
     return {
       piece,
@@ -255,6 +451,126 @@ export class GuanSim {
       steleLinks: diff.steleLinks,
       afterFeatures: diff.afterFeatures,
     };
+  }
+
+  invokeJadeRite() {
+    if (this.jade < 3) return { ok: false, reason: 'Need 3 Jade' };
+    this.jade -= 3;
+    for (const v of this.villagers) v.hp = v.maxHp;
+    for (const t of this.tiles.values()) {
+      t.destroyed = false;
+      t.hp = t.maxHp;
+    }
+    const p = this.draft[this.selectedDraftIdx];
+    if (p) p.stoneCost = 0;
+    this.recomputeWorld(false);
+    this.pushFx('callout', { x: 0, z: 0, text: '◆ Jade Rite: Pass Restored & Piece Blessed!', color: '#1b6e52' });
+    this.emit('stele_completed');
+    return { ok: true };
+  }
+
+  resolveRelicChoice(choiceId) {
+    const relic = this.pendingRelicChoice;
+    if (!relic) return;
+    relic.excavated = true;
+    this.pendingRelicChoice = null;
+    this.paused = false;
+
+    this.collectedSeals.push({ kanji: relic.kanji, name: relic.name, isAntiquity: relic.isAntiquity });
+
+    const revealById = (id) => {
+      const target = this.relics.find((r) => r.id === id);
+      if (target && !target.discovered) {
+        target.discovered = true;
+        const wp = hexToWorld(target.q, target.r);
+        this.pushFx('callout', { x: wp.x, z: wp.z, text: `◈ ${target.name} Revealed!`, color: '#a8281e' });
+      }
+    };
+
+    const prevSight = this.veinSight;
+    switch (choiceId) {
+      case 'attune_jade':
+        this.veinSight = Math.max(this.veinSight, 1);
+        this.jade += 2;
+        revealById('bronze_bell');
+        break;
+      case 'survey_pass':
+        this.veinSight = Math.max(this.veinSight, 1);
+        this.stone += 4;
+        this.spawnVillager(0, 0);
+        this.rebalanceVillagerRoles();
+        revealById('bronze_bell');
+        break;
+      case 'deep_sight':
+        this.veinSight = Math.max(this.veinSight, 2);
+        this.cinnabar += 1;
+        revealById('obsidian_gate');
+        break;
+      case 'brass_optics':
+        this.veinSight = Math.max(this.veinSight, 2);
+        this.boons.brassOptics = true;
+        revealById('obsidian_gate');
+        break;
+      case 'grand_barges':
+        this.boons.grandBarges = true;
+        revealById('lotus_aqueduct');
+        break;
+      case 'river_guard':
+        this.boons.riverGuard = true;
+        this.rebalanceVillagerRoles();
+        revealById('lotus_aqueduct');
+        break;
+      case 'reforge_pikes':
+        this.boons.reforgePikes = true;
+        this.jade += 2;
+        break;
+      case 'raise_banner':
+        this.boons.extraCap += 3;
+        this.jade += 2;
+        this.spawnVillager(0, 0);
+        this.spawnVillager(0, 0);
+        this.rebalanceVillagerRoles();
+        break;
+      case 'bell_hearth':
+        this.boons.bellHearth = true;
+        this.jade += 4;
+        this.spawnVillager(0, 0);
+        this.spawnVillager(0, 0);
+        this.rebalanceVillagerRoles();
+        break;
+      case 'bell_toll':
+        this.boons.bellToll = true;
+        this.jade += 4;
+        break;
+      case 'seal_gate':
+        this.boons.sealGate = true;
+        this.jade += 5;
+        this.cinnabar += 3;
+        break;
+      case 'study_gate':
+        this.boons.studyFast = true;
+        this.jade += 7;
+        this.cinnabar += 2;
+        break;
+      case 'imperial_paddies':
+        this.boons.imperialPaddies = true;
+        this.jade += 4;
+        break;
+      case 'jade_barges':
+        this.boons.jadeBarges = true;
+        this.jade += 3;
+        break;
+    }
+
+    if (this.veinSight > prevSight) {
+      const msg = this.veinSight === 1
+        ? '◆ Jade Sight Unlocked! Hidden Jade Veins revealed beneath the earth!'
+        : '◆ Deep Sight Unlocked! Crimson Cinnabar Veins revealed in the outer steppe!';
+      this.pushFx('callout', { x: 0, z: 0, text: msg, color: this.veinSight === 1 ? '#1e7858' : '#a8281e' });
+    }
+
+    this.recomputeWorld(false);
+    this.emit('relic_resolved', { relic, choiceId });
   }
 
   placeSelectedPiece(anchorQ, anchorR) {
@@ -424,8 +740,27 @@ export class GuanSim {
       if (connected && !stele.connected) {
         stele.connected = true;
         const wp = hexToWorld(stele.q, stele.r);
-        this.pushFx('callout', { x: wp.x, z: wp.z, text: `✦ ${stele.name} Connected!`, color: '#7be3d6' });
+        this.pushFx('callout', { x: wp.x, z: wp.z, text: `✦ ${stele.name} Connected!`, color: '#1c6d73' });
         this.emit('stele_connected', { stele });
+      }
+    }
+
+    // Check Buried Relic / Antiquity connections
+    for (const relic of this.relics) {
+      if (!relic.discovered) continue;
+      let connected = false;
+      for (const n of hexNeighbors(relic.q, relic.r)) {
+        const nt = this.tiles.get(hexKey(n.q, n.r));
+        if (nt && nt.built && !nt.destroyed) {
+          connected = true;
+          break;
+        }
+      }
+      if (connected && !relic.connected) {
+        relic.connected = true;
+        const wp = hexToWorld(relic.q, relic.r);
+        this.pushFx('callout', { x: wp.x, z: wp.z, text: `◈ ${relic.name} Reached! (Assign SCHOLARS)`, color: '#9e261c' });
+        this.emit('stele_connected', { stele: relic });
       }
     }
 
@@ -460,18 +795,37 @@ export class GuanSim {
     }
     this.boats = nextBoats;
 
-    // Rebuild cavalry flow-field (with Water completely impassable!)
-    this.cavalryFlow = buildCavalryFlowField(this.tiles, 17);
+    // Track dynamic frontier extent so flow-field & camera expand endlessly with your pass!
+    let maxD = 4;
+    for (const t of this.tiles.values()) {
+      const d = hexDist(0, 0, t.q, t.r);
+      if (d > maxD) maxD = d;
+    }
+    this.maxTileHexDist = maxD;
+
+    // Rebuild cavalry flow-field dynamically around current frontier extent
+    this.cavalryFlow = buildCavalryFlowField(this.tiles, Math.min(48, Math.max(20, maxD + 10)));
     this.mapVersion++;
   }
 
   getRaidPreviewPath() {
     if (!this.raidsUnlocked || (!this.warningFired && !this.waveActive)) return [];
-    return traceCavalryPreviewPath(this.nextSector.angle, this.cavalryFlow, 22);
+    const spawnR = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
+    return traceCavalryPreviewPath(this.nextSector.angle, this.cavalryFlow, spawnR, 30);
+  }
+
+  getMaxDepthReached() {
+    let maxZ = 1;
+    for (const t of this.tiles.values()) {
+      if (!t.built || t.destroyed) continue;
+      const z = getDepthZone(t.q, t.r).zone;
+      if (z > maxZ) maxZ = z;
+    }
+    return maxZ;
   }
 
   getPopCap() {
-    let cap = 4; // Base citadel hearth capacity (+2 from starting Hamlet = 6)
+    let cap = 4 + (this.boons?.extraCap || 0);
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
       if (t.biome === BIOME.HAMLET) {
@@ -483,8 +837,10 @@ export class GuanSim {
   }
 
   getSpawnGrainCost() {
-    const base = 5 + Math.floor(this.villagers.length * 1.15);
-    return this.boons.sluice ? Math.max(4, Math.round(base * 0.75)) : base;
+    let base = 5 + Math.floor(this.villagers.length * 1.15);
+    if (this.boons.sluice) base *= 0.78;
+    if (this.boons.bellHearth) base *= 0.78;
+    return Math.max(4, Math.round(base));
   }
 
   getWatchtowerStats() {
@@ -743,14 +1099,19 @@ export class GuanSim {
   }
 
   deliverBoatCargo(boat, x, z) {
+    const amt = this.boons.grandBarges ? 2 : 1;
     if (boat.cargo === 'grain') {
-      this.grain += 1;
-      this.pushFx('callout', { x, z, text: '⛵ +1 Grain', color: '#f3d474' });
+      this.grain += amt;
+      this.pushFx('callout', { x, z, text: `⛵ +${amt} Grain`, color: '#8f6514' });
       boat.cargo = 'stone';
     } else {
-      this.stone += 1;
-      this.pushFx('callout', { x, z, text: '⛵ +1 Stone', color: '#b4c4d4' });
+      this.stone += amt;
+      this.pushFx('callout', { x, z, text: `⛵ +${amt} Stone`, color: '#454e59' });
       boat.cargo = 'grain';
+    }
+    if (this.boons.jadeBarges) {
+      this.jade += 1;
+      this.pushFx('callout', { x: x + 0.3, z: z - 0.3, text: '◆ +1 Jade', color: '#1b6e52' });
     }
   }
 
@@ -777,13 +1138,13 @@ export class GuanSim {
     if (!this.raidsUnlocked) {
       if (this.getRichness() >= this.raidThreshold) {
         this.raidsUnlocked = true;
-        this.waveDuration = 75;
-        this.waveTimer = 75;
+        this.waveDuration = this.mode === 'fast' ? 45 : 90 + Math.round(Math.random() * 25);
+        this.waveTimer = this.waveDuration;
         this.pushFx('callout', {
           x: 0,
           z: 0,
-          text: 'Your prosperity draws steppe scouts…',
-          color: '#f2b866',
+          text: 'Your prosperity stirs the outer steppe…',
+          color: '#9e261c',
         });
         this.emit('raids_unlocked');
       }
@@ -807,7 +1168,13 @@ export class GuanSim {
       const rewardGrain = 2 + Math.min(3, Math.floor(this.waveNumber / 3));
       this.stone += rewardStone;
       this.grain += rewardGrain;
-      this.waveDuration = Math.max(48, 72 - this.waveNumber * 2.2);
+      if (this.mode === 'fast') {
+        this.waveDuration = Math.max(36, 56 - this.waveNumber * 2.2);
+      } else {
+        const depth = this.getMaxDepthReached();
+        const base = Math.max(58, 98 - depth * 10 - this.waveNumber * 2);
+        this.waveDuration = Math.round(base * (0.85 + Math.random() * 0.35));
+      }
       this.waveTimer = this.waveDuration;
       this.nextSector = this.pickNextSector();
       this.emit('wave_cleared', {
@@ -830,16 +1197,21 @@ export class GuanSim {
       sectors.push(alt);
     }
 
+    const depthMult = 1 + (this.getMaxDepthReached() - 1) * 0.18;
+    const bellDebuff = this.boons.bellToll ? 0.8 : 1.0;
+    const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
+
     const total = baseCount + lancerCount;
     for (let i = 0; i < total; i++) {
       const sector = sectors[i % sectors.length];
       const isLancer = i >= baseCount;
       const spread = (Math.random() - 0.5) * 0.65;
       const angle = sector.angle + spread;
-      const dist = 21.0 + Math.random() * 4.0;
+      const dist = spawnBaseDist + Math.random() * 4.5;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       const h = worldToHex(x, z);
+      const hpVal = Math.round((isLancer ? 135 + this.waveNumber * 18 : 68 + this.waveNumber * 12) * depthMult * bellDebuff);
 
       this.raiders.push({
         id: this.nextEntityId++,
@@ -850,12 +1222,11 @@ export class GuanSim {
         vz: -Math.sin(angle),
         q: h.q,
         r: h.r,
-        // Formidable spectral wraith horsemen — raids genuinely threaten workers & plots!
-        hp: isLancer ? 135 + this.waveNumber * 18 : 68 + this.waveNumber * 12,
-        maxHp: isLancer ? 135 + this.waveNumber * 18 : 68 + this.waveNumber * 12,
+        hp: hpVal,
+        maxHp: hpVal,
         speed: isLancer ? 2.15 : 2.7,
-        damage: isLancer ? 28 : 18,
-        range: isLancer ? 1.4 : 1.65, // Must reach land bank — cannot shoot across rivers!
+        damage: Math.round((isLancer ? 28 : 18) * depthMult),
+        range: isLancer ? 1.4 : 1.65,
         attackCooldown: 0.35 + Math.random() * 0.4,
         hurtFlash: 0,
         gallopPhase: Math.random() * Math.PI * 2,
@@ -989,7 +1360,8 @@ export class GuanSim {
       v.state = 'fighting';
       if (v.attackCooldown <= 0) {
         v.attackCooldown = 0.82;
-        const dmg = this.boons.bow ? 27 : 22;
+        const cinnMult = 1 + this.cinnabar * 0.08;
+        const dmg = Math.round((this.boons.bow ? 27 : 22) * (this.boons.reforgePikes ? 1.4 : 1.0) * cinnMult);
         target.hp -= dmg;
         target.hurtFlash = 1;
         this.pushFx('hit', { x: target.x, z: target.z, color: 0xffe49c });
@@ -1082,8 +1454,16 @@ export class GuanSim {
       }
     }
 
-    // 2. Scholar role -> study a connected uncompleted Stele
+    // 2. Scholar role -> excavate connected Ruins/Antiquities first, then decipher Steles!
     if (v.role === 'scholar') {
+      const relic = this.findConnectedRelic(v.q, v.r);
+      if (relic) {
+        const adj = this.findAdjacentBuiltTile(relic.q, relic.r);
+        if (adj) {
+          this.sendVillagerTo(v, adj.q, adj.r, relic.key, 'excavate');
+          return;
+        }
+      }
       const stele = this.findConnectedStele(v.q, v.r);
       if (stele) {
         const adj = this.findAdjacentBuiltTile(stele.q, stele.r);
@@ -1146,10 +1526,16 @@ export class GuanSim {
     if (v.taskType === 'deliver') {
       if (v.carry === 'grain') {
         this.grain += v.carryAmount;
-        this.pushFx('callout', { x: v.x, z: v.z, text: `+${v.carryAmount} Grain`, color: '#f3d474' });
+        this.pushFx('callout', { x: v.x, z: v.z, text: `+${v.carryAmount} Grain`, color: '#8a6212' });
       } else if (v.carry === 'stone') {
         this.stone += v.carryAmount;
-        this.pushFx('callout', { x: v.x, z: v.z, text: `+${v.carryAmount} Stone`, color: '#b8c6d6' });
+        this.pushFx('callout', { x: v.x, z: v.z, text: `+${v.carryAmount} Stone`, color: '#454e59' });
+      } else if (v.carry === 'jade') {
+        this.jade += v.carryAmount;
+        this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Jade`, color: '#1b6e52' });
+      } else if (v.carry === 'cinnabar') {
+        this.cinnabar += v.carryAmount;
+        this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Cinnabar`, color: '#a8281e' });
       }
       v.carry = null;
       v.carryAmount = 1;
@@ -1181,6 +1567,7 @@ export class GuanSim {
         tile.hp = Math.min(tile.maxHp, tile.hp + (tile.maxHp * 0.55 * dt) / 2.8);
         if (tile.buildProgress >= 100) {
           tile.built = true;
+          tile.builtAt = this.time;
           tile.destroyed = false;
           tile.maxHp = this.getBaseMaxHp(tile.biome);
           tile.hp = tile.maxHp;
@@ -1226,6 +1613,7 @@ export class GuanSim {
       if (f?.irrigated) workDuration *= 0.62;
       if (f?.granary) workDuration *= 0.72;
       if (this.boons.sluice) workDuration *= 0.7;
+      if (this.boons.imperialPaddies) workDuration *= 0.72;
 
       v.workTimer += dt;
       if (v.workTimer >= workDuration) {
@@ -1251,13 +1639,46 @@ export class GuanSim {
       return;
     }
 
+    if (v.taskType === 'harvest_vein') {
+      const tile = this.tiles.get(v.targetKey);
+      const vein = tile ? this.getVein(tile.q, tile.r) : null;
+      if (!tile || !tile.built || tile.destroyed || !vein || vein.tier > this.veinSight) {
+        v.state = 'idle';
+        return;
+      }
+      v.workTimer += dt;
+      if (v.workTimer >= 5.2) {
+        v.carry = vein.kind;
+        v.carryAmount = 1;
+        v.state = 'idle';
+      }
+      return;
+    }
+
+    if (v.taskType === 'excavate') {
+      const relic = this.relics.find((r) => r.key === v.targetKey);
+      if (!relic || relic.excavated || !relic.connected || this.pendingRelicChoice) {
+        v.state = 'idle';
+        return;
+      }
+      const rate = (relic.isAntiquity ? 4.8 : 7.5) * (this.boons.studyFast ? 1.5 : 1.0);
+      relic.progress = Math.min(100, relic.progress + rate * dt);
+      if (relic.progress >= 100 && !this.pendingRelicChoice) {
+        this.pendingRelicChoice = relic;
+        this.paused = true;
+        this.emit('relic_event', { relic });
+        v.state = 'idle';
+      }
+      return;
+    }
+
     if (v.taskType === 'study') {
       const stele = this.steles.find((s) => s.key === v.targetKey);
       if (!stele || stele.completed || !stele.connected) {
         v.state = 'idle';
         return;
       }
-      stele.progress = Math.min(100, stele.progress + 3.6 * dt);
+      stele.progress = Math.min(100, stele.progress + 3.6 * (this.boons.studyFast ? 1.5 : 1.0) * dt);
       if (stele.progress >= 100) {
         stele.completed = true;
         this.boons[stele.id] = true;
@@ -1322,6 +1743,20 @@ export class GuanSim {
     return outer[Math.floor(Math.random() * outer.length)];
   }
 
+  findConnectedRelic(q, r) {
+    let best = null;
+    let bestD = Infinity;
+    for (const rel of this.relics) {
+      if (!rel.discovered || !rel.connected || rel.excavated) continue;
+      const d = hexDist(q, r, rel.q, rel.r);
+      if (d < bestD) {
+        bestD = d;
+        best = rel;
+      }
+    }
+    return best;
+  }
+
   findConnectedStele(q, r) {
     let best = null;
     let bestD = Infinity;
@@ -1372,8 +1807,13 @@ export class GuanSim {
     const preferStone = this.stone < this.grain * 0.9 || this.stone < 5;
     const pastures = [];
     const quarries = [];
+    const veinSites = [];
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
+      if (this.veinSight >= 1 && t.biome !== BIOME.WATER) {
+        const vein = this.getVein(t.q, t.r);
+        if (vein && vein.tier <= this.veinSight) veinSites.push(t);
+      }
       if (t.biome === BIOME.PASTURE) pastures.push(t);
       else if (t.biome === BIOME.RIDGE) {
         const f = this.features.get(k);
@@ -1397,6 +1837,9 @@ export class GuanSim {
       return { q: best.q, r: best.r, key: best.key, kind };
     };
 
+    if (veinSites.length > 0 && Math.random() < 0.34) {
+      return pickClosest(veinSites, 'harvest_vein');
+    }
     if (preferStone && quarries.length > 0) return pickClosest(quarries, 'harvest_stone');
     if (pastures.length > 0) return pickClosest(pastures, 'harvest_grain');
     if (quarries.length > 0) return pickClosest(quarries, 'harvest_stone');
@@ -1425,7 +1868,8 @@ export class GuanSim {
   updateWatchtowers(dt) {
     if (this.raiders.length === 0) return;
 
-    const bowMult = this.boons.bow ? 1.35 : 1.0;
+    const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
+    const cinnMult = 1 + this.cinnabar * 0.08;
 
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
@@ -1453,7 +1897,7 @@ export class GuanSim {
       }
 
       if (target) {
-        const dmg = Math.round((f.fortified ? 25 : 19) * bowMult);
+        const dmg = Math.round((f.fortified ? 25 : 19) * (this.boons.bow ? 1.35 : 1.0) * cinnMult);
         t.fireCooldown = (f.fortified ? 0.80 : 1.02) / Math.pow(archers, 0.72);
         this.arrows.push({
           fromPlayer: true,
