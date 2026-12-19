@@ -552,9 +552,9 @@ function updateHud() {
     ui.pillGrain.classList.toggle('full', sim.grain >= grainCap);
     ui.pillGrain.classList.toggle('low-rations', Boolean(sim.lowRations));
     const rationRate = sim.getRationRatePerCycle();
-    const rationNote = rationRate > 0 ? ` · Army upkeep: −${rationRate.toFixed(1)}/20s` : '';
+    const rationNote = rationRate > 0 ? ` · Rations upkeep: −${rationRate.toFixed(1)}/20s` : '';
     const needGranary = spawnCost > grainCap ? ' · Build a Granary to store enough for next worker!' : '';
-    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} (Next worker: ${spawnCost} Grain${needGranary})${rationNote}${sim.lowRations ? ' · LOW RATIONS (−30% power!)' : ''}`;
+    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} (Next worker: ${spawnCost} Grain${needGranary})${rationNote}${sim.lowRations ? ' · LOW RATIONS (−30% army & scholars!)' : ''}`;
   }
 
   ui.resStone.textContent = sim.stone;
@@ -683,19 +683,35 @@ function updateHud() {
     buildSub.style.color = razedCount > 0 ? '#a8261e' : '';
   }
 
+  const rations = sim.getRationBreakdown();
+  const fmtRation = (v) => (Number.isInteger(v) ? `${v}` : v.toFixed(1));
+
   const garrisonSub = document.getElementById('sub-garrison');
   if (garrisonSub) {
-    const rate = sim.getRationRatePerCycle();
+    const milRate = rations.garrison + rations.lancers;
     if (sim.lowRations) {
       garrisonSub.textContent = '⚠ LOW RATIONS (−30% pwr)';
       garrisonSub.style.color = '#a8261e';
-    } else if (rate >= 0.5) {
-      const disp = Number.isInteger(rate) ? `${rate}` : rate.toFixed(1);
-      garrisonSub.textContent = `Towers & Pikes · −${disp}🌾/20s`;
-      garrisonSub.style.color = rate >= 3 ? '#8c5316' : '';
+    } else if (milRate >= 0.5) {
+      garrisonSub.textContent = `Towers & Pikes · −${fmtRation(milRate)}🌾/20s`;
+      garrisonSub.style.color = milRate >= 3 ? '#8c5316' : '';
     } else {
       garrisonSub.textContent = 'Towers & Pikemen';
       garrisonSub.style.color = '';
+    }
+  }
+
+  const scholarSub = document.getElementById('sub-scholar');
+  if (scholarSub) {
+    if (sim.lowRations) {
+      scholarSub.textContent = '⚠ LOW RATIONS (−30% spd)';
+      scholarSub.style.color = '#a8261e';
+    } else if (rations.scholars >= 0.4) {
+      scholarSub.textContent = `Ruins & Steles · −${fmtRation(rations.scholars)}🌾/20s`;
+      scholarSub.style.color = rations.scholars >= 1.6 ? '#8c5316' : '';
+    } else {
+      scholarSub.textContent = 'Ruins & Steles';
+      scholarSub.style.color = '';
     }
   }
 

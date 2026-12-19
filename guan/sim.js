@@ -500,14 +500,23 @@ export class GuanSim {
     return Math.max(4, base - (hasStable ? 1 : 0));
   }
 
-  getRationRatePerCycle() {
-    if (this.zenMode) return 0;
+  getRationBreakdown() {
+    if (this.zenMode) return { garrison: 0, scholars: 0, lancers: 0, total: 0 };
     let garrisonCount = 0;
+    let scholarCount = 0;
     for (const v of this.villagers) {
       if (v.role === 'garrison') garrisonCount++;
+      else if (v.role === 'scholar') scholarCount++;
     }
-    // 0.25 Grain per standing Garrison worker + 0.75 Grain per Imperial Lancer every 20s
-    return garrisonCount * 0.25 + this.lancers.length * 0.75;
+    // 0.25 Grain/Garrison, 0.20 Grain/Scholar, 0.75 Grain/Imperial Lancer every 20s
+    const garrison = garrisonCount * 0.25;
+    const scholars = scholarCount * 0.20;
+    const lancers = this.lancers.length * 0.75;
+    return { garrison, scholars, lancers, total: garrison + scholars + lancers };
+  }
+
+  getRationRatePerCycle() {
+    return this.getRationBreakdown().total;
   }
 
   invokeCelestialForge() {
@@ -906,7 +915,8 @@ export class GuanSim {
     for (const [k, t] of this.tiles.entries()) {
       if (t.built && !t.destroyed && this.features.get(k)?.pavilion) pavilions++;
     }
-    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35);
+    const rationMult = this.lowRations ? 0.70 : 1.0;
+    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35) * rationMult;
   }
 
   hasBeaconRelay() {
@@ -1615,7 +1625,7 @@ export class GuanSim {
         this.pushFx('callout', {
           x: home.x,
           z: home.z,
-          text: `−${due} Grain (Army Rations)`,
+          text: `−${due} Grain (Rations)`,
           color: '#8c6522',
         });
       }
@@ -1625,7 +1635,7 @@ export class GuanSim {
       this.pushFx('callout', {
         x: home.x,
         z: home.z,
-        text: '⚠ Low Army Rations! (−30% Power)',
+        text: '⚠ Low Rations! (−30% Army & Scholars)',
         color: '#a8261e',
       });
     }
