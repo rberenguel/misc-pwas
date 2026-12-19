@@ -30,8 +30,8 @@ export const BIOME_INFO = {
  */
 export function getDepthZone(q, r) {
   const d = hexDist(0, 0, q, r);
-  if (d <= 7) return { zone: 1, name: 'Inner Pass' };
-  if (d <= 14) return { zone: 2, name: 'Jade Steppe' };
+  if (d <= 8) return { zone: 1, name: 'Inner Pass' };
+  if (d <= 18) return { zone: 2, name: 'Jade Steppe' };
   return { zone: 3, name: 'Deep Frontier' };
 }
 

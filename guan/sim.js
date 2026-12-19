@@ -1223,8 +1223,17 @@ export class GuanSim {
   getFrontierAct() {
     const depth = this.getMaxDepthReached();
     const excavated = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
-    if (depth >= 3 || excavated >= 6) return { act: 3, label: 'ACT III · DEEP FRONTIER' };
-    if (depth >= 2 || excavated >= 3) return { act: 2, label: 'ACT II · JADE STEPPE' };
+    const effectiveWave = this.waveActive ? this.waveNumber : this.waveNumber + 1;
+    let deepTiles = 0;
+    for (const t of this.tiles.values()) {
+      if (t.built && !t.destroyed && getDepthZone(t.q, t.r).zone >= 3) deepTiles++;
+    }
+    if (effectiveWave >= 8 && (deepTiles >= 8 || excavated >= 6)) {
+      return { act: 3, label: 'ACT III · DEEP FRONTIER' };
+    }
+    if (effectiveWave >= 4 && (depth >= 2 || excavated >= 3)) {
+      return { act: 2, label: 'ACT II · JADE STEPPE' };
+    }
     return { act: 1, label: 'ACT I · INNER PASS' };
   }
 
