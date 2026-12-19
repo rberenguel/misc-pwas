@@ -353,6 +353,7 @@ export class GuanSim {
     this.waveTimer = this.mode === 'fast' ? 45 : 85;
     this.waveDuration = this.waveTimer;
     this.redeployTimer = 0;
+    this.lastWallBreach = null;
     this.nextSector = this.pickNextSector();
     this.warningFired = false;
 
@@ -423,7 +424,59 @@ export class GuanSim {
     }
   }
 
+  getSectorForAngle(angle) {
+    let best = SECTOR_NAMES[0];
+    let bestDiff = Infinity;
+    for (const s of SECTOR_NAMES) {
+      const diff = Math.abs(Math.atan2(Math.sin(angle - s.angle), Math.cos(angle - s.angle)));
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  getActiveWallBreaches() {
+    const breaches = [];
+    for (const t of this.tiles.values()) {
+      if (!t.destroyed || t.biome !== BIOME.RIDGE) continue;
+      const wp = hexToWorld(t.q, t.r);
+      const angle = Math.atan2(wp.z, wp.x);
+      const sec = this.getSectorForAngle(angle);
+      breaches.push({
+        key: t.key,
+        q: t.q,
+        r: t.r,
+        x: wp.x,
+        z: wp.z,
+        angle,
+        sectorName: sec.name,
+        breachedAt: t.breachedAt || 0,
+      });
+    }
+    breaches.sort((a, b) => (b.breachedAt - a.breachedAt) || (hexDist(0, 0, a.q, a.r) - hexDist(0, 0, b.q, b.r)));
+    return breaches;
+  }
+
+  getPrimaryBreachTarget() {
+    if (this.lastWallBreach) {
+      const t = this.tiles.get(this.lastWallBreach.key);
+      if (t && t.destroyed && t.biome === BIOME.RIDGE) {
+        return this.lastWallBreach;
+      }
+    }
+    const active = this.getActiveWallBreaches();
+    this.lastWallBreach = active.length > 0 ? active[0] : null;
+    return this.lastWallBreach;
+  }
+
   pickNextSector() {
+    const breach = this.getPrimaryBreachTarget();
+    if (breach) {
+      const match = SECTOR_NAMES.find((s) => s.name === breach.sectorName);
+      if (match) return match;
+    }
     const idx = Math.floor(Math.random() * SECTOR_NAMES.length);
     return SECTOR_NAMES[idx];
   }
@@ -496,7 +549,7 @@ export class GuanSim {
   }
 
   getTileSwapJadeCost() {
-    return 3 + (this.tileSwapsUsed || 0);
+    return 3 + Math.floor((this.tileSwapsUsed || 0) / 3);
   }
 
   /**
@@ -1271,21 +1324,43 @@ export class GuanSim {
    */
   getIncomingSectors() {
     const idx = Math.max(0, SECTOR_NAMES.findIndex((s) => s.name === this.nextSector?.name));
-    const main = SECTOR_NAMES[idx] || SECTOR_NAMES[0];
+    const baseMain = SECTOR_NAMES[idx] || SECTOR_NAMES[0];
+    const activeBreaches = this.getActiveWallBreaches();
+    const primaryBreach = this.getPrimaryBreachTarget();
+    const decorateSector = (sec) => {
+      if (primaryBreach && sec.name === primaryBreach.sectorName) {
+        return { ...sec, angle: primaryBreach.angle, isBreach: true, breachKey: primaryBreach.key };
+      }
+      const other = activeBreaches.find((b) => b.sectorName === sec.name);
+      if (other) {
+        return { ...sec, angle: other.angle, isBreach: true, breachKey: other.key };
+      }
+      return sec;
+    };
+    const main = decorateSector(baseMain);
     const effectiveWave = this.waveActive ? this.waveNumber : this.waveNumber + 1;
     const act = this.getFrontierAct().act;
+    const otherBreachedSector = (excludeNames) => {
+      const b = activeBreaches.find((x) => !excludeNames.has(x.sectorName));
+      if (!b) return null;
+      const s = SECTOR_NAMES.find((item) => item.name === b.sectorName);
+      return s ? decorateSector(s) : null;
+    };
     // Never hit the player with multiple simultaneous fronts during the early waves!
     const tripleFront = act >= 3 && effectiveWave >= 10 && this.tiles.size >= 85;
     if (tripleFront) {
-      return [
-        main,
-        SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length],
-        SECTOR_NAMES[(idx + 4) % SECTOR_NAMES.length],
-      ];
+      const used = new Set([main.name]);
+      const sec2 = otherBreachedSector(used) || decorateSector(SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length]);
+      used.add(sec2.name);
+      const fallback3 = SECTOR_NAMES[(idx + 4) % SECTOR_NAMES.length];
+      const sec3 = otherBreachedSector(used)
+        || decorateSector(used.has(fallback3.name) ? SECTOR_NAMES[(idx + 3) % SECTOR_NAMES.length] : fallback3);
+      return [main, sec2, sec3];
     }
     const dualFront = effectiveWave >= 4 && (act >= 2 || this.mode === 'fast');
     if (dualFront) {
-      const alt = SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length];
+      const used = new Set([main.name]);
+      const alt = otherBreachedSector(used) || decorateSector(SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length]);
       return [main, alt];
     }
     return [main];
@@ -2394,9 +2469,15 @@ export class GuanSim {
       this.waveTimer -= dt;
       const warnLead = this.hasBeaconRelay() ? 26 : 18;
       if (!this.warningFired && this.waveTimer <= warnLead) {
+        // If a wall breach is currently open, lock the incoming raid straight onto that breach!
+        const breach = this.getPrimaryBreachTarget();
+        if (breach) {
+          const bSec = SECTOR_NAMES.find((s) => s.name === breach.sectorName);
+          if (bSec) this.nextSector = bSec;
+        }
         this.warningFired = true;
         this.redeployGarrisonToFrontline();
-        this.emit('raid_warning', { wave: this.waveNumber + 1, sector: this.nextSector });
+        this.emit('raid_warning', { wave: this.waveNumber + 1, sector: this.nextSector, isBreach: Boolean(breach) });
       }
       if (this.waveTimer <= 0) {
         this.spawnWave();
@@ -2470,7 +2551,8 @@ export class GuanSim {
     const siegeCount = act >= 3 ? Math.min(4, 1 + Math.floor(Math.max(0, this.waveNumber - 6) / 6)) : 0;
 
     const pushRaider = (kind, sector, angleOff, distOff, extra = {}) => {
-      const angle = sector.angle + angleOff;
+      const spreadScale = sector.isBreach ? 0.45 : 1.0;
+      const angle = sector.angle + angleOff * spreadScale;
       const dist = spawnBaseDist + distOff;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
@@ -2523,15 +2605,22 @@ export class GuanSim {
       return r;
     };
 
+    // Weight spawning toward breached sectors so hordes visibly pile through open wall gaps!
+    const weightedSectors = [];
+    for (const s of sectors) {
+      weightedSectors.push(s);
+      if (s.isBreach && sectors.length > 1) weightedSectors.push(s);
+    }
+
     let idx = 0;
     for (let i = 0; i < baseCount; i++) {
-      pushRaider('archer', sectors[idx++ % sectors.length], (Math.random() - 0.5) * 0.65, Math.random() * 4.5);
+      pushRaider('archer', weightedSectors[idx++ % weightedSectors.length], (Math.random() - 0.5) * 0.65, Math.random() * 4.5);
     }
     for (let i = 0; i < lancerCount; i++) {
-      pushRaider('lancer', sectors[idx++ % sectors.length], (Math.random() - 0.5) * 0.60, Math.random() * 4.0);
+      pushRaider('lancer', weightedSectors[idx++ % weightedSectors.length], (Math.random() - 0.5) * 0.60, Math.random() * 4.0);
     }
     for (let i = 0; i < dreadCount; i++) {
-      pushRaider('lancer', sectors[idx++ % sectors.length], (Math.random() - 0.5) * 0.55, Math.random() * 3.0, { isDread: true });
+      pushRaider('lancer', weightedSectors[idx++ % weightedSectors.length], (Math.random() - 0.5) * 0.55, Math.random() * 3.0, { isDread: true });
     }
     for (let i = 0; i < bannerCount; i++) {
       pushRaider('banner', sectors[i % sectors.length], (Math.random() - 0.5) * 0.35, 1.5 + Math.random() * 2.0);
@@ -3051,6 +3140,9 @@ export class GuanSim {
           tile.destroyed = false;
           tile.rebuildPaid = false;
           if (this.priorityRepairKey === tile.key) this.priorityRepairKey = null;
+          if (tile.biome === BIOME.RIDGE && this.lastWallBreach?.key === tile.key) {
+            this.lastWallBreach = this.getActiveWallBreaches()[0] || null;
+          }
           this.recomputeWorld(false);
           const wp = hexToWorld(tile.q, tile.r);
           this.pushFx('build_done', { x: wp.x, z: wp.z, biome: tile.biome });
@@ -3944,6 +4036,33 @@ export class GuanSim {
     }
   }
 
+  /**
+   * True if this raider is standing in a wall breach or its cavalry flow path
+   * passes straight through an open razed Ridge breach within 6 steps without crossing intact walls.
+   */
+  hasOpenWallBreachAhead(r) {
+    const curKey = hexKey(r.q, r.r);
+    const curTile = this.tiles.get(curKey);
+    const firstNext = this.cavalryFlow.next.get(curKey);
+    if (curTile && curTile.destroyed && curTile.biome === BIOME.RIDGE) {
+      const nextT = firstNext ? this.tiles.get(hexKey(firstNext.q, firstNext.r)) : null;
+      if (!nextT || nextT.destroyed || nextT.biome !== BIOME.RIDGE) {
+        return true;
+      }
+    }
+    let step = firstNext;
+    for (let i = 0; i < 6 && step; i++) {
+      const sk = hexKey(step.q, step.r);
+      const st = this.tiles.get(sk);
+      if (st && st.biome === BIOME.RIDGE) {
+        if (st.destroyed) return true;
+        if (st.built) return false;
+      }
+      step = this.cavalryFlow.next.get(sk);
+    }
+    return false;
+  }
+
   findRaiderAttackTarget(r) {
     // Spectral Siege Carts specifically bombard Watchtowers & Hamlets from long range (7.8 units)!
     if (r.kind === 'siege') {
@@ -3989,20 +4108,24 @@ export class GuanSim {
     }
 
     // 2. Adjacent built land tile within melee/bank range (cannot shoot across a river!)
+    // If an open wall breach lies directly along our flow path, ignore flanking intact Ridge walls
+    // so the horde pours through the breach into the interior Hamlets & Pastures!
+    const breachAhead = this.hasOpenWallBreachAhead(r);
     let bestTile = null;
     let bestScore = Infinity;
     const tileRange = Math.max(r.range + 0.35, 1.88);
     for (const t of this.tiles.values()) {
       if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+      if (breachAhead && (t.biome === BIOME.RIDGE || t.biome === BIOME.ROAD)) continue;
       const wp = hexToWorld(t.q, t.r);
       const d = Math.hypot(wp.x - r.x, wp.z - r.z);
       if (d <= tileRange) {
         // Also verify midpoint isn't across a river hex!
         if (this.isWaterAt((r.x + wp.x) * 0.5, (r.z + wp.z) * 0.5)) continue;
         let prio = 0;
-        if (t.biome === BIOME.HAMLET) prio = -1.2;
-        else if (t.biome === BIOME.PASTURE) prio = -0.8;
-        else if (t.biome === BIOME.RIDGE) prio = r.kind === 'lancer' ? -1.4 : 0.3;
+        if (t.biome === BIOME.HAMLET) prio = -1.6;
+        else if (t.biome === BIOME.PASTURE) prio = -0.9;
+        else if (t.biome === BIOME.RIDGE) prio = r.kind === 'lancer' ? -0.5 : 0.3;
         else prio = 0.8;
         const score = d + prio;
         if (score < bestScore) {
@@ -4092,9 +4215,27 @@ export class GuanSim {
           t.flash = 1;
           this.pushFx('hit', { x: a.tx, z: a.tz, color: 0xe64848 });
           if (t.hp <= 0) {
+            const wasWall = t.biome === BIOME.RIDGE;
+            const wasGreatWall = Boolean(this.features.get(t.key)?.greatWall);
             t.hp = 0;
             t.destroyed = true;
             t.rebuildPaid = false;
+            if (wasWall) {
+              t.breachedAt = this.time;
+              const wp = hexToWorld(t.q, t.r);
+              const angle = Math.atan2(wp.z, wp.x);
+              const sec = this.getSectorForAngle(angle);
+              this.lastWallBreach = {
+                key: t.key,
+                q: t.q,
+                r: t.r,
+                x: wp.x,
+                z: wp.z,
+                angle,
+                sectorName: sec.name,
+                breachedAt: this.time,
+              };
+            }
             for (const vid of [...t.occupants]) {
               const v = this.villagers.find((x) => x.id === vid);
               if (v) {
@@ -4105,8 +4246,17 @@ export class GuanSim {
             t.occupants = [];
             this.recomputeWorld(false);
             this.wakeBuildersForRebuild();
-            this.pushFx('callout', { x: a.tx, z: a.tz, text: 'Razed! (BUILD to repair)', color: '#f06a6a' });
-            this.emit('tile_razed', { tile: t });
+            this.pushFx('callout', {
+              x: a.tx,
+              z: a.tz,
+              text: wasGreatWall
+                ? 'Great Wall Breached! Hordes pressing here'
+                : wasWall
+                  ? 'Wall Breached! Hordes will press here'
+                  : 'Razed! (BUILD to repair)',
+              color: '#f06a6a',
+            });
+            this.emit('tile_razed', { tile: t, wasWall });
           }
         }
       }
@@ -4183,6 +4333,7 @@ export class GuanSim {
       waveTimer: this.waveTimer,
       waveDuration: this.waveDuration,
       warningFired: this.warningFired,
+      lastWallBreach: this.lastWallBreach ? { ...this.lastWallBreach } : null,
       nextSector: this.nextSector ? { ...this.nextSector } : null,
       draft: this.draft.map((p) => ({
         ...p,
@@ -4303,6 +4454,7 @@ export class GuanSim {
     this.waveTimer = data.waveTimer ?? 85;
     this.waveDuration = data.waveDuration ?? 85;
     this.warningFired = Boolean(data.warningFired);
+    this.lastWallBreach = data.lastWallBreach ? { ...data.lastWallBreach } : null;
     this.nextSector = data.nextSector ? { ...data.nextSector } : this.pickNextSector();
 
     // Restore map tiles

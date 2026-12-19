@@ -695,11 +695,17 @@ function updateHud() {
     const pct = Math.min(100, Math.max(0, (1 - sim.waveTimer / sim.waveDuration) * 100));
     ui.waveFill.style.width = `${pct}%`;
     if (sim.warningFired) {
-      const sectorNames = sim.getIncomingSectors().map((s) => s.name).join(' & ');
+      const incoming = sim.getIncomingSectors();
+      const sectorNames = incoming.map((s) => s.name).join(' & ');
+      const hasBreach = incoming.some((s) => s.isBreach);
       ui.waveBox.className = 'wave-box warning';
-      ui.waveLabel.textContent = `WRAITHS IN ${secs}s · ${sectorNames}`;
+      ui.waveLabel.textContent = hasBreach
+        ? `BREACH RAID IN ${secs}s · ${sectorNames}`
+        : `WRAITHS IN ${secs}s · ${sectorNames}`;
       ui.raidBanner.classList.remove('hidden');
-      ui.raidBannerText.textContent = `SPECTRAL HOOFBEATS FROM THE ${sectorNames} (${secs}s)`;
+      ui.raidBannerText.textContent = hasBreach
+        ? `WALL BREACH! HORDE PRESSING THE ${sectorNames} (${secs}s)`
+        : `SPECTRAL HOOFBEATS FROM THE ${sectorNames} (${secs}s)`;
     } else {
       ui.waveBox.className = 'wave-box';
       ui.waveLabel.textContent = `${actInfo.label} · NEXT RAID ~${secs}s`;
