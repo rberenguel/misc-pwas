@@ -1505,19 +1505,21 @@ export class GuanSim {
 
   /**
    * Tactical terrain scoring for Pikemen (lower = better!):
-   * - Strongly prefers holding The Great Wall, Ridges/Watchtowers, and valuable Hamlets/Pavilions
-   * - Avoids walking OUTSIDE a fortified wall onto expendable flat Pastures/Roads!
+   * - Real walls (The Great Wall & Ridges) hold Pikemen behind battlements instead of walking out
+   *   onto exposed Pastures/Roads in front of the wall.
+   * - On an unwalled flank (just Pastures/Roads in front of a Hamlet), Pikemen step straight onto
+   *   the threatened Pasture/Road to fight instead of standing passively back on the Hamlet!
+   * - Directly threatened Hamlets (d < 2.2) still draw Pikemen forward to protect them.
    */
   scorePikemanDefenseTile(t, targetX, targetZ) {
     const wp = hexToWorld(t.q, t.r);
     const d = Math.hypot(wp.x - targetX, wp.z - targetZ);
     const f = this.features.get(t.key);
     let terrainBias = 0;
-    if (f?.greatWall) terrainBias = -3.6;
-    else if (t.biome === BIOME.HAMLET) terrainBias = -2.8;
-    else if (t.biome === BIOME.RIDGE) terrainBias = -2.4;
-    else if (f?.granary || f?.stable) terrainBias = -0.7;
-    else terrainBias = +1.8;
+    if (f?.greatWall) terrainBias = -2.8;
+    else if (t.biome === BIOME.RIDGE) terrainBias = -1.8;
+    else if (t.biome === BIOME.HAMLET) terrainBias = d < 2.2 ? -1.8 : -0.4;
+    else if (f?.granary || f?.stable) terrainBias = -0.3;
     return d + terrainBias;
   }
 
