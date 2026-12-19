@@ -2200,25 +2200,26 @@ export class GuanSim {
       ? this.waveNumber
       : Math.min(this.waveNumber, act * 3 + excavated) + Math.floor(this.waveNumber * 0.35);
 
-    const empireScale = Math.floor(Math.max(0, this.tiles.size - 40) / 35);
-    const baseCount = 3 + Math.round(effectiveTier * 1.10) + empireScale;
-    const lancerCount = (act >= 2 || this.waveNumber >= 3) ? Math.floor(effectiveTier / 2.0) : 0;
+    const empireScale = Math.min(8, Math.floor(Math.max(0, this.tiles.size - 40) / 40));
+    const baseCount = Math.min(34, 3 + Math.round(effectiveTier * 0.95) + empireScale);
+    const lancerCount = (act >= 2 || this.waveNumber >= 3) ? Math.min(12, Math.floor(effectiveTier / 2.2)) : 0;
 
     const sectors = this.getIncomingSectors();
 
-    // True compounding wave escalation (both HP and Damage grow every wave!)
-    const hpWaveMult = Math.pow(1.09, Math.max(0, this.waveNumber - 1)) * (1 + (act - 1) * 0.16);
-    const dmgWaveMult = Math.pow(1.07, Math.max(0, this.waveNumber - 1)) * (1 + (act - 1) * 0.12);
+    // Smooth high-wave scaling (never explodes exponentially at Wave 25-40+!)
+    const w = Math.max(1, this.waveNumber);
+    const hpWaveMult = (1 + (w - 1) * 0.11) * (1 + (act - 1) * 0.14);
+    const dmgWaveMult = (1 + Math.min(w - 1, 20) * 0.065 + Math.max(0, w - 21) * 0.025) * (1 + (act - 1) * 0.10);
     const bellDebuff = this.boons.bellToll ? 0.8 : 1.0;
     const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
 
-    // Steppe Adaptation: large Jade Lancer fleets draw out anti-cavalry Dread Lancers!
+    // Steppe Adaptation: large Jade Lancer fleets draw out a capped squad of Dread Lancers (max 4!)
     const dreadCount = this.lancers.length >= 3
-      ? Math.max(1, Math.floor(this.lancers.length * 0.65))
+      ? Math.min(4, Math.floor(this.lancers.length / 3))
       : 0;
-    const bannerCount = act >= 2 ? 1 + (act >= 3 && this.waveNumber >= 7 ? 1 : 0) + (sectors.length >= 3 ? 1 : 0) : 0;
-    const mistCount = act >= 3 ? 1 + (this.waveNumber >= 12 ? 1 : 0) : 0;
-    const siegeCount = act >= 3 ? 1 + Math.floor(Math.max(0, this.waveNumber - 6) / 4) : 0;
+    const bannerCount = act >= 2 ? 1 + (act >= 3 && this.waveNumber >= 8 ? 1 : 0) + (sectors.length >= 3 ? 1 : 0) : 0;
+    const mistCount = act >= 3 ? 1 + (this.waveNumber >= 14 ? 1 : 0) : 0;
+    const siegeCount = act >= 3 ? Math.min(4, 1 + Math.floor(Math.max(0, this.waveNumber - 6) / 6)) : 0;
 
     const pushRaider = (kind, sector, angleOff, distOff, extra = {}) => {
       const angle = sector.angle + angleOff;
@@ -2227,24 +2228,24 @@ export class GuanSim {
       const z = Math.sin(angle) * dist;
       const h = worldToHex(x, z);
 
-      let baseHp = 56 + effectiveTier * 6;
+      let baseHp = 56 + Math.min(effectiveTier, 24) * 5;
       let spd = 1.95;
       let dmg = 15;
       let rng = 1.75;
       if (kind === 'lancer') {
-        baseHp = 110 + effectiveTier * 10; spd = 1.62; dmg = 24; rng = 1.45;
+        baseHp = 110 + Math.min(effectiveTier, 24) * 8; spd = 1.62; dmg = 22; rng = 1.45;
       } else if (kind === 'banner') {
-        baseHp = 130 + effectiveTier * 10; spd = 1.68; dmg = 17; rng = 1.70;
+        baseHp = 130 + Math.min(effectiveTier, 24) * 8; spd = 1.68; dmg = 16; rng = 1.70;
       } else if (kind === 'mist') {
-        baseHp = 105 + effectiveTier * 9; spd = 1.78; dmg = 14; rng = 1.90;
+        baseHp = 105 + Math.min(effectiveTier, 24) * 7; spd = 1.78; dmg = 13; rng = 1.90;
       } else if (kind === 'siege') {
-        baseHp = 340 + effectiveTier * 24; spd = 0.88; dmg = 38; rng = 9.2;
+        baseHp = 320 + Math.min(effectiveTier, 24) * 18; spd = 0.88; dmg = 34; rng = 9.2;
       }
       if (extra.isDread) {
-        baseHp *= 1.45;
-        dmg *= 1.35;
-        spd = 2.18;
-        rng = 1.60;
+        baseHp *= 1.25;
+        dmg *= 1.15;
+        spd = 1.95;
+        rng = 1.55;
       }
       const hpVal = Math.round(baseHp * hpWaveMult * bellDebuff);
       const r = {
@@ -2299,7 +2300,7 @@ export class GuanSim {
         pushRaider('lancer', sec, angOff + side * 0.06, 0.8, {
           escortOfId: siege.id,
           escortSide: side,
-          isDread: this.waveNumber >= 12,
+          isDread: false,
         });
       }
     }
@@ -3714,8 +3715,8 @@ export class GuanSim {
         const l = this.lancers.find((x) => x.id === a.targetId);
         if (l) {
           // Jade-armored Imperial cavalry deflect 45% of normal arrows at gallop (25% standing),
-          // but Dread Lancers punch through Jade armor (85% full damage)!
-          const deflect = a.isDread ? 0.85 : (l.state === 'sweep' || l.state === 'charge' ? 0.55 : 0.75);
+          // and Dread Lancers partially pierce Jade armor (68% damage).
+          const deflect = a.isDread ? 0.68 : (l.state === 'sweep' || l.state === 'charge' ? 0.55 : 0.75);
           const dmg = Math.max(1, Math.round(a.damage * deflect));
           l.hp -= dmg;
           this.pushFx('hit', { x: l.x, z: l.z, color: 0xe64848 });
