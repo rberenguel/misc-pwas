@@ -171,39 +171,57 @@ function hermite(t, p0, p1, v0, v1) {
  *    forward reach -> pre-touchdown backward retraction so the hoof is ALREADY sweeping
  *    backward as it kisses the ground!
  */
-function evalHorseLeg(isFront, sideSign, cycle, speed) {
+function evalHorseLeg(isFront, sideSign, cycle, speed, time = 0, seed = 0) {
   const u = ((cycle % 1) + 1) % 1;
-  const amp = 0.25 + 0.75 * speed;
-
+  const amp = speed <= 0.08 ? 0 : (0.25 + 0.75 * speed);
   const socket = isFront
     ? { x: 0.26, y: 0.45, z: sideSign * 0.070 }
     : { x: -0.28, y: 0.48, z: sideSign * 0.072 };
 
-  // Parametric hoof trajectory in local (x, y)
-  const stanceFrac = 0.34;
-  const swingFrac = 1 - stanceFrac;
-  const xTouch = (isFront ? 0.56 : -0.02) * amp + (1 - amp) * socket.x;
-  const xLift  = (isFront ? -0.02 : -0.62) * amp + (1 - amp) * socket.x;
-  const groundVel = (xLift - xTouch) / stanceFrac; // Constant backward velocity during stance (units / cycle)
-  const maxLift = (isFront ? 0.23 : 0.21) * amp;
-
   let hx, hy;
-  if (u < stanceFrac) {
-    // Ground-drive sweep: smooth constant backward pull, zero braking or snapping
-    const t = u / stanceFrac;
-    hx = xTouch + (xLift - xTouch) * t;
-    // Gently kiss ground through mid-stance, lifting smoothly at both ends
-    hy = 0.012 + 0.018 * Math.pow(2 * t - 1, 2);
+  if (speed <= 0.08) {
+    // Standing proud at rest on planted hooves, with an occasional right-forehoof paw!
+    const stanceX = isFront
+      ? (sideSign > 0 ? socket.x + 0.05 : socket.x - 0.01)
+      : (sideSign > 0 ? socket.x - 0.04 : socket.x + 0.02);
+    hx = stanceX;
+    hy = 0.012;
+    if (isFront && sideSign > 0) {
+      const pawPeriod = 4.6 + (seed % 7) * 0.35;
+      const pawT = ((time + (seed % 19) * 0.41) % pawPeriod) / 1.15;
+      if (pawT < 1) {
+        const pawArc = Math.sin(pawT * Math.PI);
+        hx += pawArc * 0.14;
+        hy += pawArc * 0.085;
+      }
+    }
   } else {
-    // Airborne recovery: kick back slightly on push-off, sweep swiftly forward, then RETRACT backward before touchdown!
-    const t = (u - stanceFrac) / swingFrac;
-    // Match exact cycle-derivatives at t=0 and t=1 -> 100% C1 continuous!
-    const v0 = groundVel * swingFrac;
-    const v1 = groundVel * swingFrac;
-    hx = hermite(t, xLift, xTouch, v0, v1);
-    // Asymmetric lift arc: brisk rear lift-off, highest fold at t ~ 0.42, smooth descent into touchdown
-    const liftArc = Math.sin(t * Math.PI) * (0.85 + 0.30 * Math.cos(t * Math.PI - 0.5));
-    hy = 0.030 + Math.max(0, liftArc) * maxLift;
+
+    // Parametric hoof trajectory in local (x, y)
+    const stanceFrac = 0.34;
+    const swingFrac = 1 - stanceFrac;
+    const xTouch = (isFront ? 0.56 : -0.02) * amp + (1 - amp) * socket.x;
+    const xLift  = (isFront ? -0.02 : -0.62) * amp + (1 - amp) * socket.x;
+    const groundVel = (xLift - xTouch) / stanceFrac; // Constant backward velocity during stance (units / cycle)
+    const maxLift = (isFront ? 0.23 : 0.21) * amp;
+
+    if (u < stanceFrac) {
+      // Ground-drive sweep: smooth constant backward pull, zero braking or snapping
+      const t = u / stanceFrac;
+      hx = xTouch + (xLift - xTouch) * t;
+      // Gently kiss ground through mid-stance, lifting smoothly at both ends
+      hy = 0.012 + 0.018 * Math.pow(2 * t - 1, 2);
+    } else {
+      // Airborne recovery: kick back slightly on push-off, sweep swiftly forward, then RETRACT backward before touchdown!
+      const t = (u - stanceFrac) / swingFrac;
+      // Match exact cycle-derivatives at t=0 and t=1 -> 100% C1 continuous!
+      const v0 = groundVel * swingFrac;
+      const v1 = groundVel * swingFrac;
+      hx = hermite(t, xLift, xTouch, v0, v1);
+      // Asymmetric lift arc: brisk rear lift-off, highest fold at t ~ 0.42, smooth descent into touchdown
+      const liftArc = Math.sin(t * Math.PI) * (0.85 + 0.30 * Math.cos(t * Math.PI - 0.5));
+      hy = 0.030 + Math.max(0, liftArc) * maxLift;
+    }
   }
 
   // Analytical 2-bone equine limb bend (socket -> knee/hock -> fetlock -> hoof)
@@ -388,7 +406,7 @@ export function paintWraithHorseman(ctx, ox, oy, scale, {
   ];
 
   const legs = legSpecs.map((spec) => {
-    const leg = evalHorseLeg(spec.isFront, spec.side, (p + spec.offset) % 1, speed);
+    const leg = evalHorseLeg(spec.isFront, spec.side, (p + spec.offset) % 1, speed, time, seed);
     // Socket moves 100% locked to the pitched torso; knee blends 45%; fetlock/hoof stay ground-true
     const proj = leg.pts.map((pt, idx) => {
       const mix = idx === 0 ? 1.0 : idx === 1 ? 0.45 : idx === 2 ? 0.12 : 0.0;
@@ -1687,11 +1705,12 @@ export function paintImperialLancer(ctx, ox, oy, scale, {
   const s = rigScale / 44;
   const p = ((phase % 1) + 1) % 1;
   const gRad = p * Math.PI * 2;
-  const amp = 0.2 + 0.8 * speed;
+  const atRest = speed <= 0.08;
+  const amp = atRest ? 0 : (0.2 + 0.8 * speed);
 
-  const heave = (Math.sin(gRad) * 0.065 + 0.03) * amp;
-  const pitch = Math.cos(gRad) * 0.13 * amp;
-  const neckNod = Math.sin(gRad - 0.8) * 0.065 * amp;
+  const heave = atRest ? Math.sin(time * 1.9 + seed) * 0.012 : (Math.sin(gRad) * 0.065 + 0.03) * amp;
+  const pitch = atRest ? 0 : Math.cos(gRad) * 0.13 * amp;
+  const neckNod = atRest ? Math.sin(time * 1.5 + seed) * 0.032 : Math.sin(gRad - 0.8) * 0.065 * amp;
 
   const P = (lx, ly, lz, pitchMix = 1.0) => {
     const pm = pitch * pitchMix;
@@ -1736,7 +1755,7 @@ export function paintImperialLancer(ctx, ox, oy, scale, {
     { isFront: true,  side: +1, offset: 0.72, id: 3 },
   ];
   const legs = legSpecs.map((spec) => {
-    const leg = evalHorseLeg(spec.isFront, spec.side, (p + spec.offset) % 1, speed);
+    const leg = evalHorseLeg(spec.isFront, spec.side, (p + spec.offset) % 1, speed, time, seed);
     const proj = leg.pts.map((pt, idx) => {
       const mix = idx === 0 ? 1.0 : idx === 1 ? 0.45 : idx === 2 ? 0.12 : 0.0;
       return P(pt.x, pt.y, pt.z, mix);

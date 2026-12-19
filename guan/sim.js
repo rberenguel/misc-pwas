@@ -3232,11 +3232,13 @@ export class GuanSim {
       const vl = Math.hypot(l.vx, l.vz) || 1;
       l.vx /= vl;
       l.vz /= vl;
-      l.gallopPhase += dt * (moved ? 12.5 : 3.5);
+      l.isMoving = moved;
+      if (moved) l.gallopPhase += dt * 12.5;
     };
 
     for (let li = 0; li < this.lancers.length; li++) {
       const l = this.lancers[li];
+      l.isMoving = false;
       if (l.maxHp < targetMaxHp) {
         const gain = targetMaxHp - l.maxHp;
         l.maxHp = targetMaxHp;
@@ -3273,7 +3275,7 @@ export class GuanSim {
           const baseHeal = stables.length > 0 ? 54 : 28;
           const healRate = baseHeal * (this.lowRations ? 0.5 : 1.0);
           l.hp = Math.min(l.maxHp, l.hp + healRate * dt);
-          l.gallopPhase += dt * 2.5;
+          l.isMoving = false;
         }
         continue;
       }
@@ -3369,17 +3371,21 @@ export class GuanSim {
       if (l.hp < l.maxHp) l.hp = Math.min(l.maxHp, l.hp + 14 * dt);
 
       let goalX, goalZ;
+      let faceAngle = null;
       if (this.lancerBanner) {
         const orbitA = this.time * 0.55 + li * 2.1;
         goalX = this.lancerBanner.x + Math.cos(orbitA) * 1.6;
         goalZ = this.lancerBanner.z + Math.sin(orbitA) * 1.6;
       } else if (this.raidsUnlocked && this.warningFired) {
-        // Ride out to the threatened outer perimeter along the incoming sector(s)!
+        // Fan out cleanly along the threatened perimeter and stand ready facing the horizon!
         const sectors = this.getIncomingSectors();
         const sec = sectors[li % sectors.length];
+        const rankIdx = Math.floor(li / sectors.length);
+        const spreadA = ((rankIdx % 5) - 2) * 0.13 * (rankIdx === 0 ? 0 : 1);
         const guardDist = Math.max(6.5, (this.maxTileHexDist + 1.8) * 1.45);
-        goalX = Math.cos(sec.angle) * guardDist;
-        goalZ = Math.sin(sec.angle) * guardDist;
+        goalX = Math.cos(sec.angle + spreadA) * guardDist;
+        goalZ = Math.sin(sec.angle + spreadA) * guardDist;
+        faceAngle = sec.angle;
       } else {
         // Leisurely patrol ring around the outer edge of the pass
         l.patrolAngle = (l.patrolAngle || 0) + dt * 0.16 * (li % 2 === 0 ? 1 : -1);
@@ -3394,7 +3400,18 @@ export class GuanSim {
       if (d > 0.35) {
         stepHorse(l, dx / d, dz / d, l.speed * (this.warningFired ? 0.92 : 0.52));
       } else {
-        l.gallopPhase += dt * 3.0;
+        // Stand at rest (gentle breathing + occasional front-hoof paw), facing outward toward the incoming raid!
+        l.isMoving = false;
+        if (faceAngle !== null) {
+          const tx = Math.cos(faceAngle);
+          const tz = Math.sin(faceAngle);
+          const blend = Math.min(1, dt * 4.0);
+          l.vx += (tx - l.vx) * blend;
+          l.vz += (tz - l.vz) * blend;
+          const vl = Math.hypot(l.vx, l.vz) || 1;
+          l.vx /= vl;
+          l.vz /= vl;
+        }
       }
     }
   }

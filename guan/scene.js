@@ -1291,7 +1291,9 @@ export class GuanScene {
           paintImperialLancer(ctx, cx + iso.x, cy + iso.y, scale, {
             heading,
             phase: ((l.gallopPhase || 0) / (Math.PI * 2)) % 1,
-            speed: l.state === 'charge' || l.state === 'sweep' ? 1.0 : 0.72,
+            speed: l.isMoving === false
+              ? 0.0
+              : (l.state === 'charge' || l.state === 'sweep' ? 1.0 : 0.65),
             charging: l.state === 'charge',
             looseness: this.looseness,
             time: this.animClock,
