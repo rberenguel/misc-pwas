@@ -874,7 +874,10 @@ function describeExistingHex(hex) {
         ? '🏯 Walled Courtyard (+3 Worker cap) — 6+ Hamlets → Imperial City'
         : '🏠 Hamlet (+2 Worker cap) — Breeds workers · +Canal & Ridge → Scholar Pavilion · 6+ → Imperial City') + veinTag;
     case BIOME.ROAD:
-      return `🛤 Imperial Road — Workers & Pikemen move 40% faster${veinTag}`;
+      if (f.wallGate) {
+        return `關門 ${f.greatWall ? 'Great Wall Pass Gate' : 'Fortified Wall Gate'} — Bridges wall & blocks wraiths while letting your workers, Pikemen & Lancers pass freely!${veinTag}`;
+      }
+      return `🛤 Imperial Road — Workers & Pikemen move 40% faster · Flank with 2+ Ridges → Wall Gate${veinTag}`;
     default:
       return BIOME_INFO[t.biome]?.role || null;
   }

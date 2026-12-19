@@ -356,6 +356,7 @@ export function computeTileFeatures(tileMap) {
       citySize: 0,
       bridge: false,
       greatWall: false,
+      wallGate: false,
       wallSize: 0,
       clusterSize: 1,
       clusterId: 0,
@@ -436,10 +437,6 @@ export function computeTileFeatures(tileMap) {
           } else {
             f.quarry = true;
           }
-          if (size >= 9) {
-            f.greatWall = true;
-            f.wallSize = size;
-          }
         });
       }
     }
@@ -499,6 +496,45 @@ export function computeTileFeatures(tileMap) {
     // Imperial Stable: deliberate cavalry paddock — Pasture (non-Granary) touching 3+ Roads, or 2+ Roads & a Hamlet!
     if (tile.biome === BIOME.PASTURE && !f.granary && (roadAdj >= 3 || (roadAdj >= 2 && hamletAdj >= 1))) {
       f.stable = true;
+    }
+    // Great Wall Gate (關門): Road flanked by 2+ Ridges forms a fortified pass doorway!
+    if (tile.biome === BIOME.ROAD && ridgeAdj >= 2) {
+      f.wallGate = true;
+    }
+  }
+
+  // Great Wall (長城) unified spine detection: Ridges + Wall Gates bridge seamlessly!
+  // Any connected Ridge+Gate chain of 9+ hexes (with at least 7 Ridges) forms The Great Wall!
+  const wallVisited = new Set();
+  for (const [key, tile] of tileMap.entries()) {
+    const f0 = features.get(key);
+    if (wallVisited.has(key) || (tile.biome !== BIOME.RIDGE && !f0?.wallGate)) continue;
+    const q = [key];
+    const comp = [];
+    let ridgeCount = 0;
+    wallVisited.add(key);
+    while (q.length > 0) {
+      const ck = q.shift();
+      const ct = tileMap.get(ck);
+      comp.push(ck);
+      if (ct.biome === BIOME.RIDGE) ridgeCount++;
+      for (const n of hexNeighbors(ct.q, ct.r)) {
+        const nk = hexKey(n.q, n.r);
+        if (wallVisited.has(nk)) continue;
+        const nt = tileMap.get(nk);
+        const nf = features.get(nk);
+        if (nt && (nt.biome === BIOME.RIDGE || nf?.wallGate)) {
+          wallVisited.add(nk);
+          q.push(nk);
+        }
+      }
+    }
+    if (comp.length >= 9 && ridgeCount >= 7) {
+      for (const ck of comp) {
+        const cf = features.get(ck);
+        cf.greatWall = true;
+        cf.wallSize = comp.length;
+      }
     }
   }
 
@@ -771,6 +807,9 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
     if (nf.beaconRelay && (!of || !of.beaconRelay)) {
       effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'tower', label: '✦ BEACON RELAY (+15%)' });
     }
+    if (nf.wallGate && (!of || !of.wallGate)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'fortified_tower', label: '關門 GREAT WALL GATE' });
+    }
     if (nf.greatWall && (!of || !of.greatWall)) {
       effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'fortified_tower', label: '長城 THE GREAT WALL' });
     }
@@ -826,6 +865,7 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);
   if (newIrrigated > 0) tags.push(`+${newIrrigated} Irrigated (2×)`);
   if (newCourtyards > 0) tags.push('+Courtyard');
+  if (effects.some((e) => e.label.includes('GREAT WALL GATE'))) tags.unshift('關門 Great Wall Gate!');
   if (effects.some((e) => e.label.includes('IMPERIAL CITY'))) tags.unshift('京城 IMPERIAL CITY!');
   if (effects.some((e) => e.label.includes('THE GREAT WALL'))) tags.unshift('長城 THE GREAT WALL!');
   if (effects.some((e) => e.label.includes('SCHOLAR PAVILION'))) tags.push('★ Scholar Pavilion (+35%)');
@@ -875,7 +915,7 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 23, features = null
     switch (t.biome) {
       case BIOME.WATER: return Infinity; // Hard barrier: steppe cavalry CANNOT cross rivers!
       case BIOME.RIDGE: return features?.get(hexKey(q, r))?.greatWall ? 34.0 : 18.0; // Great Wall funnels hordes dramatically!
-      case BIOME.ROAD: return 0.9;
+      case BIOME.ROAD: return features?.get(hexKey(q, r))?.wallGate ? 28.0 : 0.9; // Wall Gates block enemy cavalry!
       case BIOME.PASTURE: return 1.3;
       case BIOME.HAMLET: return 1.3;
       default: return 1.0;

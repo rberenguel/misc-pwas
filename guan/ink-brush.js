@@ -560,6 +560,9 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
       ctx.stroke();
       ctx.restore();
     }
+    if (f?.wallGate) {
+      paintGreatWallGate(ctx, sx, sy, s, Boolean(f.greatWall), inkFrac, looseness, time, seed);
+    }
     return;
   }
 
@@ -1663,6 +1666,82 @@ export function paintGreatWallSegment(ctx, tileA, tileB, centerX, centerY, scale
     looseness: looseness * 0.4,
     seed: seed + 2,
   });
+}
+
+/**
+ * Fortified Great Wall Pass Gate (關門 Guānmén): Road passing through Ridges / The Great Wall!
+ * Heavy arched limestone passway allowing friendly workers & armies through while barring wraiths.
+ */
+function paintGreatWallGate(ctx, sx, sy, s, isGreatWall, inkFrac, looseness, time, seed) {
+  if (inkFrac <= 0.2) return;
+  const baseY = sy + 7.5 * s;
+  const w = (isGreatWall ? 25 : 21) * s;
+  const h = (isGreatWall ? 14.5 : 12.5) * s;
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (inkFrac - 0.15) / 0.5);
+  // Broad stone gate piers flanking the open pass arch
+  ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.22], ['paynes_grey', 0.25]], 0.96);
+  ctx.fillRect(sx - w * 0.5, baseY - h, w, h);
+
+  // Open sandstone pass arch tunnel (warm glowing path inside so it reads immediately as a doorway!)
+  ctx.fillStyle = '#382a20';
+  ctx.beginPath();
+  ctx.arc(sx, baseY - 4.8 * s, 5.2 * s, Math.PI, 0);
+  ctx.lineTo(sx + 5.2 * s, baseY);
+  ctx.lineTo(sx - 5.2 * s, baseY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#d8c296';
+  ctx.beginPath();
+  ctx.arc(sx, baseY - 4.0 * s, 3.6 * s, Math.PI, 0);
+  ctx.lineTo(sx + 3.6 * s, baseY);
+  ctx.lineTo(sx - 3.6 * s, baseY);
+  ctx.closePath();
+  ctx.fill();
+
+  // Vermilion pass plaque ("關") above the arch + parapet merlons
+  ctx.fillStyle = '#a8261e';
+  ctx.fillRect(sx - 3.8 * s, baseY - h + 1.8 * s, 7.6 * s, 3.4 * s);
+
+  const deckY = baseY - h;
+  ctx.fillStyle = '#eee5d0';
+  ctx.strokeStyle = 'rgba(26, 20, 16, 0.88)';
+  ctx.lineWidth = 0.95 * s;
+  for (let i = -2; i <= 2; i++) {
+    ctx.fillRect(sx + i * 4.4 * s - 1.5 * s, deckY - 2.6 * s, 3.0 * s, 2.6 * s);
+    ctx.strokeRect(sx + i * 4.4 * s - 1.5 * s, deckY - 2.6 * s, 3.0 * s, 2.6 * s);
+  }
+
+  // Sweeping pass gatehouse eaves atop the gate
+  if (isGreatWall) {
+    const ry = deckY - 7.0 * s;
+    ctx.fillStyle = '#a82a1e';
+    ctx.fillRect(sx - 6.5 * s, deckY - 7.0 * s, 13.0 * s, 4.6 * s);
+    ctx.fillStyle = kmRgbCss([['paynes_grey', 0.62], ['alizarin_crimson', 0.16]], 0.95);
+    ctx.beginPath();
+    ctx.moveTo(sx - 13.2 * s, ry + 1.8 * s);
+    ctx.quadraticCurveTo(sx - 4 * s, ry - 3 * s, sx, ry - 6.8 * s);
+    ctx.quadraticCurveTo(sx + 4 * s, ry - 3 * s, sx + 13.2 * s, ry + 1.8 * s);
+    ctx.closePath();
+    ctx.fill();
+    // Fluttering vermilion pass banner on the right corner
+    const flutter = Math.sin(time * 5.2 + seed) * 1.4 * s;
+    ctx.strokeStyle = '#b8241c';
+    ctx.lineWidth = 1.8 * s;
+    ctx.beginPath();
+    ctx.moveTo(sx + 10.5 * s, ry + 1.5 * s);
+    ctx.quadraticCurveTo(sx + 13 * s, ry + 4 * s, sx + 11.5 * s + flutter, ry + 7.5 * s);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  paintBrushStroke(ctx, [
+    { x: sx - w * 0.5, y: baseY },
+    { x: sx - w * 0.5, y: baseY - h },
+    { x: sx + w * 0.5, y: baseY - h },
+    { x: sx + w * 0.5, y: baseY },
+  ], { width: 1.55 * s, color: 'rgba(26, 20, 16, 0.92)', drawFrac: inkFrac, looseness: looseness * 0.35, seed: seed + 14 });
 }
 
 /**
