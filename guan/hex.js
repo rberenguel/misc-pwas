@@ -749,7 +749,7 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 23) {
   const pq = [];
 
   for (const [key, tile] of tileMap.entries()) {
-    if (tile.destroyed || tile.biome === BIOME.WATER) continue;
+    if (!tile.built || tile.destroyed || tile.biome === BIOME.WATER) continue;
     let seedCost = null;
     if (tile.biome === BIOME.HAMLET) seedCost = 0;
     else if (tile.biome === BIOME.PASTURE) seedCost = 0.6;
@@ -761,7 +761,7 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 23) {
 
   if (pq.length === 0) {
     for (const [key, tile] of tileMap.entries()) {
-      if (!tile.destroyed && tile.biome !== BIOME.WATER) {
+      if (tile.built && !tile.destroyed && tile.biome !== BIOME.WATER) {
         dist.set(key, 0);
         pq.push({ q: tile.q, r: tile.r, cost: 0 });
       }
@@ -770,7 +770,8 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 23) {
 
   const stepCost = (q, r) => {
     const t = tileMap.get(hexKey(q, r));
-    if (!t || t.destroyed) return 1.0;
+    // Empty steppe, unbuilt blueprints, and razed ruins are all freely rideable!
+    if (!t || !t.built || t.destroyed) return 1.0;
     switch (t.biome) {
       case BIOME.WATER: return Infinity; // Hard barrier: steppe cavalry CANNOT cross rivers!
       case BIOME.RIDGE: return 18.0;     // Strong wall funnel

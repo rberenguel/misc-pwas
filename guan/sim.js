@@ -4,6 +4,7 @@
 
 import {
   BIOME,
+  BIOME_INFO,
   hexKey,
   hexDist,
   hexNeighbors,
@@ -117,6 +118,43 @@ const RELIC_DEFS = [
       },
     ],
   },
+  // --- HOLE-FILLER RELICS (Quick-excavate shrines granting 1-hex random Hole Patches for OCD satisfaction!) ---
+  {
+    id: 'patch_stone_ne',
+    q: 2, r: -5,
+    kanji: '補',
+    name: 'Mending Boundary Stone',
+    isAntiquity: false,
+    isPatchRelic: true,
+    patchGrant: 2,
+    discovered: true,
+    story: 'A surveyor’s boundary marker stacked with spare loam tablets — enough to mend two single-hex gaps.',
+    choices: [],
+  },
+  {
+    id: 'patch_kiln_sw',
+    q: -4, r: 4,
+    kanji: '填',
+    name: "Surveyor's Clay Kiln",
+    isAntiquity: false,
+    isPatchRelic: true,
+    patchGrant: 2,
+    discovered: true,
+    story: 'An abandoned imperial kiln brimming with earth-seals ready to patch awkward frontier holes.',
+    choices: [],
+  },
+  {
+    id: 'patch_loess_se',
+    q: 6, r: 3,
+    kanji: '平',
+    name: 'Loess Terracer Cache',
+    isAntiquity: false,
+    isPatchRelic: true,
+    patchGrant: 3,
+    discovered: true,
+    story: 'Carved wooden leveling rods and sealed loam jars left by ancient cartographers.',
+    choices: [],
+  },
   // --- CHAIN-REVEALED ANTIQUITIES OF THE WORLD (Outer Frontier & Beyond!) ---
   {
     id: 'bronze_bell',
@@ -219,6 +257,8 @@ export class GuanSim {
     this.stone = 8;
     this.jade = 0;
     this.cinnabar = 0;
+    this.patchTokens = 0;
+    this.patchMode = false;
     this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Deep Cinnabar Sight
     this.pendingRelicChoice = null;
     this.collectedSeals = [];
@@ -283,6 +323,9 @@ export class GuanSim {
     this.rallyActive = false;
 
     this.raiders = [];
+    this.lancers = [];
+    this.lancerBanner = null;
+    this.lancerBannerMode = false;
     this.arrows = [];
     this.fxEvents = [];
 
@@ -292,6 +335,7 @@ export class GuanSim {
     this.waveActive = false;
     this.waveTimer = this.mode === 'fast' ? 45 : 85;
     this.waveDuration = this.waveTimer;
+    this.redeployTimer = 0;
     this.nextSector = this.pickNextSector();
     this.warningFired = false;
 
@@ -414,21 +458,121 @@ export class GuanSim {
 
   selectDraft(idx) {
     if (idx >= 0 && idx < this.draft.length) {
+      this.patchMode = false;
+      this.lancerBannerMode = false;
       this.selectedDraftIdx = idx;
       this.emit('select');
     }
   }
 
+  togglePatchMode(force = null) {
+    if (this.patchTokens <= 0) {
+      this.patchMode = false;
+      return false;
+    }
+    this.lancerBannerMode = false;
+    this.patchMode = force === null ? !this.patchMode : Boolean(force);
+    this.emit('select');
+    return this.patchMode;
+  }
+
+  getNextLancerJadeCost() {
+    if (this.lancers.length >= 3) return null;
+    return 4 + this.lancers.length * 2; // 4, 6, 8 Jade (max 3 elite Lancers!)
+  }
+
+  summonJadeLancer() {
+    const cost = this.getNextLancerJadeCost();
+    if (cost === null) return { ok: false, reason: 'Max 3 Imperial Lancers' };
+    if (this.jade < cost) return { ok: false, reason: `Need ${cost} Jade` };
+    this.jade -= cost;
+
+    const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
+    const home = hamlets[0] || { q: 0, r: 0 };
+    const wp = hexToWorld(home.q, home.r);
+    const ang = this.lancers.length * 2.1 + 0.5;
+    const lx = wp.x + Math.cos(ang) * 0.6;
+    const lz = wp.z + Math.sin(ang) * 0.6;
+
+    const lancer = {
+      id: this.nextEntityId++,
+      x: lx,
+      z: lz,
+      vx: Math.cos(ang),
+      vz: Math.sin(ang),
+      hp: 360,
+      maxHp: 360,
+      speed: 3.05,
+      state: 'patrol', // 'patrol' | 'charge' | 'sweep' | 'retreat'
+      sweepTimer: 0,
+      sweepAngle: ang,
+      chargeCooldown: 0,
+      targetRaiderId: null,
+      gallopPhase: Math.random() * Math.PI * 2,
+      patrolAngle: ang,
+    };
+    this.lancers.push(lancer);
+    this.pushFx('callout', { x: lx, z: lz, text: '🐎 Imperial Jade Lancer Mustered!', color: '#1b6e52' });
+    this.emit('stele_completed');
+    return { ok: true, lancer };
+  }
+
+  toggleLancerBannerMode(force = null) {
+    if (this.lancers.length === 0) {
+      this.lancerBannerMode = false;
+      return false;
+    }
+    this.patchMode = false;
+    this.lancerBannerMode = force === null ? !this.lancerBannerMode : Boolean(force);
+    this.emit('select');
+    return this.lancerBannerMode;
+  }
+
+  setLancerBanner(wx, wz) {
+    if (this.lancers.length === 0) return false;
+    this.lancerBanner = { x: wx, z: wz, placedAt: this.time };
+    this.lancerBannerMode = false;
+    this.pushFx('callout', { x: wx, z: wz, text: '⚑ Lancers Rallying!', color: '#1b6e52' });
+    this.emit('select');
+    return true;
+  }
+
+  clearLancerBanner() {
+    this.lancerBanner = null;
+    this.lancerBannerMode = false;
+    this.emit('select');
+  }
+
   previewPiece(anchorQ, anchorR) {
+    if (this.patchMode && this.patchTokens > 0) {
+      const cells = [{ q: anchorQ, r: anchorR, biome: BIOME.ROAD }];
+      const maxR = this.mode === 'fast' ? 16 : Infinity;
+      const check = validatePlacement(cells, this.tiles, this.landmarkKeys, maxR);
+      return {
+        isPatch: true,
+        piece: { title: 'Random Hole Patch', stoneCost: 0 },
+        cells,
+        valid: check.valid,
+        affordable: true,
+        reason: check.reason,
+        synergies: check.valid ? ['Fills 1-hex gap with a random biome'] : [],
+        effects: [],
+        steleLinks: [],
+        afterFeatures: null,
+      };
+    }
+
     const piece = this.draft[this.selectedDraftIdx];
     if (!piece) return null;
     const cells = getPieceCellsAt(piece, anchorQ, anchorR);
     // Unbounded expansion in Long & Zen modes! Fast mode stays a compact 16-hex arena.
     const maxR = this.mode === 'fast' ? 16 : Infinity;
     const check = validatePlacement(cells, this.tiles, this.landmarkKeys, maxR);
-    const affordable = this.stone >= piece.stoneCost;
+    const pricing = this.getEffectivePieceCost(piece, cells);
+    const affordable = this.stone >= pricing.cost;
     const valid = check.valid && affordable;
-    const reason = !affordable ? `Need ${piece.stoneCost} Stone` : check.reason;
+    const surchargeNote = pricing.surcharge > 0 ? ` (${pricing.zoneName} +${pricing.surcharge})` : '';
+    const reason = !affordable ? `Need ${pricing.cost} Stone${surchargeNote}` : check.reason;
     const diff = check.valid
       ? previewPlacementSynergies(
           cells,
@@ -445,6 +589,9 @@ export class GuanSim {
       cells,
       valid,
       affordable,
+      effectiveCost: pricing.cost,
+      surcharge: pricing.surcharge,
+      zoneName: pricing.zoneName,
       reason,
       synergies: diff.tags,
       effects: diff.effects,
@@ -477,6 +624,7 @@ export class GuanSim {
     this.paused = false;
 
     this.collectedSeals.push({ kanji: relic.kanji, name: relic.name, isAntiquity: relic.isAntiquity });
+    this.patchTokens += 1;
 
     const revealById = (id) => {
       const target = this.relics.find((r) => r.id === id);
@@ -580,8 +728,25 @@ export class GuanSim {
       return { ok: false, reason: preview?.reason || 'Invalid placement' };
     }
 
+    // 1-Hex Random Hole-Filler Patch placement
+    if (preview.isPatch) {
+      this.patchTokens = Math.max(0, this.patchTokens - 1);
+      if (this.patchTokens <= 0) this.patchMode = false;
+      const pool = [BIOME.PASTURE, BIOME.ROAD, BIOME.HAMLET, BIOME.WATER, BIOME.RIDGE];
+      const biome = pool[Math.floor(Math.random() * pool.length)];
+      this.addTile(anchorQ, anchorR, biome, false);
+      this.totalPiecesPlaced++;
+      this.recomputeWorld(false);
+      const wp = hexToWorld(anchorQ, anchorR);
+      const label = BIOME_INFO[biome]?.name || biome;
+      this.pushFx('callout', { x: wp.x, z: wp.z, text: `❖ Hole Filled: ${label}!`, color: '#1b6e52' });
+      this.emit('place', { piece: preview.piece, cells: [{ q: anchorQ, r: anchorR, biome }], synergies: [`Hole Filled: ${label}`] });
+      return { ok: true, synergies: [`Hole Filled: ${label}`] };
+    }
+
     const { piece, cells, synergies } = preview;
-    this.stone -= piece.stoneCost;
+    const costToPay = preview.effectiveCost ?? piece.stoneCost;
+    this.stone = Math.max(0, this.stone - costToPay);
     this.totalPiecesPlaced++;
 
     for (const c of cells) {
@@ -654,70 +819,210 @@ export class GuanSim {
   /**
    * Compute the active threat point (average raider position during wave, or incoming sector edge during warning).
    */
-  getThreatPoint() {
-    if (this.raiders.length > 0) {
-      let sx = 0;
-      let sz = 0;
-      for (const r of this.raiders) {
-        sx += r.x;
-        sz += r.z;
-      }
-      return { x: sx / this.raiders.length, z: sz / this.raiders.length };
+  /**
+   * Return all active/incoming raid sectors (1 for waves 1–3, 2 angled fronts for waves 4+!).
+   * Matches by sector name so restored IndexedDB saves always find the right secondary front too.
+   */
+  getIncomingSectors() {
+    const idx = Math.max(0, SECTOR_NAMES.findIndex((s) => s.name === this.nextSector?.name));
+    const main = SECTOR_NAMES[idx] || SECTOR_NAMES[0];
+    const effectiveWave = this.waveActive ? this.waveNumber : this.waveNumber + 1;
+    if (effectiveWave >= 4) {
+      const alt = SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length];
+      return [main, alt];
     }
-    if (this.raidsUnlocked && this.warningFired) {
-      return {
-        x: Math.cos(this.nextSector.angle) * 14,
-        z: Math.sin(this.nextSector.angle) * 14,
-      };
-    }
-    return null;
+    return [main];
   }
 
   /**
-   * Release archers from lower-priority/rear towers so they immediately redeploy
-   * to player-prioritized towers or frontline towers facing the incoming raid!
+   * Return all active threat points (every active raider or all incoming warning sectors)
+   * so simultaneous multi-front attacks split Garrison across BOTH flanks instead of averaging to (0,0)!
+   */
+  getThreatPoints() {
+    if (this.raiders.length > 0) {
+      return this.raiders.map((r) => ({ x: r.x, z: r.z }));
+    }
+    if (this.raidsUnlocked && this.warningFired) {
+      const dist = Math.max(14, (this.maxTileHexDist + 4) * 1.45);
+      return this.getIncomingSectors().map((sec) => ({
+        x: Math.cos(sec.angle) * dist,
+        z: Math.sin(sec.angle) * dist,
+      }));
+    }
+    return [];
+  }
+
+  /**
+   * Nearest distance from a Watchtower tile to ANY active threat front.
+   */
+  getTowerThreatDist(t, threats) {
+    if (!threats || threats.length === 0) return Infinity;
+    const wp = hexToWorld(t.q, t.r);
+    let minD = Infinity;
+    for (const th of threats) {
+      const d = Math.hypot(wp.x - th.x, wp.z - th.z);
+      if (d < minD) minD = d;
+    }
+    return minD;
+  }
+
+  /**
+   * Multi-front Garrison Redeployment:
+   * - Splits archers across ALL threatened flanks (prioritizing 1 archer on every threatened front
+   *   before putting a 2nd archer into a fortified tower!).
+   * - Never abandons a tower that is actively engaging raiders unless it has 2 archers and another
+   *   actively threatened tower has 0!
+   * - When one front clears while another is still fighting, idle archers immediately redeploy!
    */
   redeployGarrisonToFrontline() {
-    const threat = this.getThreatPoint();
-    if (!threat && this.priorityTowers.size === 0) return;
-
-    // Score every built Watchtower (lower score = higher priority!)
-    const scoreTower = (t) => {
-      const isPrio = this.priorityTowers.has(t.key) ? -1000 : 0;
-      if (!threat) return isPrio;
-      const wp = hexToWorld(t.q, t.r);
-      return isPrio + Math.hypot(wp.x - threat.x, wp.z - threat.z);
-    };
+    const threats = this.getThreatPoints();
+    if (threats.length === 0 && this.priorityTowers.size === 0) return;
 
     const towers = [...this.tiles.values()].filter(
       (t) => t.built && !t.destroyed && this.features.get(t.key)?.watchtower
     );
-    if (towers.length <= 1) return;
 
-    // Check if any high-priority tower has open slots while a lower-priority tower has archers
-    towers.sort((a, b) => scoreTower(a) - scoreTower(b));
+    if (towers.length > 1) {
+      const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
 
-    for (let hi = 0; hi < towers.length; hi++) {
-      const front = towers[hi];
-      const fCap = this.features.get(front.key)?.fortified ? 2 : 1;
-      while (front.occupants.length < fCap) {
-        // Find lowest-priority tower (from the back of sorted list) that has an occupant
-        let donor = null;
-        for (let lo = towers.length - 1; lo > hi; lo--) {
-          if (towers[lo].occupants.length > 0) {
-            donor = towers[lo];
+      const towerInfo = towers.map((t) => {
+        const f = this.features.get(t.key);
+        const cap = f?.fortified ? 2 : 1;
+        const range = (f?.fortified ? 7.2 : 5.8) * bowMult;
+        const threatD = this.getTowerThreatDist(t, threats);
+        const inRange = threatD <= range + 1.5;
+        const nearFront = threats.length === 0 || threatD <= range + 8.5;
+        const isPrio = this.priorityTowers.has(t.key);
+        return { t, cap, range, threatD, inRange, nearFront, isPrio };
+      });
+
+      // During an active raid/warning, pull archers OUT of distant rear towers (not near any threat!)
+      // so they either staff nearby frontline towers OR fight as frontline Pikemen!
+      if (threats.length > 0) {
+        for (const info of towerInfo) {
+          if (!info.nearFront && !info.isPrio && info.t.occupants.length > 0) {
+            for (const vid of [...info.t.occupants]) {
+              const v = this.villagers.find((x) => x.id === vid);
+              if (v) {
+                this.releaseGarrison(v);
+                v.state = 'idle';
+              }
+            }
+          }
+        }
+      }
+
+      const demandScore = (info, nextSlotIdx) => {
+        const prioBonus = info.isPrio ? -1000 : 0;
+        const rangeBonus = info.inRange ? -40 : 0;
+        const rearPenalty = !info.nearFront && !info.isPrio ? 200 : 0;
+        const crowdPenalty = nextSlotIdx * 24;
+        const distTerm = Number.isFinite(info.threatD) ? info.threatD : 0;
+        return prioBonus + rangeBonus + rearPenalty + crowdPenalty + distTerm;
+      };
+
+      const donorScore = (info) => {
+        if (info.t.occupants.length === 0) return -Infinity;
+        const prioKeep = info.isPrio ? -1000 : 0;
+        const activeKeep = info.inRange ? (info.t.occupants.length > 1 ? -12 : -50) : 0;
+        const distTerm = Number.isFinite(info.threatD) ? info.threatD : 0;
+        return prioKeep + activeKeep + distTerm + (info.t.occupants.length > 1 ? 18 : 0);
+      };
+
+      for (let moves = 0; moves < towers.length * 2; moves++) {
+        let bestNeed = null;
+        let bestNeedScore = Infinity;
+        for (const info of towerInfo) {
+          if (info.t.occupants.length >= info.cap) continue;
+          const sc = demandScore(info, info.t.occupants.length);
+          if (sc < bestNeedScore) {
+            bestNeedScore = sc;
+            bestNeed = info;
+          }
+        }
+        if (!bestNeed) break;
+
+        let bestDonor = null;
+        let bestDonorScore = -Infinity;
+        for (const info of towerInfo) {
+          if (info === bestNeed || info.t.occupants.length === 0) continue;
+          const sc = donorScore(info);
+          if (sc > bestDonorScore) {
+            bestDonorScore = sc;
+            bestDonor = info;
+          }
+        }
+        if (!bestDonor) break;
+
+        const donorCurrentSlotScore = demandScore(bestDonor, bestDonor.t.occupants.length - 1);
+        if (bestNeedScore + 3.0 >= donorCurrentSlotScore) break;
+
+        const vid = bestDonor.t.occupants.pop();
+        const v = this.villagers.find((x) => x.id === vid);
+        if (!v) break;
+        v.garrisonKey = bestNeed.t.key;
+        bestNeed.t.occupants.push(v.id);
+        this.sendVillagerTo(v, bestNeed.t.q, bestNeed.t.r, bestNeed.t.key, 'garrison');
+      }
+    }
+
+    // Pre-deploy Pikemen to the exact landing borders of ALL incoming raid fronts during warning!
+    if (this.raiders.length === 0) {
+      const landingTiles = [];
+      const routes = this.getRaidPreviewPaths();
+      for (const rt of routes) {
+        if (!rt.pts || rt.pts.length === 0) continue;
+        for (const p of rt.pts) {
+          const h = worldToHex(p.x, p.z);
+          const t = this.tiles.get(hexKey(h.q, h.r));
+          if (t && t.built && !t.destroyed && t.biome !== BIOME.WATER) {
+            if (!landingTiles.some((x) => x.key === t.key)) landingTiles.push(t);
             break;
           }
         }
-        if (!donor) break;
-        const vid = donor.occupants.pop();
-        const v = this.villagers.find((x) => x.id === vid);
-        if (!v) break;
-        v.garrisonKey = front.key;
-        front.occupants.push(v.id);
-        this.sendVillagerTo(v, front.q, front.r, front.key, 'garrison');
+      }
+      if (landingTiles.length > 0) {
+        const pikemen = this.villagers.filter((v) => v.role === 'garrison' && v.state !== 'garrisoned' && v.taskType !== 'garrison');
+        pikemen.forEach((pk, idx) => {
+          const destTile = landingTiles[idx % landingTiles.length];
+          this.sendVillagerTo(pk, destTile.q, destTile.r, destTile.key, 'patrol');
+        });
       }
     }
+  }
+
+  /**
+   * Find the best border tile for a Pikeman to guard (facing incoming warning fronts
+   * during a raid warning, or guarding nearby outer edges during peace).
+   */
+  findBestPikemanGuardTile(v) {
+    const threats = this.getThreatPoints();
+    const outer = [];
+    for (const t of this.tiles.values()) {
+      if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+      const hasOpenEdge = hexNeighbors(t.q, t.r).some((n) => !this.tiles.has(hexKey(n.q, n.r)));
+      if (hasOpenEdge) outer.push(t);
+    }
+    if (outer.length === 0) return null;
+
+    if (threats.length > 0) {
+      const myThreat = threats[v.id % threats.length];
+      let best = outer[0];
+      let bestD = Infinity;
+      for (const t of outer) {
+        const wp = hexToWorld(t.q, t.r);
+        const d = Math.hypot(wp.x - myThreat.x, wp.z - myThreat.z);
+        if (d < bestD) {
+          bestD = d;
+          best = t;
+        }
+      }
+      return best;
+    }
+
+    outer.sort((a, b) => hexDist(v.q, v.r, a.q, a.r) - hexDist(v.q, v.r, b.q, b.r));
+    const pool = outer.slice(0, Math.min(4, outer.length));
+    return pool[v.id % pool.length];
   }
 
   recomputeWorld(isInitial = false) {
@@ -805,13 +1110,26 @@ export class GuanSim {
 
     // Rebuild cavalry flow-field dynamically around current frontier extent
     this.cavalryFlow = buildCavalryFlowField(this.tiles, Math.min(48, Math.max(20, maxD + 10)));
+    // Clamp Grain & Stone cleanly to physical storage capacity (e.g. if a Granary or Watchtower is razed)
+    if (this.tiles.size > 0) {
+      this.grain = Math.min(this.grain, this.getGrainCap());
+      this.stone = Math.min(this.stone, this.getStoneCap());
+    }
     this.mapVersion++;
   }
 
-  getRaidPreviewPath() {
+  getRaidPreviewPaths() {
     if (!this.raidsUnlocked || (!this.warningFired && !this.waveActive)) return [];
     const spawnR = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
-    return traceCavalryPreviewPath(this.nextSector.angle, this.cavalryFlow, spawnR, 30);
+    return this.getIncomingSectors().map((sec) => ({
+      sector: sec,
+      pts: traceCavalryPreviewPath(sec.angle, this.cavalryFlow, spawnR, 30),
+    }));
+  }
+
+  getRaidPreviewPath() {
+    const all = this.getRaidPreviewPaths();
+    return all.length > 0 ? all[0].pts : [];
   }
 
   getMaxDepthReached() {
@@ -834,6 +1152,45 @@ export class GuanSim {
       }
     }
     return cap;
+  }
+
+  getGrainCap() {
+    let cap = 4;
+    for (const [k, t] of this.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const f = this.features.get(k);
+      if (t.biome === BIOME.HAMLET) cap += f?.courtyard ? 3 : 2;
+      else if (f?.granary) cap += 6;
+    }
+    return cap;
+  }
+
+  getStoneCap() {
+    let cap = 4;
+    for (const [k, t] of this.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const f = this.features.get(k);
+      if (t.biome === BIOME.HAMLET) cap += f?.courtyard ? 2 : 1;
+      else if (f?.watchtower) cap += f.fortified ? 5 : 3;
+    }
+    return cap;
+  }
+
+  getEffectivePieceCost(piece, cells) {
+    if (!piece || piece.stoneCost === 0) {
+      return { cost: 0, surcharge: 0, zoneName: null };
+    }
+    let maxZone = 1;
+    let zoneName = null;
+    for (const c of cells) {
+      const z = getDepthZone(c.q, c.r);
+      if (z.zone > maxZone) {
+        maxZone = z.zone;
+        zoneName = z.name;
+      }
+    }
+    const surcharge = maxZone === 3 ? 2 : maxZone === 2 ? 1 : 0;
+    return { cost: piece.stoneCost + surcharge, surcharge, zoneName };
   }
 
   getSpawnGrainCost() {
@@ -887,10 +1244,17 @@ export class GuanSim {
   spawnVillager(q, r) {
     const wp = hexToWorld(q, r);
     const jitterAngle = Math.random() * Math.PI * 2;
+    const id = this.nextEntityId++;
+    const spotAng = id * 2.3999632 + (Math.random() - 0.5) * 0.45;
+    const spotRad = 0.20 + (id % 3) * 0.065;
+    const jx = Math.cos(spotAng) * spotRad;
+    const jz = Math.sin(spotAng) * spotRad;
     const v = {
-      id: this.nextEntityId++,
-      x: wp.x + Math.cos(jitterAngle) * 0.25,
-      z: wp.z + Math.sin(jitterAngle) * 0.25,
+      id,
+      x: wp.x + jx,
+      z: wp.z + jz,
+      jitterX: jx,
+      jitterZ: jz,
       q,
       r,
       hp: 110,
@@ -950,10 +1314,20 @@ export class GuanSim {
       return false;
     }
 
-    const { totalSlots } = this.getWatchtowerStats();
+    const threats = this.getThreatPoints();
+    const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
+    let frontlineSlots = 0;
+    for (const [k, t] of this.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const f = this.features.get(k);
+      if (!f?.watchtower) continue;
+      const range = (f.fortified ? 7.6 : 6.2) * bowMult;
+      const relevant = threats.length === 0 || this.priorityTowers.has(k) || this.getTowerThreatDist(t, threats) <= range + 8.5;
+      if (relevant) frontlineSlots += f.fortified ? 2 : 1;
+    }
     const pop = this.villagers.length;
-    // Rally fills all Watchtower slots PLUS spawns at least 2–3 Pikemen to intercept raiders!
-    const targetGarrison = Math.min(pop, Math.max(totalSlots + 2, Math.ceil(pop * 0.7)));
+    // Call to Arms: staff ONLY the threatened frontline towers + 2 frontline Pikemen!
+    const targetGarrison = Math.min(pop, Math.max(frontlineSlots + 2, Math.ceil(pop * 0.45)));
     this.savedQuotas = { ...this.roleQuotas };
 
     const remaining = Math.max(0, pop - targetGarrison);
@@ -997,6 +1371,7 @@ export class GuanSim {
         if (!donorRole) break;
         const cand =
           this.villagers.find((v) => v.role === donorRole && v.state === 'idle') ||
+          this.villagers.find((v) => v.role === donorRole && v.state !== 'garrisoned') ||
           this.villagers.find((v) => v.role === donorRole);
         if (!cand) break;
         this.releaseGarrison(cand);
@@ -1048,6 +1423,7 @@ export class GuanSim {
     this.updateBoats(dt);
     this.updateVillagers(dt);
     this.updateWatchtowers(dt);
+    this.updateLancers(dt);
     this.updateRaiders(dt);
     this.updateArrows(dt);
     this.updateTiles(dt);
@@ -1101,12 +1477,24 @@ export class GuanSim {
   deliverBoatCargo(boat, x, z) {
     const amt = this.boons.grandBarges ? 2 : 1;
     if (boat.cargo === 'grain') {
-      this.grain += amt;
-      this.pushFx('callout', { x, z, text: `⛵ +${amt} Grain`, color: '#8f6514' });
+      const cap = this.getGrainCap();
+      const added = Math.max(0, Math.min(amt, cap - this.grain));
+      this.grain += added;
+      this.pushFx('callout', {
+        x, z,
+        text: added > 0 ? `⛵ +${added} Grain` : '⛵ Grain Full!',
+        color: added > 0 ? '#8f6514' : '#9c6820',
+      });
       boat.cargo = 'stone';
     } else {
-      this.stone += amt;
-      this.pushFx('callout', { x, z, text: `⛵ +${amt} Stone`, color: '#454e59' });
+      const cap = this.getStoneCap();
+      const added = Math.max(0, Math.min(amt, cap - this.stone));
+      this.stone += added;
+      this.pushFx('callout', {
+        x, z,
+        text: added > 0 ? `⛵ +${added} Stone` : '⛵ Stone Full!',
+        color: added > 0 ? '#454e59' : '#6c6252',
+      });
       boat.cargo = 'grain';
     }
     if (this.boons.jadeBarges) {
@@ -1166,38 +1554,47 @@ export class GuanSim {
       this.warningFired = false;
       const rewardStone = 2 + Math.min(4, Math.floor(this.waveNumber / 2));
       const rewardGrain = 2 + Math.min(3, Math.floor(this.waveNumber / 3));
-      this.stone += rewardStone;
-      this.grain += rewardGrain;
+      this.stone = Math.min(this.getStoneCap(), this.stone + rewardStone);
+      this.grain = Math.min(this.getGrainCap(), this.grain + rewardGrain);
       if (this.mode === 'fast') {
         this.waveDuration = Math.max(36, 56 - this.waveNumber * 2.2);
       } else {
         const depth = this.getMaxDepthReached();
-        const base = Math.max(58, 98 - depth * 10 - this.waveNumber * 2);
-        this.waveDuration = Math.round(base * (0.85 + Math.random() * 0.35));
+        const base = Math.max(62, 102 - depth * 9 - this.waveNumber * 1.8);
+        // Breathing room after a brutal near-wipe so a comeback is genuinely possible!
+        const recoveryBonus = this.villagers.length <= 4 ? 45 : this.villagers.length <= 6 ? 20 : 0;
+        this.waveDuration = Math.round(base * (0.88 + Math.random() * 0.30)) + recoveryBonus;
+        if (recoveryBonus >= 45) {
+          this.pushFx('callout', { x: 0, z: 0, text: 'The steppe falls quiet — rebuild your pass', color: '#5c4b3c' });
+        }
       }
       this.waveTimer = this.waveDuration;
       this.nextSector = this.pickNextSector();
+      this.lancerBanner = null;
       this.emit('wave_cleared', {
         wave: this.waveNumber,
         rewardStone,
         rewardGrain,
       });
+    } else {
+      // Mid-wave garrison rebalancing: when one flank clears or new threats close in, shift archers!
+      this.redeployTimer = (this.redeployTimer || 0) + dt;
+      if (this.redeployTimer >= 2.0) {
+        this.redeployTimer = 0;
+        this.redeployGarrisonToFrontline();
+      }
     }
   }
 
   spawnWave() {
     this.waveNumber++;
     this.waveActive = true;
-    const baseCount = 3 + Math.round(this.waveNumber * 1.75);
-    const lancerCount = this.waveNumber >= 2 ? Math.floor((this.waveNumber + 1) / 2) : 0;
+    const baseCount = 3 + Math.round(this.waveNumber * 1.15);
+    const lancerCount = this.waveNumber >= 2 ? Math.floor(this.waveNumber / 2) : 0;
 
-    const sectors = [this.nextSector];
-    if (this.waveNumber >= 4) {
-      const alt = SECTOR_NAMES[(SECTOR_NAMES.indexOf(this.nextSector) + 2) % SECTOR_NAMES.length];
-      sectors.push(alt);
-    }
+    const sectors = this.getIncomingSectors();
 
-    const depthMult = 1 + (this.getMaxDepthReached() - 1) * 0.18;
+    const depthMult = 1 + (this.getMaxDepthReached() - 1) * 0.14;
     const bellDebuff = this.boons.bellToll ? 0.8 : 1.0;
     const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
 
@@ -1211,7 +1608,7 @@ export class GuanSim {
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       const h = worldToHex(x, z);
-      const hpVal = Math.round((isLancer ? 135 + this.waveNumber * 18 : 68 + this.waveNumber * 12) * depthMult * bellDebuff);
+      const hpVal = Math.round((isLancer ? 115 + this.waveNumber * 12 : 58 + this.waveNumber * 8) * depthMult * bellDebuff);
 
       this.raiders.push({
         id: this.nextEntityId++,
@@ -1224,8 +1621,8 @@ export class GuanSim {
         r: h.r,
         hp: hpVal,
         maxHp: hpVal,
-        speed: isLancer ? 2.15 : 2.7,
-        damage: Math.round((isLancer ? 28 : 18) * depthMult),
+        speed: isLancer ? 1.55 : 1.95,
+        damage: Math.round((isLancer ? 22 : 14) * depthMult),
         range: isLancer ? 1.4 : 1.65,
         attackCooldown: 0.35 + Math.random() * 0.4,
         hurtFlash: 0,
@@ -1244,7 +1641,7 @@ export class GuanSim {
     for (const v of this.villagers) {
       if (v.hurtFlash > 0) v.hurtFlash = Math.max(0, v.hurtFlash - dt * 4);
       if (v.attackCooldown > 0) v.attackCooldown = Math.max(0, v.attackCooldown - dt);
-      v.bobPhase += dt * 10;
+      v.bobPhase += dt * 4.2;
 
       // Gentle passive healing when no raiders are right next to them
       if (v.hp < v.maxHp && this.raiders.length === 0) {
@@ -1294,15 +1691,17 @@ export class GuanSim {
           continue;
         }
         const nextNode = v.path[0];
-        const dest = hexToWorld(nextNode.q, nextNode.r);
+        const baseDest = hexToWorld(nextNode.q, nextNode.r);
+        const dest = { x: baseDest.x + (v.jitterX || 0), z: baseDest.z + (v.jitterZ || 0) };
         const dx = dest.x - v.x;
         const dz = dest.z - v.z;
         const d = Math.hypot(dx, dz);
 
         const tileHere = this.tiles.get(hexKey(v.q, v.r));
-        let tileSpeed = 2.65;
-        if (tileHere?.biome === BIOME.ROAD) tileSpeed = 3.65;
-        else if (tileHere?.biome === BIOME.WATER) tileSpeed = 1.45;
+        const isMilitaryMarch = v.role === 'garrison' && (v.taskType === 'garrison' || this.warningFired || this.waveActive);
+        let tileSpeed = isMilitaryMarch ? 1.22 : 0.58;
+        if (tileHere?.biome === BIOME.ROAD) tileSpeed = isMilitaryMarch ? 1.65 : 0.84;
+        else if (tileHere?.biome === BIOME.WATER) tileSpeed = isMilitaryMarch ? 0.65 : 0.36;
         const stepDist = tileSpeed * speedMult * dt;
 
         if (d > 0.01) v.facing = Math.atan2(dx, dz);
@@ -1328,6 +1727,36 @@ export class GuanSim {
 
       this.assignVillagerTask(v);
     }
+
+    // Gentle soft-body separation so multiple builders/harvesters/pikemen on one tile never stack into 1!
+    for (let i = 0; i < this.villagers.length; i++) {
+      const a = this.villagers[i];
+      if (a.state === 'garrisoned') continue;
+      for (let j = i + 1; j < this.villagers.length; j++) {
+        const b = this.villagers[j];
+        if (b.state === 'garrisoned') continue;
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const d = Math.hypot(dx, dz);
+        const minSep = 0.42;
+        if (d < minSep) {
+          const ang = d > 0.001 ? Math.atan2(dz, dx) : (a.id * 1.9 + b.id);
+          const push = (minSep - d) * Math.min(0.35, dt * 2.4);
+          const px = Math.cos(ang) * push;
+          const pz = Math.sin(ang) * push;
+          const ah = worldToHex(a.x + px, a.z + pz);
+          if (this.tiles.has(hexKey(ah.q, ah.r))) {
+            a.x += px;
+            a.z += pz;
+          }
+          const bh = worldToHex(b.x - px, b.z - pz);
+          if (this.tiles.has(hexKey(bh.q, bh.r))) {
+            b.x -= px;
+            b.z -= pz;
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -1336,32 +1765,44 @@ export class GuanSim {
    * the incoming wraith horsemen and holds the line with pike thrusts.
    */
   tickPikemanCombat(v, dt, speedMult) {
+    // 1. Pick highest-priority threat: spread Pikemen across multiple raiders & both fronts!
+    const claimedByOthers = new Map();
+    for (const o of this.villagers) {
+      if (o === v || !o.isPikeman || !o.engageRaiderId) continue;
+      claimedByOthers.set(o.engageRaiderId, (claimedByOthers.get(o.engageRaiderId) || 0) + 1);
+    }
+
     let target = null;
-    let bestD = Infinity;
+    let bestScore = Infinity;
     for (const r of this.raiders) {
-      const d = Math.hypot(r.x - v.x, r.z - v.z);
-      if (d < bestD) {
-        bestD = d;
+      const distToMe = Math.hypot(r.x - v.x, r.z - v.z);
+      const crowdPenalty = (claimedByOthers.get(r.id) || 0) * 3.8;
+      const stickyBonus = v.engageRaiderId === r.id ? -1.8 : 0;
+      const score = distToMe + crowdPenalty + stickyBonus;
+      if (score < bestScore) {
+        bestScore = score;
         target = r;
       }
     }
     if (!target) {
+      v.engageRaiderId = null;
       v.state = 'idle';
       return;
     }
+    v.engageRaiderId = target.id;
 
     const dx = target.x - v.x;
     const dz = target.z - v.z;
     const d = Math.hypot(dx, dz) || 1;
     v.facing = Math.atan2(dx, dz);
 
-    // Pike reach across the settlement edge = 1.65 units (can stab riders at the border without leaving the map!)
-    if (d <= 1.65) {
+    // Pike reach across the settlement edge = 1.95 units (skewers closing horsemen!)
+    if (d <= 1.95) {
       v.state = 'fighting';
       if (v.attackCooldown <= 0) {
-        v.attackCooldown = 0.82;
+        v.attackCooldown = 0.85;
         const cinnMult = 1 + this.cinnabar * 0.08;
-        const dmg = Math.round((this.boons.bow ? 27 : 22) * (this.boons.reforgePikes ? 1.4 : 1.0) * cinnMult);
+        const dmg = Math.round((this.boons.bow ? 26 : 21) * (this.boons.reforgePikes ? 1.4 : 1.0) * cinnMult);
         target.hp -= dmg;
         target.hurtFlash = 1;
         this.pushFx('hit', { x: target.x, z: target.z, color: 0xffe49c });
@@ -1376,11 +1817,11 @@ export class GuanSim {
       return;
     }
 
-    // Find the claimed land hex closest to the target raider and walk there ONLY along claimed tiles!
+    // Find the best BUILT, INTACT claimed land hex closest to the target raider!
     let bestTile = null;
     let bestTileD = Infinity;
     for (const t of this.tiles.values()) {
-      if (t.biome === BIOME.WATER) continue;
+      if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
       const wp = hexToWorld(t.q, t.r);
       const td = Math.hypot(wp.x - target.x, wp.z - target.z);
       if (td < bestTileD) {
@@ -1390,20 +1831,32 @@ export class GuanSim {
     }
     if (!bestTile) return;
 
-    // Recompute on-map path when needed
-    if (v.targetKey !== bestTile.key || !v.path || v.path.length === 0) {
+    // Hysteresis: keep current target tile unless the new tile is meaningfully closer (eliminates zig-zagging!)
+    const curTargetTile = v.targetKey ? this.tiles.get(v.targetKey) : null;
+    if (curTargetTile && curTargetTile.built && !curTargetTile.destroyed && curTargetTile.biome !== BIOME.WATER) {
+      const cwp = hexToWorld(curTargetTile.q, curTargetTile.r);
+      const curD = Math.hypot(cwp.x - target.x, cwp.z - target.z);
+      if (curD <= bestTileD + 0.95) {
+        bestTile = curTargetTile;
+      }
+    }
+
+    // Recompute on-map path only when target tile actually changes
+    if (v.targetKey !== bestTile.key || ((!v.path || v.path.length === 0) && hexKey(v.q, v.r) !== bestTile.key)) {
       v.targetKey = bestTile.key;
       v.path = findVillagerPath(v.q, v.r, bestTile.q, bestTile.r, this.tiles, this.steleKeys, this.features);
     }
 
     if (v.path.length > 0) {
       const nextNode = v.path[0];
-      const dest = hexToWorld(nextNode.q, nextNode.r);
+      const baseDest = hexToWorld(nextNode.q, nextNode.r);
+      const dest = { x: baseDest.x + (v.jitterX || 0), z: baseDest.z + (v.jitterZ || 0) };
       const mdx = dest.x - v.x;
       const mdz = dest.z - v.z;
       const md = Math.hypot(mdx, mdz);
       const tileHere = this.tiles.get(hexKey(v.q, v.r));
-      const baseSpd = tileHere?.biome === BIOME.ROAD ? 3.8 : 2.95;
+      // Brisk military march speed so Pikemen arrive at the threatened border in time!
+      const baseSpd = tileHere?.biome === BIOME.ROAD ? 1.55 : 1.15;
       const step = baseSpd * speedMult * dt;
       if (md > 0.01) v.facing = Math.atan2(mdx, mdz);
 
@@ -1421,9 +1874,52 @@ export class GuanSim {
         }
       }
       v.state = 'moving';
-    } else {
-      // Holding the border tile — wait in defensive stance facing the wraiths!
+      return;
+    }
+
+    // Already on the border hex: step up to its outer edge (still strictly inside claimed land!)
+    const tileCenter = hexToWorld(bestTile.q, bestTile.r);
+    const toRx = target.x - tileCenter.x;
+    const toRz = target.z - tileCenter.z;
+    const toRLen = Math.hypot(toRx, toRz) || 1;
+    const edgeX = tileCenter.x + (toRx / toRLen) * 0.62;
+    const edgeZ = tileCenter.z + (toRz / toRLen) * 0.62;
+    const edx = edgeX - v.x;
+    const edz = edgeZ - v.z;
+    const ed = Math.hypot(edx, edz);
+    if (ed > 0.07) {
+      const step = 1.15 * speedMult * dt;
+      const nx = v.x + (edx / ed) * Math.min(step, ed);
+      const nz = v.z + (edz / ed) * Math.min(step, ed);
+      const nh = worldToHex(nx, nz);
+      if (this.tiles.has(hexKey(nh.q, nh.r))) {
+        v.x = nx;
+        v.z = nz;
+      }
+      v.state = 'moving';
+    } else if (d <= 3.15) {
+      // Hurl short border javelin/dart at kiting horse-archers so Pikemen actively fight back!
       v.state = 'fighting';
+      if (v.attackCooldown <= 0) {
+        v.attackCooldown = 1.15;
+        const cinnMult = 1 + this.cinnabar * 0.08;
+        const dmg = Math.round((this.boons.bow ? 18 : 14) * (this.boons.reforgePikes ? 1.35 : 1.0) * cinnMult);
+        this.arrows.push({
+          fromPlayer: true,
+          sx: v.x,
+          sy: 0.42,
+          sz: v.z,
+          tx: target.x,
+          tz: target.z,
+          t: 0,
+          duration: 0.25,
+          damage: dmg,
+          targetId: target.id,
+        });
+        this.emit('arrow_fire');
+      }
+    } else {
+      v.state = 'idle';
     }
   }
 
@@ -1446,10 +1942,12 @@ export class GuanSim {
         this.sendVillagerTo(v, tower.q, tower.r, tower.key, 'garrison');
         return;
       }
-      // Patrol perimeter as a Pikeman (ready to intercept!)
-      const perimeter = this.findPerimeterPatrolTile(v.q, v.r);
-      if (perimeter) {
-        this.sendVillagerTo(v, perimeter.q, perimeter.r, perimeter.key, 'patrol');
+      // Guard the threatened frontier edge as a Pikeman (pre-positioned for incoming raids!)
+      const guardTile = this.findBestPikemanGuardTile(v);
+      if (guardTile) {
+        if (hexKey(v.q, v.r) !== guardTile.key) {
+          this.sendVillagerTo(v, guardTile.q, guardTile.r, guardTile.key, 'patrol');
+        }
         return;
       }
     }
@@ -1525,11 +2023,23 @@ export class GuanSim {
 
     if (v.taskType === 'deliver') {
       if (v.carry === 'grain') {
-        this.grain += v.carryAmount;
-        this.pushFx('callout', { x: v.x, z: v.z, text: `+${v.carryAmount} Grain`, color: '#8a6212' });
+        const cap = this.getGrainCap();
+        const added = Math.max(0, Math.min(v.carryAmount, cap - this.grain));
+        this.grain += added;
+        this.pushFx('callout', {
+          x: v.x, z: v.z,
+          text: added > 0 ? `+${added} Grain` : 'Grain Full',
+          color: added > 0 ? '#8a6212' : '#9c6820',
+        });
       } else if (v.carry === 'stone') {
-        this.stone += v.carryAmount;
-        this.pushFx('callout', { x: v.x, z: v.z, text: `+${v.carryAmount} Stone`, color: '#454e59' });
+        const cap = this.getStoneCap();
+        const added = Math.max(0, Math.min(v.carryAmount, cap - this.stone));
+        this.stone += added;
+        this.pushFx('callout', {
+          x: v.x, z: v.z,
+          text: added > 0 ? `+${added} Stone` : 'Stone Full',
+          color: added > 0 ? '#454e59' : '#6c6252',
+        });
       } else if (v.carry === 'jade') {
         this.jade += v.carryAmount;
         this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Jade`, color: '#1b6e52' });
@@ -1563,7 +2073,7 @@ export class GuanSim {
 
       // 1. Construct staked land blueprint
       if (!tile.built) {
-        tile.buildProgress = Math.min(100, tile.buildProgress + 36 * mult * dt);
+        tile.buildProgress = Math.min(100, tile.buildProgress + 13 * mult * dt);
         tile.hp = Math.min(tile.maxHp, tile.hp + (tile.maxHp * 0.55 * dt) / 2.8);
         if (tile.buildProgress >= 100) {
           tile.built = true;
@@ -1580,16 +2090,27 @@ export class GuanSim {
         return;
       }
 
-      // 2. Rebuild razed or damaged plot briskly!
+      // 2. Rebuild razed (costs 1 Stone once started!) or repair damaged plot
       if (tile.destroyed || tile.hp < tile.maxHp) {
-        tile.hp = Math.min(tile.maxHp, tile.hp + 62 * mult * dt);
+        if (tile.destroyed && !tile.rebuildPaid) {
+          if (this.stone < 1) {
+            v.state = 'idle';
+            return;
+          }
+          this.stone -= 1;
+          tile.rebuildPaid = true;
+          const wp = hexToWorld(tile.q, tile.r);
+          this.pushFx('callout', { x: wp.x, z: wp.z, text: '−1 Stone (Rebuild)', color: '#5c4d3e' });
+        }
+        tile.hp = Math.min(tile.maxHp, tile.hp + 48 * mult * dt);
         if (tile.destroyed && tile.hp >= tile.maxHp * 0.65) {
           tile.destroyed = false;
+          tile.rebuildPaid = false;
           if (this.priorityRepairKey === tile.key) this.priorityRepairKey = null;
           this.recomputeWorld(false);
           const wp = hexToWorld(tile.q, tile.r);
           this.pushFx('build_done', { x: wp.x, z: wp.z, biome: tile.biome });
-          this.pushFx('callout', { x: wp.x, z: wp.z, text: '⚒ Rebuilt!', color: '#a8e878' });
+          this.pushFx('callout', { x: wp.x, z: wp.z, text: '⚒ Rebuilt!', color: '#2b7042' });
           this.emit('tile_built', { tile });
         }
         if (tile.hp >= tile.maxHp) {
@@ -1661,13 +2182,25 @@ export class GuanSim {
         v.state = 'idle';
         return;
       }
-      const rate = (relic.isAntiquity ? 4.8 : 7.5) * (this.boons.studyFast ? 1.5 : 1.0);
+      const baseRate = relic.isPatchRelic ? 4.5 : relic.isAntiquity ? 1.7 : 2.8;
+      const rate = baseRate * (this.boons.studyFast ? 1.5 : 1.0);
       relic.progress = Math.min(100, relic.progress + rate * dt);
       if (relic.progress >= 100 && !this.pendingRelicChoice) {
-        this.pendingRelicChoice = relic;
-        this.paused = true;
-        this.emit('relic_event', { relic });
-        v.state = 'idle';
+        if (relic.isPatchRelic) {
+          relic.excavated = true;
+          const grant = relic.patchGrant || 2;
+          this.patchTokens += grant;
+          this.collectedSeals.push({ kanji: relic.kanji, name: relic.name, isAntiquity: false });
+          const wp = hexToWorld(relic.q, relic.r);
+          this.pushFx('callout', { x: wp.x, z: wp.z, text: `❖ +${grant} Hole Patches!`, color: '#7d560f' });
+          this.emit('relic_resolved', { relic, choiceId: 'patch_grant' });
+          v.state = 'idle';
+        } else {
+          this.pendingRelicChoice = relic;
+          this.paused = true;
+          this.emit('relic_event', { relic });
+          v.state = 'idle';
+        }
       }
       return;
     }
@@ -1678,7 +2211,7 @@ export class GuanSim {
         v.state = 'idle';
         return;
       }
-      stele.progress = Math.min(100, stele.progress + 3.6 * (this.boons.studyFast ? 1.5 : 1.0) * dt);
+      stele.progress = Math.min(100, stele.progress + 1.4 * (this.boons.studyFast ? 1.5 : 1.0) * dt);
       if (stele.progress >= 100) {
         stele.completed = true;
         this.boons[stele.id] = true;
@@ -1702,7 +2235,8 @@ export class GuanSim {
   }
 
   findOpenWatchtower(q, r) {
-    const threat = this.getThreatPoint();
+    const threats = this.getThreatPoints();
+    const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
     let best = null;
     let bestScore = Infinity;
 
@@ -1713,15 +2247,18 @@ export class GuanSim {
       const cap = f.fortified ? 2 : 1;
       if (t.occupants.length >= cap) continue;
 
-      const prioBonus = this.priorityTowers.has(k) ? -1000 : 0;
-      const wp = hexToWorld(t.q, t.r);
+      const isPrio = this.priorityTowers.has(k);
+      const prioBonus = isPrio ? -1000 : 0;
       let score;
-      if (threat) {
-        // Threat-first! Fill towers closest to the raid front (spread across frontline towers first)
-        score = prioBonus + Math.hypot(wp.x - threat.x, wp.z - threat.z) * 2.2 + t.occupants.length * 4 + hexDist(q, r, t.q, t.r) * 0.2;
+      if (threats.length > 0) {
+        const range = (f.fortified ? 7.2 : 5.8) * bowMult;
+        const minThreatD = this.getTowerThreatDist(t, threats);
+        // During an attack/warning, NEVER send Garrison off to distant rear towers!
+        if (!isPrio && minThreatD > range + 8.5) continue;
+        score = prioBonus + minThreatD * 2.2 + t.occupants.length * 24 + hexDist(q, r, t.q, t.r) * 0.2;
       } else {
         // Calm period: fill priority towers first, else closest open tower
-        score = prioBonus + hexDist(q, r, t.q, t.r) + t.occupants.length * 3;
+        score = prioBonus + hexDist(q, r, t.q, t.r) + t.occupants.length * 6;
       }
 
       if (score < bestScore) {
@@ -1780,21 +2317,54 @@ export class GuanSim {
   }
 
   findNearestBuildOrRepair(q, r) {
+    const canWorkTile = (t) => {
+      if (!t) return false;
+      if (!t.built) return true;
+      if (t.destroyed) return Boolean(t.rebuildPaid) || this.stone >= 1;
+      return t.hp < t.maxHp * 0.92;
+    };
+
+    // 1. Player-clicked Priority Rebuild always wins!
     if (this.priorityRepairKey) {
       const pt = this.tiles.get(this.priorityRepairKey);
       if (pt && (!pt.built || pt.destroyed || pt.hp < pt.maxHp * 0.95)) {
-        return pt;
+        if (canWorkTile(pt)) return pt;
+      } else {
+        this.priorityRepairKey = null;
       }
-      this.priorityRepairKey = null;
     }
+
+    // 2. Smart resource-aware rebuild & construction priority:
+    //    Razed Hamlets (people!) > Grain (Pastures) > Stone (Quarries) > Mountain Towers > Roads
+    const stoneCritical = this.stone <= 2;
+    const grainCritical = this.grain < this.getSpawnGrainCost() * 0.6;
+
+    const tilePriority = (t) => {
+      const f = this.features.get(t.key);
+      if (t.destroyed) {
+        const paidBonus = t.rebuildPaid ? -4 : 0;
+        if (t.biome === BIOME.HAMLET) return 0 + paidBonus;
+        if (t.biome === BIOME.PASTURE) return (grainCritical ? 7 : 10) + paidBonus;
+        if (t.biome === BIOME.RIDGE) {
+          const isQuarry = !f?.watchtower;
+          if (isQuarry) return (stoneCritical ? 6 : 18) + paidBonus;
+          return 26 + paidBonus; // Watchtower / mountain fortification
+        }
+        return 36 + paidBonus; // Roads rebuilt last
+      }
+      if (!t.built) {
+        // New blueprints (still pause if a Hamlet is razed!)
+        return t.biome === BIOME.HAMLET ? 4 : 14;
+      }
+      // Minor hull repairs on intact damaged tiles (lowest urgency)
+      return t.biome === BIOME.HAMLET ? 24 : 42;
+    };
 
     let best = null;
     let bestScore = Infinity;
     for (const t of this.tiles.values()) {
-      const needsWork = !t.built || t.destroyed || t.hp < t.maxHp * 0.92;
-      if (!needsWork) continue;
-      const urgency = !t.built ? 0 : t.destroyed ? 1.0 : 3.5;
-      const score = hexDist(q, r, t.q, t.r) + urgency;
+      if (!canWorkTile(t)) continue;
+      const score = tilePriority(t) + hexDist(q, r, t.q, t.r) * 0.45;
       if (score < bestScore) {
         bestScore = score;
         best = t;
@@ -1804,7 +2374,9 @@ export class GuanSim {
   }
 
   findBestGatherSite(q, r) {
-    const preferStone = this.stone < this.grain * 0.9 || this.stone < 5;
+    const grainFull = this.grain >= this.getGrainCap();
+    const stoneFull = this.stone >= this.getStoneCap();
+    const preferStone = !stoneFull && (grainFull || this.stone < this.grain * 0.9 || this.stone < 5);
     const pastures = [];
     const quarries = [];
     const veinSites = [];
@@ -1814,8 +2386,8 @@ export class GuanSim {
         const vein = this.getVein(t.q, t.r);
         if (vein && vein.tier <= this.veinSight) veinSites.push(t);
       }
-      if (t.biome === BIOME.PASTURE) pastures.push(t);
-      else if (t.biome === BIOME.RIDGE) {
+      if (!grainFull && t.biome === BIOME.PASTURE) pastures.push(t);
+      else if (!stoneFull && t.biome === BIOME.RIDGE) {
         const f = this.features.get(k);
         if (f?.quarry || !f?.watchtower) quarries.push(t);
       }
@@ -1854,7 +2426,8 @@ export class GuanSim {
       const f = this.features.get(k);
       const validDrop =
         t.biome === BIOME.HAMLET ||
-        (carryKind === 'grain' && f?.granary);
+        (carryKind === 'grain' && f?.granary) ||
+        (carryKind === 'stone' && f?.watchtower);
       if (!validDrop) continue;
       const d = hexDist(q, r, t.q, t.r);
       if (d < bestD) {
@@ -1884,7 +2457,7 @@ export class GuanSim {
       if (t.fireCooldown > 0) continue;
 
       const wp = hexToWorld(t.q, t.r);
-      const range = (f.fortified ? 8.2 : 6.6) * bowMult;
+      const range = (f.fortified ? 7.6 : 6.2) * bowMult;
 
       let target = null;
       let bestD = range;
@@ -1897,8 +2470,8 @@ export class GuanSim {
       }
 
       if (target) {
-        const dmg = Math.round((f.fortified ? 25 : 19) * (this.boons.bow ? 1.35 : 1.0) * cinnMult);
-        t.fireCooldown = (f.fortified ? 0.80 : 1.02) / Math.pow(archers, 0.72);
+        const dmg = Math.round((f.fortified ? 22 : 16) * (this.boons.bow ? 1.35 : 1.0) * cinnMult);
+        t.fireCooldown = (f.fortified ? 0.95 : 1.15) / Math.pow(archers, 0.72);
         this.arrows.push({
           fromPlayer: true,
           sx: wp.x,
@@ -1916,6 +2489,196 @@ export class GuanSim {
     }
   }
 
+  /**
+   * Imperial Jade Lancer Hit-and-Run Cavalry AI:
+   * - Rides freely off-map across the steppe (avoiding Canals) to intercept raids early.
+   * - Executes thunderous lance charges -> sweeps through with momentum -> arcs wide -> wheels back!
+   * - Retreats to nearest Hamlet to recover when < 30% HP so expensive Jade cavalry don't suicide.
+   * - Follows player's optional Jade Rally Pennant when planted!
+   */
+  updateLancers(dt) {
+    if (this.lancers.length === 0) return;
+
+    const cinnMult = 1 + this.cinnabar * 0.08;
+    const pikeBonus = this.boons.reforgePikes ? 1.25 : 1.0;
+    const chargeDmg = Math.round(115 * cinnMult * pikeBonus);
+    const cleaveDmg = Math.round(68 * cinnMult * pikeBonus);
+
+    const stepHorse = (l, dirX, dirZ, speed) => {
+      const step = speed * dt;
+      const candidates = [
+        [dirX, dirZ],
+        [dirX * 0.766 - dirZ * 0.643, dirX * 0.643 + dirZ * 0.766],
+        [dirX * 0.766 + dirZ * 0.643, -dirX * 0.643 + dirZ * 0.766],
+        [-dirZ, dirX],
+        [dirZ, -dirX],
+      ];
+      let moved = false;
+      let chosenX = dirX;
+      let chosenZ = dirZ;
+      for (const [cx, cz] of candidates) {
+        const tx = l.x + cx * step;
+        const tz = l.z + cz * step;
+        if (!this.isWaterAt(tx, tz)) {
+          l.x = tx;
+          l.z = tz;
+          chosenX = cx;
+          chosenZ = cz;
+          moved = true;
+          break;
+        }
+      }
+      const blend = Math.min(1, dt * (moved ? 8.0 : 2.5));
+      l.vx += (chosenX - l.vx) * blend;
+      l.vz += (chosenZ - l.vz) * blend;
+      const vl = Math.hypot(l.vx, l.vz) || 1;
+      l.vx /= vl;
+      l.vz /= vl;
+      l.gallopPhase += dt * (moved ? 12.5 : 3.5);
+    };
+
+    for (let li = 0; li < this.lancers.length; li++) {
+      const l = this.lancers[li];
+      if (l.chargeCooldown > 0) l.chargeCooldown = Math.max(0, l.chargeCooldown - dt);
+      if (l.sweepTimer > 0) l.sweepTimer = Math.max(0, l.sweepTimer - dt);
+
+      // 1. Retreat to nearest intact Hamlet to heal if badly wounded (< 30% HP)
+      if (l.hp < l.maxHp * 0.30) {
+        l.state = 'retreat';
+      } else if (l.state === 'retreat' && l.hp >= l.maxHp * 0.88) {
+        l.state = 'patrol';
+      }
+
+      if (l.state === 'retreat') {
+        const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
+        const home = hamlets[0] ? hexToWorld(hamlets[0].q, hamlets[0].r) : { x: 0, z: 0 };
+        const dx = home.x - l.x;
+        const dz = home.z - l.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 1.2) {
+          stepHorse(l, dx / d, dz / d, l.speed * 1.05);
+        } else {
+          l.hp = Math.min(l.maxHp, l.hp + 28 * dt);
+          l.gallopPhase += dt * 2.5;
+        }
+        continue;
+      }
+
+      // 2. Sweep-through recovery phase right after a lance strike (prevents getting onslaughted!)
+      if (l.state === 'sweep' && l.sweepTimer > 0) {
+        // Gentle wide arc away from pack center while carrying full gallop speed
+        l.sweepAngle += (li % 2 === 0 ? 1 : -1) * dt * 1.15;
+        stepHorse(l, Math.cos(l.sweepAngle), Math.sin(l.sweepAngle), l.speed * 1.05);
+        continue;
+      }
+
+      // 3. Active Raiders -> Pick priority target (Banner flank first, else split across weakest/closest raiders!)
+      if (this.raiders.length > 0) {
+        let target = null;
+        let bestScore = Infinity;
+        for (const r of this.raiders) {
+          const distMe = Math.hypot(r.x - l.x, r.z - l.z);
+          const bannerTerm = this.lancerBanner
+            ? Math.hypot(r.x - this.lancerBanner.x, r.z - this.lancerBanner.z) * 2.2
+            : 0;
+          // Spread multiple Lancers across different riders / opposite fronts
+          const takenPenalty = this.lancers.some((o) => o !== l && o.targetRaiderId === r.id) ? 6.5 : 0;
+          const sc = distMe + bannerTerm + takenPenalty;
+          if (sc < bestScore) {
+            bestScore = sc;
+            target = r;
+          }
+        }
+
+        if (target) {
+          l.state = 'charge';
+          l.targetRaiderId = target.id;
+          const dx = target.x - l.x;
+          const dz = target.z - l.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const dirX = dx / d;
+          const dirZ = dz / d;
+
+          if (d <= 1.35 && l.chargeCooldown <= 0) {
+            // THUNDEROUS LANCE CHARGE + TRAMPLE SHOCKWAVE! Shatters wraith formations & disrupts aim!
+            const killed = [];
+            for (const enemy of this.raiders) {
+              const ed = Math.hypot(enemy.x - target.x, enemy.z - target.z);
+              if (enemy === target || ed <= 1.95) {
+                enemy.hp -= enemy === target ? chargeDmg : cleaveDmg;
+                enemy.hurtFlash = 1;
+                // Stagger & disrupt enemy horse-archer aim so Lancer isn't focus-fired mid-charge!
+                enemy.attackCooldown = Math.max(enemy.attackCooldown, 1.25);
+                const pushD = enemy === target ? 0.85 : 0.65;
+                const kx = enemy.x + dirX * pushD;
+                const kz = enemy.z + dirZ * pushD;
+                if (!this.isWaterAt(kx, kz)) {
+                  enemy.x = kx;
+                  enemy.z = kz;
+                }
+                this.pushFx('hit', { x: enemy.x, z: enemy.z, color: 0x26a874 });
+                if (enemy.hp <= 0) killed.push(enemy);
+              }
+            }
+            this.emit('arrow_fire');
+            if (killed.length > 0) {
+              const deadIds = new Set(killed.map((k) => k.id));
+              this.raiders = this.raiders.filter((r) => !deadIds.has(r.id));
+              this.raidersDefeated += killed.length;
+              for (const dead of killed) {
+                this.pushFx('raider_die', { x: dead.x, z: dead.z });
+                this.emit('raider_down');
+              }
+            }
+            // Carry momentum straight through & circle tightly for 0.85s!
+            l.state = 'sweep';
+            l.sweepTimer = 0.85;
+            l.chargeCooldown = 1.0;
+            l.sweepAngle = Math.atan2(dirZ, dirX) + (li % 2 === 0 ? 0.42 : -0.42);
+            stepHorse(l, Math.cos(l.sweepAngle), Math.sin(l.sweepAngle), l.speed * 1.15);
+          } else {
+            stepHorse(l, dirX, dirZ, l.speed);
+          }
+          continue;
+        }
+      }
+
+      // 4. Calm / Warning Patrol (heal gently + guard Rally Pennant or ride out toward incoming warning front!)
+      l.state = 'patrol';
+      l.targetRaiderId = null;
+      if (l.hp < l.maxHp) l.hp = Math.min(l.maxHp, l.hp + 14 * dt);
+
+      let goalX, goalZ;
+      if (this.lancerBanner) {
+        const orbitA = this.time * 0.55 + li * 2.1;
+        goalX = this.lancerBanner.x + Math.cos(orbitA) * 1.6;
+        goalZ = this.lancerBanner.z + Math.sin(orbitA) * 1.6;
+      } else if (this.raidsUnlocked && this.warningFired) {
+        // Ride out to the threatened outer perimeter along the incoming sector(s)!
+        const sectors = this.getIncomingSectors();
+        const sec = sectors[li % sectors.length];
+        const guardDist = Math.max(6.5, (this.maxTileHexDist + 1.8) * 1.45);
+        goalX = Math.cos(sec.angle) * guardDist;
+        goalZ = Math.sin(sec.angle) * guardDist;
+      } else {
+        // Leisurely patrol ring around the outer edge of the pass
+        l.patrolAngle = (l.patrolAngle || 0) + dt * 0.16 * (li % 2 === 0 ? 1 : -1);
+        const patrolR = Math.max(5.5, (this.maxTileHexDist + 1.5) * 1.38);
+        goalX = Math.cos(l.patrolAngle) * patrolR;
+        goalZ = Math.sin(l.patrolAngle) * patrolR;
+      }
+
+      const dx = goalX - l.x;
+      const dz = goalZ - l.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.35) {
+        stepHorse(l, dx / d, dz / d, l.speed * (this.warningFired ? 0.92 : 0.52));
+      } else {
+        l.gallopPhase += dt * 3.0;
+      }
+    }
+  }
+
   isWaterAt(x, z) {
     const h = worldToHex(x, z);
     const t = this.tiles.get(hexKey(h.q, h.r));
@@ -1927,7 +2690,7 @@ export class GuanSim {
       const r = this.raiders[i];
       if (r.hurtFlash > 0) r.hurtFlash = Math.max(0, r.hurtFlash - dt * 4);
       if (r.attackCooldown > 0) r.attackCooldown = Math.max(0, r.attackCooldown - dt);
-      r.gallopPhase += dt * 13;
+      r.gallopPhase += dt * 11.5;
 
       const h = worldToHex(r.x, r.z);
       r.q = h.q;
@@ -1946,8 +2709,13 @@ export class GuanSim {
         const dx = attackTarget.x - r.x;
         const dz = attackTarget.z - r.z;
         const d = Math.hypot(dx, dz) || 1;
-        r.vx = dx / d;
-        r.vz = dz / d;
+        // Smooth heading turn toward target (prevents sudden snapping/shaking)
+        const blend = Math.min(1, dt * 8);
+        r.vx += (dx / d - r.vx) * blend;
+        r.vz += (dz / d - r.vz) * blend;
+        const vl = Math.hypot(r.vx, r.vz) || 1;
+        r.vx /= vl;
+        r.vz /= vl;
 
         if (r.attackCooldown <= 0) {
           r.attackCooldown = r.kind === 'lancer' ? 1.10 : 1.40;
@@ -1969,7 +2737,7 @@ export class GuanSim {
         continue;
       }
 
-      // Follow the cavalry terrain-funnel flow-field (strictly routes AROUND Canals & Ridges!)
+      // Follow the cavalry terrain-funnel flow-field (routes cleanly across unbuilt/razed plots & around Canals!)
       const nextCell = this.cavalryFlow.next.get(hexKey(r.q, r.r));
       let gx = 0;
       let gz = 0;
@@ -1977,6 +2745,23 @@ export class GuanSim {
         const wp = hexToWorld(nextCell.q, nextCell.r);
         gx = wp.x;
         gz = wp.z;
+      } else {
+        // Fallback: steer toward nearest intact built land tile (never blind 0,0 across a river!)
+        let bestT = null;
+        let bestTD = Infinity;
+        for (const t of this.tiles.values()) {
+          if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+          const wp = hexToWorld(t.q, t.r);
+          const td = Math.hypot(wp.x - r.x, wp.z - r.z);
+          if (td < bestTD) {
+            bestTD = td;
+            bestT = wp;
+          }
+        }
+        if (bestT) {
+          gx = bestT.x;
+          gz = bestT.z;
+        }
       }
       const dx = gx - r.x;
       const dz = gz - r.z;
@@ -1991,63 +2776,96 @@ export class GuanSim {
         const ox = r.x - other.x;
         const oz = r.z - other.z;
         const od = Math.hypot(ox, oz);
-        if (od > 0.01 && od < 1.05) {
-          const push = (1.05 - od) * 1.4;
+        if (od > 0.01 && od < 0.95) {
+          const push = (0.95 - od) * 1.1;
           sepX += (ox / od) * push;
           sepZ += (oz / od) * push;
         }
       }
 
-      let moveX = dirX + sepX * 0.55;
-      let moveZ = dirZ + sepZ * 0.55;
+      let moveX = dirX + sepX * 0.45;
+      let moveZ = dirZ + sepZ * 0.45;
       const ml = Math.hypot(moveX, moveZ) || 1;
       moveX /= ml;
       moveZ /= ml;
 
       let speed = r.speed;
-      if (curTile && !curTile.destroyed && curTile.biome === BIOME.RIDGE) speed *= 0.22;
-      else if (curTile && !curTile.destroyed && curTile.biome === BIOME.ROAD) speed *= 1.15;
+      if (curTile && curTile.built && !curTile.destroyed && curTile.biome === BIOME.RIDGE) speed *= 0.22;
+      else if (curTile && curTile.built && !curTile.destroyed && curTile.biome === BIOME.ROAD) speed *= 1.15;
 
-      const nx = r.x + moveX * speed * dt;
-      const nz = r.z + moveZ * speed * dt;
+      const step = speed * dt;
+      // Smooth dry-land stepping with tangential wall-sliding around Canal corners (zero wedging or shaking!)
+      const candidates = [
+        [moveX, moveZ],
+        [dirX, dirZ],
+        [dirX * 0.766 - dirZ * 0.643, dirX * 0.643 + dirZ * 0.766],  // +40° slide
+        [dirX * 0.766 + dirZ * 0.643, -dirX * 0.643 + dirZ * 0.766], // -40° slide
+        [-dirZ, dirX],  // +90° tangent
+        [dirZ, -dirX],  // -90° tangent
+      ];
 
-      // Hard Water barrier: horses NEVER ride onto a Canal! Slide along dry steppe instead.
-      if (!this.isWaterAt(nx, nz)) {
-        r.x = nx;
-        r.z = nz;
-      } else if (!this.isWaterAt(r.x + dirX * speed * dt, r.z + dirZ * speed * dt)) {
-        r.x += dirX * speed * dt;
-        r.z += dirZ * speed * dt;
+      let moved = false;
+      let chosenX = dirX;
+      let chosenZ = dirZ;
+      for (const [cx, cz] of candidates) {
+        const tx = r.x + cx * step;
+        const tz = r.z + cz * step;
+        if (!this.isWaterAt(tx, tz)) {
+          r.x = tx;
+          r.z = tz;
+          chosenX = cx;
+          chosenZ = cz;
+          moved = true;
+          break;
+        }
       }
-      r.vx = moveX;
-      r.vz = moveZ;
+
+      // Smooth heading transition (only turn smoothly toward actual movement direction -> zero jitter/shaking!)
+      const turnBlend = Math.min(1, dt * (moved ? 7.5 : 2.0));
+      r.vx += (chosenX - r.vx) * turnBlend;
+      r.vz += (chosenZ - r.vz) * turnBlend;
+      const vl = Math.hypot(r.vx, r.vz) || 1;
+      r.vx /= vl;
+      r.vz /= vl;
+      if (!moved) {
+        // Don't frantically gallop in place if completely pinned
+        r.gallopPhase -= dt * 8.5;
+      }
     }
   }
 
   findRaiderAttackTarget(r) {
-    // 1. Prioritize engaging Pikemen or nearby non-garrisoned villagers
-    let bestVillager = null;
+    // 1. Prioritize engaging nearby Imperial Lancers, Pikemen, or non-garrisoned villagers
+    let bestUnit = null;
     let bestVD = r.range + 0.35;
+    for (const l of this.lancers) {
+      const d = Math.hypot(l.x - r.x, l.z - r.z);
+      if (d < bestVD) {
+        bestVD = d;
+        bestUnit = { type: 'lancer', id: l.id, x: l.x, z: l.z };
+      }
+    }
     for (const v of this.villagers) {
       if (v.state === 'garrisoned') continue;
       const d = Math.hypot(v.x - r.x, v.z - r.z);
       if (d < bestVD) {
         bestVD = d;
-        bestVillager = v;
+        bestUnit = { type: 'villager', id: v.id, x: v.x, z: v.z };
       }
     }
-    if (bestVillager) {
-      return { type: 'villager', id: bestVillager.id, x: bestVillager.x, z: bestVillager.z };
+    if (bestUnit) {
+      return bestUnit;
     }
 
-    // 2. Adjacent land tile within melee/bank range (cannot shoot across a river!)
+    // 2. Adjacent built land tile within melee/bank range (cannot shoot across a river!)
     let bestTile = null;
     let bestScore = Infinity;
+    const tileRange = Math.max(r.range + 0.35, 1.88);
     for (const t of this.tiles.values()) {
       if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
       const wp = hexToWorld(t.q, t.r);
       const d = Math.hypot(wp.x - r.x, wp.z - r.z);
-      if (d <= r.range + 0.35) {
+      if (d <= tileRange) {
         // Also verify midpoint isn't across a river hex!
         if (this.isWaterAt((r.x + wp.x) * 0.5, (r.z + wp.z) * 0.5)) continue;
         let prio = 0;
@@ -2094,10 +2912,29 @@ export class GuanSim {
         }
       }
     } else {
-      if (a.targetType === 'villager') {
+      if (a.targetType === 'lancer') {
+        const l = this.lancers.find((x) => x.id === a.targetId);
+        if (l) {
+          // Jade-armored Imperial cavalry deflect 70% of incoming arrows at full gallop!
+          const dmg = Math.max(1, Math.round(a.damage * (l.state === 'sweep' || l.state === 'charge' ? 0.30 : 0.50)));
+          l.hp -= dmg;
+          this.pushFx('hit', { x: l.x, z: l.z, color: 0xe64848 });
+          if (l.hp <= 0) {
+            this.lancers = this.lancers.filter((x) => x.id !== l.id);
+            this.pushFx('callout', { x: l.x, z: l.z, text: 'Imperial Lancer Fallen!', color: '#a8261e' });
+            this.emit('villager_lost');
+          }
+        }
+      } else if (a.targetType === 'villager') {
         const v = this.villagers.find((x) => x.id === a.targetId);
         if (v && v.state !== 'garrisoned') {
-          v.hp -= a.damage;
+          // Border Pikemen brace against arrows (-50% arrow damage, -65% on Ridge crags)
+          let incoming = a.damage;
+          if (v.isPikeman) {
+            const tileUnder = this.tiles.get(hexKey(v.q, v.r));
+            incoming = Math.max(1, Math.round(incoming * (tileUnder?.biome === BIOME.RIDGE ? 0.35 : 0.50)));
+          }
+          v.hp -= incoming;
           v.hurtFlash = 1;
           this.pushFx('hit', { x: v.x, z: v.z, color: 0xe64848 });
           if (v.hp <= 0) {
@@ -2116,6 +2953,7 @@ export class GuanSim {
           if (t.hp <= 0) {
             t.hp = 0;
             t.destroyed = true;
+            t.rebuildPaid = false;
             for (const vid of [...t.occupants]) {
               const v = this.villagers.find((x) => x.id === vid);
               if (v) {
@@ -2153,5 +2991,229 @@ export class GuanSim {
       this.paused = true;
       this.emit('victory');
     }
+  }
+
+  /**
+   * Export complete, JSON-cloneable snapshot of the active frontier for IndexedDB auto-save.
+   */
+  exportState() {
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      mode: this.mode,
+      zenMode: this.zenMode,
+      worldSeed: this.worldSeed,
+      time: this.time,
+      speed: this.speed,
+      gameOver: this.gameOver,
+      victory: this.victory,
+      endless: this.endless,
+      grain: this.grain,
+      stone: this.stone,
+      jade: this.jade,
+      cinnabar: this.cinnabar,
+      patchTokens: this.patchTokens,
+      patchMode: this.patchMode,
+      veinSight: this.veinSight,
+      pendingRelicChoiceId: this.pendingRelicChoice ? this.pendingRelicChoice.id : null,
+      collectedSeals: this.collectedSeals.map((s) => ({ ...s })),
+      totalPiecesPlaced: this.totalPiecesPlaced,
+      raidersDefeated: this.raidersDefeated,
+      boons: { ...this.boons },
+      nextEntityId: this.nextEntityId,
+      roleQuotas: { ...this.roleQuotas },
+      savedQuotas: this.savedQuotas ? { ...this.savedQuotas } : null,
+      rallyActive: this.rallyActive,
+      priorityRepairKey: this.priorityRepairKey,
+      priorityTowers: [...this.priorityTowers],
+      raidThreshold: this.raidThreshold,
+      raidsUnlocked: this.raidsUnlocked,
+      waveNumber: this.waveNumber,
+      waveActive: this.waveActive,
+      waveTimer: this.waveTimer,
+      waveDuration: this.waveDuration,
+      warningFired: this.warningFired,
+      nextSector: this.nextSector ? { ...this.nextSector } : null,
+      draft: this.draft.map((p) => ({
+        ...p,
+        cells: p.cells.map((c) => ({ ...c })),
+      })),
+      selectedDraftIdx: this.selectedDraftIdx,
+      tiles: [...this.tiles.values()].map((t) => ({
+        ...t,
+        occupants: [...(t.occupants || [])],
+      })),
+      steles: this.steles.map((s) => ({
+        id: s.id,
+        connected: s.connected,
+        progress: s.progress,
+        completed: s.completed,
+      })),
+      relics: this.relics.map((r) => ({
+        id: r.id,
+        discovered: r.discovered,
+        connected: r.connected,
+        progress: r.progress,
+        excavated: r.excavated,
+      })),
+      villagers: this.villagers.map((v) => ({
+        ...v,
+        path: (v.path || []).map((n) => ({ q: n.q, r: n.r })),
+      })),
+      raiders: this.raiders.map((r) => ({ ...r })),
+      lancers: this.lancers.map((l) => ({ ...l })),
+      lancerBanner: this.lancerBanner ? { ...this.lancerBanner } : null,
+      boats: this.boats.map((b) => ({
+        ...b,
+        path: (b.path || []).map((n) => ({ q: n.q, r: n.r })),
+      })),
+      arrows: this.arrows.map((a) => ({ ...a })),
+    };
+  }
+
+  /**
+   * Restore a previously exported IndexedDB frontier snapshot cleanly.
+   */
+  importState(data) {
+    if (!data || data.version !== 1 || !Array.isArray(data.tiles) || data.tiles.length === 0) {
+      return false;
+    }
+
+    this.mode = data.mode || 'long';
+    this.zenMode = Boolean(data.zenMode);
+    this.worldSeed = data.worldSeed || 8842;
+    this.time = data.time || 0;
+    this.paused = false;
+    this.speed = data.speed || 1;
+    this.gameOver = Boolean(data.gameOver);
+    this.victory = Boolean(data.victory);
+    this.endless = Boolean(data.endless);
+
+    this.grain = data.grain ?? 6;
+    this.stone = data.stone ?? 8;
+    this.jade = data.jade ?? 0;
+    this.cinnabar = data.cinnabar ?? 0;
+    this.patchTokens = data.patchTokens ?? 0;
+    this.patchMode = Boolean(data.patchMode && this.patchTokens > 0);
+    this.veinSight = data.veinSight ?? 0;
+    this.collectedSeals = Array.isArray(data.collectedSeals) ? data.collectedSeals.map((s) => ({ ...s })) : [];
+    this.totalPiecesPlaced = data.totalPiecesPlaced || 0;
+    this.raidersDefeated = data.raidersDefeated || 0;
+    this.nextEntityId = data.nextEntityId || 100;
+
+    this.boons = {
+      bow: false,
+      earth: false,
+      sluice: false,
+      courier: false,
+      brassOptics: false,
+      grandBarges: false,
+      jadeBarges: false,
+      riverGuard: false,
+      reforgePikes: false,
+      extraCap: 0,
+      bellHearth: false,
+      bellToll: false,
+      sealGate: false,
+      studyFast: false,
+      imperialPaddies: false,
+      ...(data.boons || {}),
+    };
+
+    this.roleQuotas = {
+      harvest: 2,
+      build: 1,
+      garrison: 1,
+      scholar: 1,
+      ...(data.roleQuotas || {}),
+    };
+    this.savedQuotas = data.savedQuotas ? { ...data.savedQuotas } : null;
+    this.rallyActive = Boolean(data.rallyActive);
+    this.priorityRepairKey = data.priorityRepairKey || null;
+    this.priorityTowers = new Set(Array.isArray(data.priorityTowers) ? data.priorityTowers : []);
+
+    this.raidThreshold = data.raidThreshold ?? (this.mode === 'fast' ? 10 : 14);
+    this.raidsUnlocked = Boolean(data.raidsUnlocked);
+    this.waveNumber = data.waveNumber || 0;
+    this.waveActive = Boolean(data.waveActive);
+    this.waveTimer = data.waveTimer ?? 85;
+    this.waveDuration = data.waveDuration ?? 85;
+    this.warningFired = Boolean(data.warningFired);
+    this.nextSector = data.nextSector ? { ...data.nextSector } : this.pickNextSector();
+
+    // Restore map tiles
+    this.tiles = new Map();
+    for (const t of data.tiles) {
+      const key = t.key || hexKey(t.q, t.r);
+      this.tiles.set(key, {
+        ...t,
+        key,
+        occupants: Array.isArray(t.occupants) ? [...t.occupants] : [],
+      });
+    }
+
+    // Merge saved stele & relic progress back onto canonical definitions (forward-compatible!)
+    const steleById = new Map((data.steles || []).map((s) => [s.id, s]));
+    this.steles = STELE_DEFS.map((d) => {
+      const saved = steleById.get(d.id);
+      return {
+        ...d,
+        key: hexKey(d.q, d.r),
+        connected: saved ? Boolean(saved.connected) : false,
+        progress: saved ? saved.progress || 0 : 0,
+        completed: saved ? Boolean(saved.completed) : false,
+      };
+    });
+    this.steleKeys = new Set(this.steles.map((s) => s.key));
+
+    const relicById = new Map((data.relics || []).map((r) => [r.id, r]));
+    this.relics = RELIC_DEFS.map((d) => {
+      const saved = relicById.get(d.id);
+      return {
+        ...d,
+        key: hexKey(d.q, d.r),
+        discovered: saved ? Boolean(saved.discovered) : Boolean(d.discovered),
+        connected: saved ? Boolean(saved.connected) : false,
+        progress: saved ? saved.progress || 0 : 0,
+        excavated: saved ? Boolean(saved.excavated) : false,
+      };
+    });
+    this.relicKeys = new Set(this.relics.map((r) => r.key));
+    this.landmarkKeys = new Set([...this.steleKeys, ...this.relicKeys]);
+
+    this.pendingRelicChoice = data.pendingRelicChoiceId
+      ? this.relics.find((r) => r.id === data.pendingRelicChoiceId) || null
+      : null;
+
+    // Restore draft pieces
+    this.draft = Array.isArray(data.draft) && data.draft.length > 0
+      ? data.draft.map((p) => ({ ...p, cells: p.cells.map((c) => ({ ...c })) }))
+      : [];
+    if (this.draft.length === 0) this.refillDraft();
+    this.selectedDraftIdx = Math.min(this.draft.length - 1, Math.max(0, data.selectedDraftIdx || 0));
+
+    // Restore live units, boats & projectiles
+    this.villagers = (data.villagers || []).map((v) => ({
+      ...v,
+      path: Array.isArray(v.path) ? v.path.map((n) => ({ q: n.q, r: n.r })) : [],
+    }));
+    this.raiders = (data.raiders || []).map((r) => ({ ...r }));
+    this.lancers = (data.lancers || []).map((l) => ({
+      ...l,
+      maxHp: Math.max(360, l.maxHp || 360),
+      hp: Math.min(Math.max(360, l.maxHp || 360), l.hp || 360),
+      speed: Math.max(3.05, l.speed || 3.05),
+    }));
+    this.lancerBanner = data.lancerBanner ? { ...data.lancerBanner } : null;
+    this.lancerBannerMode = false;
+    this.boats = (data.boats || []).map((b) => ({
+      ...b,
+      path: Array.isArray(b.path) ? b.path.map((n) => ({ q: n.q, r: n.r })) : [],
+    }));
+    this.arrows = (data.arrows || []).map((a) => ({ ...a }));
+    this.fxEvents = [];
+
+    this.recomputeWorld(false);
+    return true;
   }
 }

@@ -9,13 +9,6 @@
   <title>GUĀN 關 — Hex Frontier</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./style.css" />
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
-      }
-    }
-  </script>
 </head>
 <body>
   <div id="app">
@@ -38,12 +31,13 @@
       <div class="stele-strip" id="stele-strip" title="Decipher all 4 Frontier Steles & excavate Antiquities"></div>
 
       <div class="top-right">
-        <div class="res-pill" title="Grain — harvested from Pastures to breed new workers">
+        <div class="res-pill" id="pill-grain" title="Grain / Storage Cap — Granaries (+10) & Hamlets (+4/+6) store Grain to breed workers">
           <span class="dot grain"></span><b id="res-grain">6</b>
-          <span class="sub" id="res-grain-next">/6</span>
+          <span class="sub" id="res-grain-cap">/10</span>
         </div>
-        <div class="res-pill" title="Stone — mined from Ridge quarries to claim land pieces">
+        <div class="res-pill" id="pill-stone" title="Stone / Storage Cap — Watchtowers (+6/+10) & Hamlets (+4/+6) store Stone for staking & rebuilding (1 Stone)">
           <span class="dot stone"></span><b id="res-stone">8</b>
+          <span class="sub" id="res-stone-cap">/14</span>
         </div>
         <div class="res-pill hidden" id="pill-jade" title="Jade — extracted from hidden Jade Veins for Jade Rites">
           <span class="dot jade"></span><b id="res-jade">0</b>
@@ -59,9 +53,7 @@
         </div>
 
         <div class="ctrl-group">
-          <button id="btn-cam-left" class="icon-btn" title="Rotate Board Left (Q)">⟲</button>
-          <button id="btn-cam-right" class="icon-btn" title="Rotate Board Right (E)">⟳</button>
-          <button id="btn-center" class="icon-btn" title="Reset Camera (C)">◎</button>
+          <button id="btn-center" class="icon-btn" title="Center Scroll Camera (C)">◎</button>
           <button id="btn-pause" class="icon-btn" title="Pause / Resume (Space)">⏸</button>
           <button id="btn-speed" class="icon-btn" title="Toggle 1× / 2× Speed">1×</button>
           <button id="btn-help" class="icon-btn" title="Scroll Guide (?)">?</button>
@@ -91,7 +83,19 @@
         <span>◆ Jade Rite</span>
         <span>3 Jade</span>
       </button>
-      <div class="tray-hint">Click to stake · R rotate CW · Q/E or right-drag rotate board</div>
+      <button id="btn-summon-lancer" class="lancer-btn hidden" title="Muster an elite Imperial Jade Lancer (rides off-map, hit-and-run lance charges, max 3)">
+        <span id="lancer-btn-label">🐎 Jade Lancer (0/3)</span>
+        <span id="lancer-btn-cost">4 Jade</span>
+      </button>
+      <button id="btn-lancer-banner" class="lancer-banner-btn hidden" title="Plant a Jade Rally Pennant anywhere on the scroll/steppe to direct your Lancers">
+        <span id="lancer-banner-label">⚑ Direct Lancers</span>
+        <span id="lancer-banner-sub">Click steppe</span>
+      </button>
+      <button id="btn-patch-hole" class="patch-hole-btn hidden" title="Fill any single-hex gap with a random biome (earned from Mending Relics)">
+        <span>❖ Fill Hole</span>
+        <span id="patch-count">×1</span>
+      </button>
+      <div class="tray-hint">Click to stake · R or right-click rotate CW · Drag to pan · Scroll to zoom</div>
     </aside>
 
     <!-- Touch Placement Confirm Bar -->
@@ -108,11 +112,11 @@
     <div id="legend-card" class="hidden">
       <div class="legend-title">FRONTIER SCROLL GUIDE</div>
       <div class="legend-row"><span class="sw road"></span><b>Road</b> Fast worker &amp; pikeman stride</div>
-      <div class="legend-row"><span class="sw pasture"></span><b>Pasture</b> Grain · <b>3+ = Granary</b> · <b>+Canal = 2× Crops</b></div>
-      <div class="legend-row"><span class="sw water"></span><b>Canal</b> Blocks wraith horsemen · Links Hamlets/Granaries with <b>trade boats</b></div>
-      <div class="legend-row"><span class="sw ridge"></span><b>Ridge</b> Stone Quarry &amp; Wall · <b>2+ = Watchtower</b> (click tower to prioritize)</div>
-      <div class="legend-row"><span class="sw hamlet"></span><b>Hamlet</b> +2 Worker cap (turns Grain into workers) · <b>2+ = Courtyard (+3)</b></div>
-      <div class="legend-foot">Expand to <b>Buried Ruins</b> &amp; assign <b>SCHOLARS</b> to unlock <b>Jade Sight</b>, hidden veins, and <b>Antiquities</b> further out in the steppe.</div>
+      <div class="legend-row"><span class="sw pasture"></span><b>Pasture</b> Grain · <b>3+ = Granary (+6 Grain cap)</b> · <b>+Canal = 2× Crops</b></div>
+      <div class="legend-row"><span class="sw water"></span><b>Canal</b> Blocks wraith horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat</div>
+      <div class="legend-row"><span class="sw ridge"></span><b>Ridge</b> Stone Quarry &amp; Wall · <b>2+ = Watchtower (+3/+5 Stone cap)</b> · Rebuilding razed plots costs <b>1 Stone</b></div>
+      <div class="legend-row"><span class="sw hamlet"></span><b>Hamlet</b> +2 Pop, +2 Grain / +1 Stone cap · <b>2+ = Courtyard (+3 Pop, +3/+2 cap)</b></div>
+      <div class="legend-foot">Staking paid pieces costs <b>+1 Stone</b> in the Jade Steppe and <b>+2 Stone</b> in the Deep Frontier (Free pieces stay Free). Expand to <b>Buried Ruins</b> &amp; assign <b>SCHOLARS</b> to uncover <b>Jade Sight</b>, Hole Patches, and <b>Antiquities</b>.</div>
     </div>
 
     <!-- Bottom Worker Priority Bar -->
@@ -171,9 +175,9 @@
         </div>
       </div>
 
-      <button id="btn-rally" class="rally-btn" title="Toggle Rally Horn: Send workers to frontline Watchtowers & Pikemen (G)">
+      <button id="btn-rally" class="rally-btn" title="Call to Arms: Temporarily assign workers to staff ONLY threatened frontline Watchtowers & Pikemen (G)">
         <span class="rally-icon">📯</span>
-        <span class="rally-text" id="rally-text">RALLY TOWERS</span>
+        <span class="rally-text" id="rally-text">CALL TO ARMS</span>
       </button>
     </footer>
 
@@ -194,9 +198,10 @@
           <div><span class="sw water"></span><b>Excavate Ruins → Hidden Veins &amp; Antiquities</b><span>Expand to glowing Ruins and assign SCHOLARS to unlock Jade Sight &amp; reveal deeper Antiquities</span></div>
           <div><span class="sw ridge"></span><b>Watchtowers &amp; On-Map Pikemen</b><span>Garrison workers staff frontline towers (click to prioritize) &amp; guard borders without leaving claimed land</span></div>
           <div><span class="sw hamlet"></span><b>Rivers Block Wraiths &amp; Float Boats</b><span>Spectral horsemen cannot cross Canals; link Hamlets/Granaries for canal sampans</span></div>
-          <div><span class="sw pasture"></span><b>R = Rotate CW · Q/E = Rotate Board</b><span>Hover any tile to inspect · Click razed plots to rebuild</span></div>
+          <div><span class="sw pasture"></span><b>R / Right-Click = Rotate Piece CW</b><span>Drag or WASD to pan scroll · Hover any tile to inspect · Click razed plots to rebuild</span></div>
         </div>
         <div class="modal-actions">
+          <button id="btn-resume" class="primary-btn hidden">RESUME FRONTIER</button>
           <button id="btn-start-long" class="primary-btn">THE LONG FRONTIER</button>
           <button id="btn-start-fast" class="secondary-btn" title="Faster Rymdkapsel-style wave run">FAST FRONTIER</button>
           <button id="btn-zen" class="secondary-btn" title="Unbounded peaceful builder with relics & zero raids">ZEN MODE</button>

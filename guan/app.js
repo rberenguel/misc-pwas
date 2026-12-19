@@ -8,6 +8,10 @@ import { GuanSim, ROLES } from './sim.js';
 import { GuanScene } from './scene.js';
 import { GuanAudio } from './audio.js';
 import { renderHankoSealCanvas } from './washi.js';
+import { createStore, del as idbDel, get as idbGet, set as idbSet } from './libs/idb-keyval.js';
+
+const saveStore = createStore('guan-frontier-db', 'saves');
+const SAVE_KEY = 'current-game';
 
 const canvas = document.getElementById('gl-canvas');
 const calloutLayer = document.getElementById('callout-layer');
@@ -21,9 +25,12 @@ const ui = {
   waveLabel: document.getElementById('wave-label'),
   waveFill: document.getElementById('wave-fill'),
   steleStrip: document.getElementById('stele-strip'),
+  pillGrain: document.getElementById('pill-grain'),
   resGrain: document.getElementById('res-grain'),
-  resGrainNext: document.getElementById('res-grain-next'),
+  resGrainCap: document.getElementById('res-grain-cap'),
+  pillStone: document.getElementById('pill-stone'),
   resStone: document.getElementById('res-stone'),
+  resStoneCap: document.getElementById('res-stone-cap'),
   pillJade: document.getElementById('pill-jade'),
   resJade: document.getElementById('res-jade'),
   pillCinnabar: document.getElementById('pill-cinnabar'),
@@ -36,14 +43,20 @@ const ui = {
   draftCards: document.getElementById('draft-cards'),
   rerollCost: document.getElementById('reroll-cost'),
   btnJadeRite: document.getElementById('btn-jade-rite'),
+  btnSummonLancer: document.getElementById('btn-summon-lancer'),
+  lancerBtnLabel: document.getElementById('lancer-btn-label'),
+  lancerBtnCost: document.getElementById('lancer-btn-cost'),
+  btnLancerBanner: document.getElementById('btn-lancer-banner'),
+  lancerBannerLabel: document.getElementById('lancer-banner-label'),
+  lancerBannerSub: document.getElementById('lancer-banner-sub'),
+  btnPatchHole: document.getElementById('btn-patch-hole'),
+  patchCount: document.getElementById('patch-count'),
   previewPill: document.getElementById('preview-pill'),
   touchConfirm: document.getElementById('touch-confirm'),
   btnTouchStake: document.getElementById('btn-touch-stake'),
   btnTouchRotate: document.getElementById('btn-touch-rotate'),
   btnTouchCancel: document.getElementById('btn-touch-cancel'),
   legendCard: document.getElementById('legend-card'),
-  btnCamLeft: document.getElementById('btn-cam-left'),
-  btnCamRight: document.getElementById('btn-cam-right'),
   btnPause: document.getElementById('btn-pause'),
   btnSpeed: document.getElementById('btn-speed'),
   btnCenter: document.getElementById('btn-center'),
@@ -54,6 +67,7 @@ const ui = {
   btnRally: document.getElementById('btn-rally'),
   rallyText: document.getElementById('rally-text'),
   titleOverlay: document.getElementById('title-overlay'),
+  btnResume: document.getElementById('btn-resume'),
   btnStartLong: document.getElementById('btn-start-long'),
   btnStartFast: document.getElementById('btn-start-fast'),
   btnZen: document.getElementById('btn-zen'),
@@ -82,6 +96,7 @@ const sim = new GuanSim({
       case 'rotate':
         audio.playRotate();
         renderDraftTray();
+        scheduleSave();
         break;
       case 'select':
         audio.playSelect();
@@ -90,13 +105,16 @@ const sim = new GuanSim({
       case 'reroll':
         audio.playRotate();
         renderDraftTray();
+        scheduleSave();
         break;
       case 'place':
         audio.playPlace(payload.synergies?.length > 0);
         renderDraftTray();
+        scheduleSave();
         break;
       case 'tile_built':
         audio.playTileBuilt();
+        scheduleSave();
         break;
       case 'arrow_fire':
         audio.playArrow();
@@ -106,29 +124,39 @@ const sim = new GuanSim({
       case 'wave_start':
       case 'rally_on':
         audio.playHorn();
+        scheduleSave();
         break;
       case 'wave_cleared':
         audio.playWaveCleared();
+        scheduleSave();
         break;
       case 'stele_connected':
       case 'stele_completed':
         audio.playStele();
         renderDraftTray();
+        scheduleSave();
         break;
       case 'relic_event':
         audio.playStele();
         showRelicModal(payload.relic);
+        saveNow();
         break;
       case 'relic_resolved':
         audio.playWaveCleared();
         renderDraftTray();
         renderSteleAndSealsStrip();
+        saveNow();
+        break;
+      case 'role_change':
+        scheduleSave();
         break;
       case 'victory':
         audio.playStele();
+        saveNow();
         showEndModal(true);
         break;
       case 'game_over':
+        clearSavedGame();
         showEndModal(false);
         break;
     }
@@ -137,6 +165,91 @@ const sim = new GuanSim({
 
 sim.paused = true;
 let started = false;
+let hasSavedGame = false;
+let saveDebounceTimer = null;
+let autoSaveAccum = 0;
+
+function buildSavePayload() {
+  return {
+    sim: sim.exportState(),
+    cam: { x: scene.camGoalX, z: scene.camGoalZ, zoom: scene.zoomGoal },
+  };
+}
+
+function saveNow() {
+  if (!started || sim.gameOver) return;
+  try {
+    idbSet(SAVE_KEY, buildSavePayload(), saveStore).catch(() => {});
+  } catch {
+    // Ignore storage quota/private-mode errors cleanly
+  }
+}
+
+function scheduleSave() {
+  if (!started || sim.gameOver) return;
+  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+  saveDebounceTimer = setTimeout(() => {
+    saveDebounceTimer = null;
+    saveNow();
+  }, 350);
+}
+
+function clearSavedGame() {
+  hasSavedGame = false;
+  if (ui.btnResume) ui.btnResume.classList.add('hidden');
+  try {
+    idbDel(SAVE_KEY, saveStore).catch(() => {});
+  } catch {}
+}
+
+async function loadSavedGameOnBoot() {
+  try {
+    const saved = await idbGet(SAVE_KEY, saveStore);
+    if (!saved || !saved.sim || saved.sim.gameOver) return;
+    if (sim.importState(saved.sim)) {
+      sim.paused = true;
+      hasSavedGame = true;
+      if (saved.cam) {
+        scene.camX = scene.camGoalX = saved.cam.x || 0;
+        scene.camZ = scene.camGoalZ = saved.cam.z || 0;
+        scene.zoom = scene.zoomGoal = saved.cam.zoom || 1.02;
+      }
+      scene.lastMapVersion = -1;
+      const modeName = sim.mode === 'zen' ? 'ZEN' : sim.mode === 'fast' ? 'FAST' : 'LONG FRONTIER';
+      ui.btnResume.textContent = `RESUME ${modeName} · ${sim.tiles.size} HEXES`;
+      ui.btnResume.classList.remove('hidden');
+      ui.btnStartLong.className = 'secondary-btn';
+      renderDraftTray();
+      renderSteleAndSealsStrip();
+      updateHud();
+    }
+  } catch {
+    // Ignore IndexedDB unavailability
+  }
+}
+
+function resumeSavedGame() {
+  if (!hasSavedGame) return;
+  audio.unlock();
+  started = true;
+  ui.titleOverlay.classList.add('hidden');
+  ui.endOverlay.classList.add('hidden');
+  if (sim.pendingRelicChoice) {
+    sim.paused = true;
+    showRelicModal(sim.pendingRelicChoice);
+  } else {
+    sim.paused = false;
+  }
+  renderDraftTray();
+  renderSteleAndSealsStrip();
+  audio.playSelect();
+}
+
+window.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') saveNow();
+});
+window.addEventListener('pagehide', () => saveNow());
+window.addEventListener('beforeunload', () => saveNow());
 
 let hoverHex = null;
 let touchPreviewHex = null;
@@ -147,10 +260,9 @@ let dragButton = 0;
 let lastPtrX = 0;
 let lastPtrY = 0;
 let lastPinchDist = null;
-let lastPinchAngle = null;
 const keysHeld = new Set();
 
-function drawMiniPiece(canvasEl, piece, yaw = scene.camYawGoal) {
+function drawMiniPiece(canvasEl, piece) {
   const ctx = canvasEl.getContext('2d');
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = 60;
@@ -160,15 +272,14 @@ function drawMiniPiece(canvasEl, piece, yaw = scene.camYawGoal) {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
 
-  const sinY = Math.sin(yaw);
-  const cosY = Math.cos(yaw);
-
+  // Matches fixed flat-top isometric scroll projection 1-to-1!
+  const ySquash = 0.72;
   const cells = getPieceCellsAt(piece, 0, 0);
   const pts = cells.map((c) => {
     const wp = hexToWorld(c.q, c.r, 1);
     return {
-      x: wp.x * sinY - wp.z * cosY,
-      y: wp.x * cosY + wp.z * sinY,
+      x: wp.x,
+      y: wp.z * ySquash,
       biome: c.biome,
     };
   });
@@ -182,7 +293,7 @@ function drawMiniPiece(canvasEl, piece, yaw = scene.camYawGoal) {
   }
 
   const spanX = Math.max(2.2, maxX - minX + 2.2);
-  const spanY = Math.max(2.2, maxY - minY + 2.2);
+  const spanY = Math.max(2.0, maxY - minY + 2.0);
   const scale = Math.min((w - 8) / spanX, (h - 8) / spanY);
   const cx = (minX + maxX) * 0.5;
   const cy = (minY + maxY) * 0.5;
@@ -194,10 +305,8 @@ function drawMiniPiece(canvasEl, piece, yaw = scene.camYawGoal) {
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3;
-      const dx = Math.cos(a);
-      const dz = Math.sin(a);
-      const vx = sx + (dx * sinY - dz * cosY) * r;
-      const vy = sy + (dx * cosY + dz * sinY) * r;
+      const vx = sx + Math.cos(a) * r;
+      const vy = sy + Math.sin(a) * r * ySquash;
       if (i === 0) ctx.moveTo(vx, vy);
       else ctx.lineTo(vx, vy);
     }
@@ -230,7 +339,7 @@ function renderDraftTray() {
     const card = document.createElement('div');
     const affordable = sim.stone >= piece.stoneCost;
     card.className = 'draft-card'
-      + (idx === sim.selectedDraftIdx ? ' selected' : '')
+      + (!sim.patchMode && !sim.lancerBannerMode && idx === sim.selectedDraftIdx ? ' selected' : '')
       + (!affordable ? ' unaffordable' : '');
 
     const mini = document.createElement('canvas');
@@ -297,21 +406,66 @@ function renderSteleAndSealsStrip() {
 let lastSteleSig = '';
 
 function updateHud() {
+  const grainCap = sim.getGrainCap();
+  const stoneCap = sim.getStoneCap();
+  const spawnCost = sim.getSpawnGrainCost();
+
   ui.resGrain.textContent = sim.grain;
-  ui.resGrainNext.textContent = `/${sim.getSpawnGrainCost()}`;
+  ui.resGrainCap.textContent = `/${grainCap}`;
+  if (ui.pillGrain) {
+    ui.pillGrain.classList.toggle('full', sim.grain >= grainCap);
+    const needGranary = spawnCost > grainCap ? ' · Build a Granary to store enough for next worker!' : '';
+    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} (Next worker: ${spawnCost} Grain${needGranary}) — Granaries (+6) & Hamlets (+2/+3)`;
+  }
+
   ui.resStone.textContent = sim.stone;
+  ui.resStoneCap.textContent = `/${stoneCap}`;
+  if (ui.pillStone) {
+    ui.pillStone.classList.toggle('full', sim.stone >= stoneCap);
+    ui.pillStone.title = `Stone ${sim.stone}/${stoneCap} — Watchtowers (+3/+5) & Hamlets (+1/+2) store Stone · Rebuilding razed tiles costs 1 Stone`;
+  }
+
   ui.resPop.textContent = sim.villagers.length;
   ui.resPopCap.textContent = `/${sim.getPopCap()}`;
 
-  const showJade = sim.veinSight >= 1 || sim.jade > 0;
+  const showJade = sim.veinSight >= 1 || sim.jade > 0 || sim.lancers.length > 0;
   ui.pillJade.classList.toggle('hidden', !showJade);
   ui.resJade.textContent = sim.jade;
   ui.btnJadeRite.classList.toggle('hidden', !showJade);
   ui.btnJadeRite.disabled = sim.jade < 3;
 
+  // Imperial Jade Lancers (unlocked with Jade Sight)
+  if (ui.btnSummonLancer) {
+    ui.btnSummonLancer.classList.toggle('hidden', !showJade);
+    const lCost = sim.getNextLancerJadeCost();
+    ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/3)`;
+    ui.lancerBtnCost.textContent = lCost === null ? 'MAX' : `${lCost} Jade`;
+    ui.btnSummonLancer.disabled = lCost === null || sim.jade < lCost;
+  }
+  if (ui.btnLancerBanner) {
+    const hasLancers = sim.lancers.length > 0;
+    ui.btnLancerBanner.classList.toggle('hidden', !hasLancers);
+    ui.btnLancerBanner.classList.toggle('active', sim.lancerBannerMode);
+    if (sim.lancerBannerMode) {
+      ui.lancerBannerLabel.textContent = '⚑ Click anywhere…';
+      ui.lancerBannerSub.textContent = 'Esc cancel';
+    } else if (sim.lancerBanner) {
+      ui.lancerBannerLabel.textContent = '⚑ Move Pennant';
+      ui.lancerBannerSub.textContent = 'Active';
+    } else {
+      ui.lancerBannerLabel.textContent = '⚑ Direct Lancers';
+      ui.lancerBannerSub.textContent = 'Auto';
+    }
+  }
+
   const showCinn = sim.veinSight >= 2 || sim.cinnabar > 0;
   ui.pillCinnabar.classList.toggle('hidden', !showCinn);
   ui.resCinnabar.textContent = sim.cinnabar;
+
+  const hasPatch = sim.patchTokens > 0;
+  ui.btnPatchHole.classList.toggle('hidden', !hasPatch);
+  ui.btnPatchHole.classList.toggle('active', hasPatch && sim.patchMode);
+  if (ui.patchCount) ui.patchCount.textContent = `×${sim.patchTokens}`;
 
   const tw = sim.getWatchtowerStats();
   ui.resTowers.textContent = `${tw.manned}/${tw.totalSlots}`;
@@ -342,10 +496,11 @@ function updateHud() {
     const pct = Math.min(100, Math.max(0, (1 - sim.waveTimer / sim.waveDuration) * 100));
     ui.waveFill.style.width = `${pct}%`;
     if (sim.warningFired) {
+      const sectorNames = sim.getIncomingSectors().map((s) => s.name).join(' & ');
       ui.waveBox.className = 'wave-box warning';
-      ui.waveLabel.textContent = `WRAITHS IN ${secs}s · ${sim.nextSector.name}`;
+      ui.waveLabel.textContent = `WRAITHS IN ${secs}s · ${sectorNames}`;
       ui.raidBanner.classList.remove('hidden');
-      ui.raidBannerText.textContent = `SPECTRAL HOOFBEATS FROM THE ${sim.nextSector.name} (${secs}s)`;
+      ui.raidBannerText.textContent = `SPECTRAL HOOFBEATS FROM THE ${sectorNames} (${secs}s)`;
     } else {
       ui.waveBox.className = 'wave-box';
       ui.waveLabel.textContent = `${depthInfo.name.toUpperCase()} · NEXT RAID ~${secs}s`;
@@ -384,7 +539,7 @@ function updateHud() {
   ui.btnRally.classList.toggle('hidden', sim.zenMode);
   ui.btnRally.classList.toggle('active', sim.rallyActive);
   ui.btnRally.classList.toggle('alert', !sim.rallyActive && sim.raidsUnlocked && (sim.warningFired || sim.waveActive));
-  ui.rallyText.textContent = sim.rallyActive ? 'STAND DOWN' : 'RALLY TOWERS';
+  ui.rallyText.textContent = sim.rallyActive ? 'STAND DOWN' : 'CALL TO ARMS';
 
   ui.btnPause.textContent = sim.paused ? '▶' : '⏸';
   ui.btnPause.classList.toggle('active', sim.paused);
@@ -408,6 +563,7 @@ function describeExistingHex(hex) {
   if (relic) {
     if (relic.excavated) return `◈ ${relic.name} (Excavated)`;
     if (relic.connected) return `◈ ${relic.name} (${Math.floor(relic.progress)}%) — SCHOLARS excavating`;
+    if (relic.isPatchRelic) return `❖ ${relic.name} — Expand to touch & assign SCHOLARS for +${relic.patchGrant || 2} Single-Hex Hole Patches`;
     return `◈ ${relic.name} — Expand tiles to touch this ${relic.isAntiquity ? 'Antiquity' : 'Ruin'}, then assign SCHOLARS`;
   }
 
@@ -421,7 +577,11 @@ function describeExistingHex(hex) {
   const t = sim.tiles.get(key);
   if (!t) return null;
 
-  if (t.destroyed) return '⚒ Razed plot — click to prioritize rebuild (assign BUILD workers)';
+  if (t.destroyed) {
+    return t.rebuildPaid
+      ? '⚒ Rebuilding razed plot (Stone paid) — BUILD workers restoring'
+      : '⚒ Razed plot — click to prioritize rebuild (costs 1 Stone · assign BUILD workers)';
+  }
   if (!t.built) return `⚒ Building ${BIOME_INFO[t.biome].name} (${Math.floor(t.buildProgress)}%) — constructed by BUILD workers`;
 
   const vein = sim.veinSight >= 1 ? sim.getVein(hex.q, hex.r) : null;
@@ -434,12 +594,13 @@ function describeExistingHex(hex) {
     case BIOME.RIDGE:
       if (f.watchtower) {
         const cap = f.fortified ? 2 : 1;
+        const stoneCapAdd = f.fortified ? 5 : 3;
         const prio = sim.priorityTowers.has(key) ? '★ PRIORITY ' : '';
-        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers) — Click to toggle Priority Garrison${veinTag}`;
+        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers · +${stoneCapAdd} Stone cap) — Click to toggle Priority Garrison${veinTag}`;
       }
-      return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower${veinTag}`;
+      return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower (+3 Stone cap)${veinTag}`;
     case BIOME.PASTURE:
-      if (f.granary) return `🏛 Granary${f.irrigated ? ' (Irrigated 2×)' : ''} — Local Grain dropoff · Link via Canal → Trade Boat${veinTag}`;
+      if (f.granary) return `🏛 Granary (+6 Grain cap${f.irrigated ? ' · Irrigated 2×' : ''}) — Grain storehouse · Link via Canal → Trade Boat${veinTag}`;
       if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary${veinTag}`;
       return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary${veinTag}`;
     case BIOME.WATER:
@@ -484,10 +645,13 @@ function updatePreviewUi(preview, activeHex) {
     ui.previewPill.textContent = preview.reason;
   } else {
     ui.previewPill.classList.remove('invalid');
+    const effCost = preview.effectiveCost ?? preview.piece.stoneCost;
+    const surchargeTxt = preview.surcharge > 0 ? ` · ${preview.zoneName} +${preview.surcharge}` : '';
+    const costLabel = effCost === 0 ? 'Free' : `${effCost} Stone${surchargeTxt}`;
     if (preview.synergies.length > 0) {
-      ui.previewPill.textContent = `✓ ${preview.synergies.join('  ·  ')}`;
+      ui.previewPill.textContent = `✓ ${preview.synergies.join('  ·  ')}${preview.surcharge > 0 ? ` (${costLabel})` : ''}`;
     } else {
-      ui.previewPill.textContent = `✓ Stake ${preview.piece.title} (${preview.piece.stoneCost === 0 ? 'Free' : `${preview.piece.stoneCost} Stone`})`;
+      ui.previewPill.textContent = `✓ Stake ${preview.piece.title} (${costLabel})`;
     }
   }
 
@@ -564,8 +728,10 @@ function startMode(mode) {
   renderDraftTray();
   renderSteleAndSealsStrip();
   audio.playStele();
+  saveNow();
 }
 
+ui.btnResume.addEventListener('click', () => resumeSavedGame());
 ui.btnStartLong.addEventListener('click', () => startMode('long'));
 ui.btnStartFast.addEventListener('click', () => startMode('fast'));
 ui.btnZen.addEventListener('click', () => startMode('zen'));
@@ -578,17 +744,8 @@ ui.btnEndless.addEventListener('click', () => {
   ui.endOverlay.classList.add('hidden');
 });
 
-ui.btnCamLeft.addEventListener('click', () => {
-  scene.rotateCameraStep(-1);
-  renderDraftTray();
-});
-ui.btnCamRight.addEventListener('click', () => {
-  scene.rotateCameraStep(1);
-  renderDraftTray();
-});
 ui.btnCenter.addEventListener('click', () => {
   scene.centerCamera();
-  renderDraftTray();
 });
 
 ui.btnPause.addEventListener('click', () => {
@@ -626,6 +783,36 @@ ui.btnJadeRite.addEventListener('click', () => {
   audio.unlock();
   const res = sim.invokeJadeRite();
   if (!res.ok) audio.playError();
+});
+
+ui.btnSummonLancer.addEventListener('click', () => {
+  audio.unlock();
+  const res = sim.summonJadeLancer();
+  if (!res.ok) audio.playError();
+  else saveNow();
+});
+
+ui.btnLancerBanner.addEventListener('click', () => {
+  audio.unlock();
+  if (sim.lancerBanner && !sim.lancerBannerMode) {
+    // Clicking when pennant is active lets you move it (or right-click to clear)
+    sim.toggleLancerBannerMode(true);
+  } else {
+    sim.toggleLancerBannerMode();
+  }
+  renderDraftTray();
+});
+ui.btnLancerBanner.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  audio.unlock();
+  sim.clearLancerBanner();
+  renderDraftTray();
+});
+
+ui.btnPatchHole.addEventListener('click', () => {
+  audio.unlock();
+  sim.togglePatchMode();
+  renderDraftTray();
 });
 
 ui.btnRally.addEventListener('click', () => {
@@ -680,7 +867,6 @@ canvas.addEventListener('pointerdown', (e) => {
   if (activePointers.size === 2) {
     const [p1, p2] = [...activePointers.values()];
     lastPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    lastPinchAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
     dragMoved = true;
     return;
   }
@@ -700,17 +886,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (activePointers.size === 2) {
     const [p1, p2] = [...activePointers.values()];
     const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
     if (lastPinchDist && dist > 10) scene.zoomBy(lastPinchDist / dist);
-    if (lastPinchAngle !== null) {
-      let da = angle - lastPinchAngle;
-      if (da > Math.PI) da -= Math.PI * 2;
-      if (da < -Math.PI) da += Math.PI * 2;
-      scene.orbitCameraByRadians(-da);
-      renderDraftTray();
-    }
     lastPinchDist = dist;
-    lastPinchAngle = angle;
     dragMoved = true;
     return;
   }
@@ -720,12 +897,7 @@ canvas.addEventListener('pointermove', (e) => {
     const dy = e.clientY - lastPtrY;
     if (Math.hypot(dx, dy) > 5 || dragMoved) {
       dragMoved = true;
-      if (dragButton === 2 || e.shiftKey) {
-        scene.orbitCameraByRadians(dx * 0.0085);
-        renderDraftTray();
-      } else {
-        scene.panByScreenDelta(dx, dy);
-      }
+      scene.panByScreenDelta(dx, dy);
     }
     lastPtrX = e.clientX;
     lastPtrY = e.clientY;
@@ -733,6 +905,7 @@ canvas.addEventListener('pointermove', (e) => {
 
   if (e.pointerType !== 'touch') {
     hoverHex = scene.screenToHex(e.clientX, e.clientY);
+    scene.hoverWorld = scene.screenToWorld(e.clientX, e.clientY);
   }
 });
 
@@ -740,12 +913,25 @@ canvas.addEventListener('pointerup', (e) => {
   activePointers.delete(e.pointerId);
   if (activePointers.size < 2) {
     lastPinchDist = null;
-    lastPinchAngle = null;
   }
   if (!isDragging) return;
   if (activePointers.size === 0) isDragging = false;
 
   if (!dragMoved && started && !sim.pendingRelicChoice) {
+    // Lancer Rally Pennant placement mode: click anywhere on scroll or outer steppe!
+    if (sim.lancerBannerMode && dragButton === 0) {
+      const wp = scene.screenToWorld(e.clientX, e.clientY);
+      sim.setLancerBanner(wp.wx, wp.wz);
+      audio.playSelect();
+      renderDraftTray();
+      scheduleSave();
+      return;
+    }
+    if (sim.lancerBannerMode && dragButton === 2) {
+      sim.clearLancerBanner();
+      renderDraftTray();
+      return;
+    }
     if (e.pointerType === 'touch') {
       const h = scene.screenToHex(e.clientX, e.clientY);
       if (!h) return;
@@ -786,11 +972,11 @@ canvas.addEventListener('pointercancel', (e) => {
   activePointers.delete(e.pointerId);
   isDragging = false;
   lastPinchDist = null;
-  lastPinchAngle = null;
 });
 
 canvas.addEventListener('pointerleave', () => {
   hoverHex = null;
+  scene.hoverWorld = null;
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -804,23 +990,16 @@ window.addEventListener('keydown', (e) => {
   keysHeld.add(k);
 
   if (!started) {
-    if (k === 'enter' || k === ' ') ui.btnStartLong.click();
+    if (k === 'enter' || k === ' ') {
+      if (hasSavedGame) ui.btnResume.click();
+      else ui.btnStartLong.click();
+    }
     return;
   }
   if (sim.pendingRelicChoice) return;
 
   if (k === 'r') {
     if (!e.repeat) sim.rotateSelectedPiece(1);
-  } else if (k === 'q') {
-    if (!e.repeat) {
-      scene.rotateCameraStep(-1);
-      renderDraftTray();
-    }
-  } else if (k === 'e') {
-    if (!e.repeat) {
-      scene.rotateCameraStep(1);
-      renderDraftTray();
-    }
   } else if (k === '1') {
     sim.selectDraft(0);
   } else if (k === '2') {
@@ -834,13 +1013,20 @@ window.addEventListener('keydown', (e) => {
     if (!sim.zenMode) sim.toggleRallyHorn();
   } else if (k === 'c') {
     scene.centerCamera();
-    renderDraftTray();
   } else if (k === 'm') {
     ui.btnMute.click();
   } else if (k === '?') {
     ui.btnHelp.click();
   } else if (k === 'escape') {
     touchPreviewHex = null;
+    if (sim.patchMode) {
+      sim.togglePatchMode(false);
+      renderDraftTray();
+    }
+    if (sim.lancerBannerMode) {
+      sim.toggleLancerBannerMode(false);
+      renderDraftTray();
+    }
   }
 });
 
@@ -857,6 +1043,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 renderDraftTray();
 renderSteleAndSealsStrip();
 updateHud();
+loadSavedGameOnBoot();
 
 let lastTime = performance.now();
 function frame(now) {
@@ -873,13 +1060,21 @@ function frame(now) {
 
   sim.step(dt);
 
+  if (started && !sim.paused && !sim.gameOver) {
+    autoSaveAccum += dt;
+    if (autoSaveAccum >= 4.0) {
+      autoSaveAccum = 0;
+      saveNow();
+    }
+  }
+
   const activeHex = touchPreviewHex || (!isDragging ? hoverHex : null);
   const hoveringOccupied = activeHex
     ? sim.tiles.has(hexKey(activeHex.q, activeHex.r)) ||
       sim.steleKeys.has(hexKey(activeHex.q, activeHex.r)) ||
       sim.relics.some((r) => r.discovered && r.key === hexKey(activeHex.q, activeHex.r))
     : false;
-  const preview = started && activeHex && !hoveringOccupied && !sim.pendingRelicChoice
+  const preview = started && activeHex && !hoveringOccupied && !sim.pendingRelicChoice && !sim.lancerBannerMode
     ? sim.previewPiece(activeHex.q, activeHex.r)
     : null;
 

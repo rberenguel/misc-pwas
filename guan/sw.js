@@ -1,4 +1,4 @@
-const CACHE = 'guan-v2';
+const CACHE = 'guan-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,10 @@ const ASSETS = [
   './sim.js',
   './scene.js',
   './washi.js',
+  './ink-brush.js',
+  './ink-rigs.js',
+  './libs/idb-keyval.js',
+  './studio.html',
   './audio.js',
   './manifest.json',
 ];

@@ -278,6 +278,15 @@ html, body, #app {
   color: var(--muted);
 }
 
+.res-pill.full {
+  border-color: rgba(168, 108, 22, 0.72);
+  background: rgba(212, 154, 34, 0.18);
+}
+
+.res-pill.full b {
+  color: #8f4e0a;
+}
+
 .dot {
   width: 8px;
   height: 8px;
@@ -474,7 +483,10 @@ html, body, #app {
 }
 
 .reroll-bar-btn,
-.jade-rite-btn {
+.jade-rite-btn,
+.lancer-btn,
+.lancer-banner-btn,
+.patch-hole-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -503,9 +515,45 @@ html, body, #app {
   background: rgba(30, 140, 102, 0.25);
 }
 
-.jade-rite-btn:disabled {
+.jade-rite-btn:disabled,
+.lancer-btn:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+.lancer-btn {
+  border-color: rgba(24, 118, 84, 0.62);
+  background: rgba(26, 132, 92, 0.16);
+  color: #104e37;
+}
+.lancer-btn:hover { background: rgba(26, 132, 92, 0.28); }
+
+.lancer-banner-btn {
+  border-color: rgba(168, 122, 34, 0.58);
+  background: rgba(246, 238, 218, 0.85);
+  color: #5c4010;
+}
+.lancer-banner-btn:hover { background: rgba(232, 216, 178, 0.92); }
+.lancer-banner-btn.active {
+  background: #1b6f50;
+  border-color: #104e37;
+  color: #faf3e4;
+}
+
+.patch-hole-btn {
+  border-color: rgba(158, 108, 28, 0.62);
+  background: rgba(186, 134, 34, 0.16);
+  color: #6a4408;
+}
+
+.patch-hole-btn:hover {
+  background: rgba(186, 134, 34, 0.28);
+}
+
+.patch-hole-btn.active {
+  background: #8a5a12;
+  border-color: #6a4408;
+  color: #faf3e4;
 }
 
 .reroll-badge {
@@ -1016,7 +1064,7 @@ html, body, #app {
   }
   .draft-tag { display: none; }
   .draft-cost { justify-content: center; margin-top: 0; }
-  .reroll-bar-btn, .jade-rite-btn { padding: 5px 8px; font-size: 10px; }
+  .reroll-bar-btn, .jade-rite-btn, .lancer-btn, .lancer-banner-btn, .patch-hole-btn { padding: 5px 8px; font-size: 10px; }
   .tray-hint { display: none; }
 
   #preview-pill {

@@ -1,0 +1,1309 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GUĀN 關 — Painterly Ink &amp; Watercolor Workbench</title>
+  <style>
+    :root {
+      --paper: #f3ece0;
+      --paper-card: rgba(247, 241, 229, 0.92);
+      --ink: #241c16;
+      --ink-soft: #5c4b3c;
+      --vermilion: #a8261e;
+      --border: rgba(88, 66, 44, 0.24);
+      --jade: #1e7f5a;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", "Songti SC", Georgia, serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .studio-shell {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Top Scroll Header Toolbar */
+    .studio-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 18px;
+      padding: 8px 16px;
+      background: rgba(245, 238, 224, 0.94);
+      border-bottom: 1px solid var(--border);
+      box-shadow: 0 2px 10px rgba(42, 30, 18, 0.06);
+      z-index: 10;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    #seal-slot canvas {
+      display: block;
+      width: 34px;
+      height: 34px;
+    }
+
+    .brand-title {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.15;
+    }
+
+    .brand-title h1 {
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: 0.10em;
+      font-weight: 700;
+    }
+
+    .brand-title span {
+      font-size: 11px;
+      color: var(--ink-soft);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      letter-spacing: 0.03em;
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 12px;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 9px;
+      background: rgba(255, 252, 244, 0.62);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+
+    .ctrl-group label {
+      color: var(--ink-soft);
+      font-weight: 600;
+      font-size: 11px;
+      letter-spacing: 0.03em;
+      white-space: nowrap;
+    }
+
+    .ctrl-group input[type="range"] {
+      width: 104px;
+      accent-color: var(--vermilion);
+      cursor: pointer;
+    }
+
+    .ctrl-val {
+      min-width: 38px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 11px;
+    }
+
+    button.btn {
+      appearance: none;
+      border: 1px solid rgba(168, 38, 30, 0.45);
+      background: var(--vermilion);
+      color: #f8f2e6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      letter-spacing: 0.02em;
+      transition: transform 0.08s ease, background 0.15s ease;
+    }
+
+    button.btn:hover { background: #8e1e17; }
+    button.btn:active { transform: translateY(1px); }
+
+    button.btn.ghost {
+      background: rgba(255, 252, 244, 0.72);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+    button.btn.ghost:hover { background: rgba(255, 252, 244, 0.96); }
+    button.btn.ghost.active {
+      background: var(--ink);
+      color: #f6efe2;
+      border-color: var(--ink);
+    }
+
+    .seg {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: rgba(255, 252, 244, 0.65);
+    }
+
+    .seg button {
+      appearance: none;
+      border: 0;
+      border-right: 1px solid var(--border);
+      background: transparent;
+      color: var(--ink-soft);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 8px;
+      cursor: pointer;
+    }
+    .seg button:last-child { border-right: 0; }
+    .seg button.active {
+      background: var(--ink);
+      color: #f5eee0;
+    }
+
+    /* Main Living Frontier Diorama */
+    .diorama-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-height: 260px;
+      overflow: hidden;
+    }
+
+    #diorama-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .diorama-hint {
+      position: absolute;
+      left: 14px;
+      bottom: 12px;
+      padding: 6px 11px;
+      background: rgba(246, 240, 226, 0.86);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 11.5px;
+      color: var(--ink-soft);
+      pointer-events: none;
+      backdrop-filter: blur(2px);
+    }
+
+    .diorama-hint strong { color: var(--ink); }
+
+    .paint-palette {
+      position: absolute;
+      right: 14px;
+      bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 8px;
+      background: rgba(246, 240, 226, 0.90);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 11px;
+    }
+
+    .paint-palette span {
+      color: var(--ink-soft);
+      font-weight: 600;
+      margin-right: 2px;
+    }
+
+    .biome-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: rgba(255, 252, 244, 0.72);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .biome-pill.active {
+      border-color: var(--vermilion);
+      background: rgba(168, 38, 30, 0.11);
+    }
+    .biome-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    /* Bottom Magnified 3D-to-2D Rig Study Turntable Strip */
+    .turntable-strip {
+      border-top: 1px solid var(--border);
+      background: rgba(242, 234, 218, 0.92);
+      padding: 8px 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .strip-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 11px;
+      color: var(--ink-soft);
+    }
+
+    .strip-head strong {
+      color: var(--ink);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      font-size: 10.5px;
+    }
+
+    .strip-cards {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(105px, 1fr));
+      gap: 8px;
+    }
+
+    .rig-card {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--paper);
+      height: 158px;
+    }
+
+    .rig-card canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .rig-label {
+      position: absolute;
+      left: 8px;
+      top: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink);
+      letter-spacing: 0.03em;
+      pointer-events: none;
+      text-shadow: 0 1px 0 rgba(248, 242, 228, 0.9);
+    }
+
+    .rig-sub {
+      position: absolute;
+      left: 8px;
+      bottom: 5px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 10px;
+      color: var(--ink-soft);
+      pointer-events: none;
+    }
+
+    @media (max-width: 860px) {
+      .strip-cards {
+        grid-template-columns: repeat(3, minmax(110px, 1fr));
+      }
+      .rig-card { height: 132px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-shell">
+    <header class="studio-bar">
+      <div class="brand">
+        <div id="seal-slot"></div>
+        <div class="brand-title">
+          <h1>GUĀN — Painterly Scroll Studio</h1>
+          <span>Stage 1 Visual Workbench · Gongbi Watercolor Washes &amp; 3D-to-2D Sumi-e Rigs</span>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="btn" id="btn-replay">Replay Paint-In</button>
+
+        <div class="ctrl-group">
+          <label for="sl-loose">Delicate ↔ Looser</label>
+          <input id="sl-loose" type="range" min="0" max="1" step="0.02" value="0.14" />
+          <span class="ctrl-val" id="val-loose">0.14</span>
+        </div>
+
+        <div class="ctrl-group">
+          <label for="sl-heading">Rig Heading</label>
+          <input id="sl-heading" type="range" min="0" max="360" step="1" value="28" />
+          <span class="ctrl-val" id="val-heading">28°</span>
+          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;margin-left:2px;">
+            <input id="chk-spin" type="checkbox" checked /> Spin
+          </label>
+        </div>
+
+        <div class="seg" role="group" aria-label="Simulation speed">
+          <button data-speed="0">Pause</button>
+          <button data-speed="0.25">0.25×</button>
+          <button data-speed="1" class="active">1×</button>
+        </div>
+
+        <button class="btn ghost active" id="btn-ticks">Hex Ticks</button>
+      </div>
+    </header>
+
+    <main class="diorama-wrap">
+      <canvas id="diorama-canvas"></canvas>
+      <div class="diorama-hint">
+        <strong>Click any unclaimed hex</strong> to brush-paint a tile onto the scroll · <strong>Drag</strong> to pan · <strong>Wheel</strong> to zoom
+      </div>
+      <div class="paint-palette" id="paint-palette">
+        <span>Brush:</span>
+        <button class="biome-pill active" data-biome="pasture"><i class="biome-dot" style="background:#6e9b54"></i>Pasture</button>
+        <button class="biome-pill" data-biome="water"><i class="biome-dot" style="background:#3e8496"></i>Canal</button>
+        <button class="biome-pill" data-biome="ridge"><i class="biome-dot" style="background:#566270"></i>Ridge</button>
+        <button class="biome-pill" data-biome="hamlet"><i class="biome-dot" style="background:#b95239"></i>Hamlet</button>
+        <button class="biome-pill" data-biome="road"><i class="biome-dot" style="background:#c4a166"></i>Road</button>
+      </div>
+    </main>
+
+    <section class="turntable-strip">
+      <div class="strip-head">
+        <strong>3D-to-2D Projected Ink Rig Close-Ups (2.4× Turntable)</strong>
+        <span>Depth-sorted limbs · 4-beat gallop kinematics · Tapered calligraphic strokes</span>
+      </div>
+      <div class="strip-cards">
+        <div class="rig-card">
+          <canvas id="card-horse"></canvas>
+          <div class="rig-label">Wraith Skirmisher</div>
+          <div class="rig-sub">4-beat gallop · composite bow</div>
+        </div>
+        <div class="rig-card">
+          <canvas id="card-lancer"></canvas>
+          <div class="rig-label">Wraith Lancer</div>
+          <div class="rig-sub">Iron crown · crimson pennant</div>
+        </div>
+        <div class="rig-card">
+          <canvas id="card-imperial"></canvas>
+          <div class="rig-label">Jade Lancer</div>
+          <div class="rig-sub">Ivory steed · hit-and-run</div>
+        </div>
+        <div class="rig-card">
+          <canvas id="card-villager"></canvas>
+          <div class="rig-label">Frontier Villager</div>
+          <div class="rig-sub">Striding · millet sheaf</div>
+        </div>
+        <div class="rig-card">
+          <canvas id="card-builder"></canvas>
+          <div class="rig-label">Scroll Builder</div>
+          <div class="rig-sub">Bamboo brush · paints tiles</div>
+        </div>
+        <div class="rig-card">
+          <canvas id="card-pikeman"></canvas>
+          <div class="rig-label">Border Pikeman</div>
+          <div class="rig-sub">On-map halberd lunge</div>
+        </div>
+        <div class="rig-card">
+          <canvas id="card-sampan"></canvas>
+          <div class="rig-label">Canal Sampan</div>
+          <div class="rig-sub">Ribbed bamboo junk sail</div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module">
+    import {
+      BIOME,
+      computeTileFeatures,
+      hexDist,
+      hexKey,
+      hexToWorld,
+      worldToHex,
+    } from './hex.js';
+    import { createTileableWashiCanvas, renderHankoSealCanvas } from './washi.js';
+    import {
+      ISO_SCALE,
+      ISO_Y_SQUASH,
+      paintCartographerHexTicks,
+      paintFrontierLandscape,
+      paintHexBlueprint,
+      paintHexIllustration,
+      paintJadeVeinMarker,
+      paintLandmark,
+      paintMergedBiomeWashes,
+      worldToIso,
+    } from './ink-brush.js';
+    import {
+      InkTrailBuffer,
+      paintImperialLancer,
+      paintInkSampan,
+      paintInkVillager,
+      paintWraithHorseman,
+    } from './ink-rigs.js';
+
+    // 1. Mount crisp vermilion Hanko seal in header
+    const sealCanvas = renderHankoSealCanvas('關', { size: 42, color: '#a8261e', inverted: true, seed: 77 });
+    document.getElementById('seal-slot').appendChild(sealCanvas);
+
+    // 2. Seamless 512x512 Xuan/Arches paper tile pattern (native crisp resolution!)
+    const washiTile = createTileableWashiCanvas(512, 8842);
+
+    // 3. Curated Living Frontier Diorama showcasing every biome, synergy, landmark & hidden jade vein
+    const INITIAL_HEXES = [
+      // Central Walled Courtyard Hamlet cluster
+      { q: 0,  r: 0,  biome: BIOME.HAMLET },
+      { q: 1,  r: 0,  biome: BIOME.HAMLET },
+
+      // Winding 3-hex Canal river (merges seamlessly + arched bridges + gliding sampan boat!)
+      { q: 0,  r: -1, biome: BIOME.WATER },
+      { q: 1,  r: -1, biome: BIOME.WATER },
+      { q: 2,  r: -1, biome: BIOME.WATER },
+
+      // Pastures (irrigated next to canal + 3-tile Granary Pavilion!)
+      { q: 0,  r: 1,  biome: BIOME.PASTURE },
+      { q: -1, r: 1,  biome: BIOME.PASTURE },
+      { q: -1, r: 2,  biome: BIOME.PASTURE },
+      { q: 1,  r: -2, biome: BIOME.PASTURE },
+
+      // Shan-shui Mountain Ridges (Beacon Watchtower + Fortified Pagoda Tower + Quarry!)
+      { q: -1, r: 0,  biome: BIOME.RIDGE },
+      { q: -2, r: 0,  biome: BIOME.RIDGE },
+      { q: -2, r: 1,  biome: BIOME.RIDGE },
+      { q: -1, r: -1, biome: BIOME.RIDGE },
+
+      // Imperial Loess Roads reaching toward relics & jade veins
+      { q: 1,  r: 1,  biome: BIOME.ROAD },
+      { q: 2,  r: 0,  biome: BIOME.ROAD },
+    ];
+
+    const tileMap = new Map();
+    let features = new Map();
+    let paintStartTime = 0;
+
+    function rebuildInitialTiles(now) {
+      tileMap.clear();
+      paintStartTime = now;
+      for (const spec of INITIAL_HEXES) {
+        const dist = hexDist(0, 0, spec.q, spec.r);
+        tileMap.set(hexKey(spec.q, spec.r), {
+          q: spec.q,
+          r: spec.r,
+          biome: spec.biome,
+          built: true,
+          destroyed: false,
+          delay: dist * 0.24 + (spec.q * 0.04 + spec.r * 0.03),
+          placedAt: now,
+        });
+      }
+      features = computeTileFeatures(tileMap);
+    }
+
+    // 4. Diorama Actors: Spectral Wraith Horsemen (outer no-man's-land), Villagers, Pikemen, Sampan
+    const trails = new InkTrailBuffer(340);
+
+    const wraithRiders = [
+      {
+        variant: 'skirmisher',
+        orbitRx: 5.5,
+        orbitRz: 3.9,
+        angle: 2.35,
+        angSpeed: 0.24,
+        gallopRate: 2.25,
+        phase: 0.0,
+        trailTimer: 0,
+        seed: 111,
+      },
+      {
+        variant: 'lancer',
+        orbitRx: 6.2,
+        orbitRz: 4.5,
+        angle: 3.15,
+        angSpeed: 0.21,
+        gallopRate: 1.95,
+        phase: 0.37,
+        trailTimer: 0,
+        seed: 222,
+      },
+      {
+        variant: 'skirmisher',
+        orbitRx: 5.8,
+        orbitRz: 4.1,
+        angle: 0.45,
+        angSpeed: 0.23,
+        gallopRate: 2.35,
+        phase: 0.68,
+        trailTimer: 0,
+        seed: 333,
+      },
+    ];
+
+    // Villager patrol paths strictly on claimed land hexes
+    function makeHexPath(coords) {
+      return coords.map(([q, r]) => hexToWorld(q, r, 1));
+    }
+
+    const villagers = [
+      {
+        role: 'harvest',
+        carry: 'grain',
+        path: makeHexPath([[0, 1], [-1, 1], [-1, 2], [0, 1], [0, 0]]),
+        seg: 0,
+        t: 0.2,
+        speed: 0.72,
+        phase: 0,
+        trailTimer: 0,
+        seed: 410,
+      },
+      {
+        role: 'build',
+        carry: 'stone',
+        path: makeHexPath([[-1, -1], [-1, 0], [0, 0], [1, 0]]),
+        seg: 1,
+        t: 0.5,
+        speed: 0.64,
+        phase: 0.3,
+        trailTimer: 0,
+        seed: 420,
+      },
+      {
+        role: 'scholar',
+        carry: 'scroll',
+        path: makeHexPath([[0, 0], [1, 0], [2, 0], [1, 1]]),
+        seg: 0,
+        t: 0.65,
+        speed: 0.60,
+        phase: 0.6,
+        trailTimer: 0,
+        seed: 430,
+      },
+      {
+        role: 'harvest',
+        carry: 'jade',
+        path: makeHexPath([[2, 0], [1, 0], [0, 0], [1, 1]]),
+        seg: 2,
+        t: 0.1,
+        speed: 0.68,
+        phase: 0.85,
+        trailTimer: 0,
+        seed: 440,
+      },
+    ];
+
+    // On-map Border Pikemen holding the western frontier edge (never leaving claimed tiles!)
+    const pikemen = [
+      { q: -2, r: 1, ox: -0.25, oz: 0.20, heading: Math.PI * 0.82, phase: 0.1, seed: 510 },
+      { q: -1, r: 2, ox: -0.20, oz: 0.26, heading: Math.PI * 0.68, phase: 0.55, seed: 520 },
+    ];
+
+    // Canal Sampan gliding back and forth along the 3-hex connected canal
+    const sampan = {
+      waypoints: makeHexPath([[0, -1], [1, -1], [2, -1]]),
+      progress: 0.3,
+      dir: 1,
+      speed: 0.26,
+      trailTimer: 0,
+    };
+
+    // 5. Interactive Workbench State & Controls
+    let looseness = 0.14;
+    let speedMult = 1.0;
+    let showTicks = true;
+    let rigHeadingDeg = 28;
+    let autoSpin = true;
+    let activeBiome = BIOME.PASTURE;
+    let simTime = 0;
+
+    // Pan & Zoom camera for diorama (fixed isometric angle, never rotates!)
+    let panX = 0;
+    let panY = 12;
+    let zoom = 1.08;
+    let dragging = false;
+    let dragMoved = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragOriginPanX = 0;
+    let dragOriginPanY = 0;
+    let hoverHex = null;
+
+    // Wire UI controls
+    const slLoose = document.getElementById('sl-loose');
+    const valLoose = document.getElementById('val-loose');
+    slLoose.addEventListener('input', () => {
+      looseness = parseFloat(slLoose.value);
+      valLoose.textContent = looseness.toFixed(2);
+    });
+
+    const slHeading = document.getElementById('sl-heading');
+    const valHeading = document.getElementById('val-heading');
+    const chkSpin = document.getElementById('chk-spin');
+    slHeading.addEventListener('input', () => {
+      rigHeadingDeg = parseFloat(slHeading.value);
+      valHeading.textContent = `${Math.round(rigHeadingDeg)}°`;
+      autoSpin = false;
+      chkSpin.checked = false;
+    });
+    chkSpin.addEventListener('change', () => {
+      autoSpin = chkSpin.checked;
+    });
+
+    document.getElementById('btn-replay').addEventListener('click', () => {
+      paintStartTime = simTime;
+      for (const tile of tileMap.values()) {
+        tile.placedAt = simTime;
+      }
+      trails.clear();
+    });
+
+    document.querySelectorAll('.seg button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        speedMult = parseFloat(btn.dataset.speed);
+        document.querySelectorAll('.seg button').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    const btnTicks = document.getElementById('btn-ticks');
+    btnTicks.addEventListener('click', () => {
+      showTicks = !showTicks;
+      btnTicks.classList.toggle('active', showTicks);
+    });
+
+    document.querySelectorAll('.biome-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeBiome = btn.dataset.biome;
+        document.querySelectorAll('.biome-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    // 6. Setup HiDPI Canvases (Main Diorama + 5 Rig Close-Up Cards)
+    const dioramaCanvas = document.getElementById('diorama-canvas');
+    const dioramaCtx = dioramaCanvas.getContext('2d');
+    const dioWashLayer = document.createElement('canvas');
+    let dioDpr = 1;
+    const cardSpecs = [
+      { id: 'card-horse',    kind: 'skirmisher' },
+      { id: 'card-lancer',   kind: 'lancer' },
+      { id: 'card-imperial', kind: 'imperial' },
+      { id: 'card-villager', kind: 'villager' },
+      { id: 'card-builder',  kind: 'builder' },
+      { id: 'card-pikeman',  kind: 'pikeman' },
+      { id: 'card-sampan',   kind: 'sampan' },
+    ].map((c) => {
+      const el = document.getElementById(c.id);
+      return { ...c, canvas: el, ctx: el.getContext('2d'), w: 0, h: 0 };
+    });
+
+    let dioW = 0;
+    let dioH = 0;
+
+    function resizeAll() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dioDpr = dpr;
+      const dRect = dioramaCanvas.getBoundingClientRect();
+      dioW = Math.max(100, dRect.width);
+      dioH = Math.max(100, dRect.height);
+      dioramaCanvas.width = Math.round(dioW * dpr);
+      dioramaCanvas.height = Math.round(dioH * dpr);
+      dioramaCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      dioWashLayer.width = dioramaCanvas.width;
+      dioWashLayer.height = dioramaCanvas.height;
+
+      for (const c of cardSpecs) {
+        const r = c.canvas.getBoundingClientRect();
+        c.w = Math.max(80, r.width);
+        c.h = Math.max(80, r.height);
+        c.canvas.width = Math.round(c.w * dpr);
+        c.canvas.height = Math.round(c.h * dpr);
+        c.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    }
+
+    window.addEventListener('resize', resizeAll);
+    resizeAll();
+
+    // Pointer interaction on diorama: hover hex, click to paint new hex, drag to pan, wheel to zoom
+    function screenToWorld(clientX, clientY) {
+      const rect = dioramaCanvas.getBoundingClientRect();
+      const sx = clientX - rect.left;
+      const sy = clientY - rect.top;
+      const cx = dioW * 0.5 + panX;
+      const cy = dioH * 0.5 + panY;
+      const scale = ISO_SCALE * zoom;
+      const wx = (sx - cx) / scale;
+      const wz = (sy - cy) / (scale * ISO_Y_SQUASH);
+      return { wx, wz };
+    }
+
+    dioramaCanvas.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      dragMoved = false;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      dragOriginPanX = panX;
+      dragOriginPanY = panY;
+      dioramaCanvas.setPointerCapture(e.pointerId);
+    });
+
+    dioramaCanvas.addEventListener('pointermove', (e) => {
+      const { wx, wz } = screenToWorld(e.clientX, e.clientY);
+      hoverHex = worldToHex(wx, wz, 1);
+      if (!dragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (Math.hypot(dx, dy) > 5) dragMoved = true;
+      if (dragMoved) {
+        panX = dragOriginPanX + dx;
+        panY = dragOriginPanY + dy;
+      }
+    });
+
+    dioramaCanvas.addEventListener('pointerup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      if (!dragMoved) {
+        const { wx, wz } = screenToWorld(e.clientX, e.clientY);
+        const h = worldToHex(wx, wz, 1);
+        const k = hexKey(h.q, h.r);
+        if (!tileMap.has(k) && hexDist(0, 0, h.q, h.r) <= 6) {
+          tileMap.set(k, {
+            q: h.q,
+            r: h.r,
+            biome: activeBiome,
+            built: true,
+            destroyed: false,
+            delay: 0,
+            placedAt: simTime,
+          });
+          features = computeTileFeatures(tileMap);
+        } else if (tileMap.has(k)) {
+          // Clicking an existing tile repaints it into the selected biome with fresh bloom animation!
+          const t = tileMap.get(k);
+          t.biome = activeBiome;
+          t.delay = 0;
+          t.placedAt = simTime;
+          features = computeTileFeatures(tileMap);
+        }
+      }
+    });
+
+    dioramaCanvas.addEventListener('pointerleave', () => {
+      hoverHex = null;
+    });
+
+    dioramaCanvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      zoom = Math.max(0.65, Math.min(2.15, zoom * factor));
+    }, { passive: false });
+
+    // Initialize diorama tiles
+    rebuildInitialTiles(0);
+
+    // Helper: fill crisp seamlessly tiled Xuan paper aligned with pan offset
+    function fillWashiPaper(ctx, w, h, offsetX = 0, offsetY = 0) {
+      const pat = ctx.createPattern(washiTile, 'repeat');
+      ctx.save();
+      ctx.translate(offsetX % 512, offsetY % 512);
+      ctx.fillStyle = pat;
+      ctx.fillRect(-512, -512, w + 1024, h + 1024);
+      ctx.restore();
+    }
+
+    // 7. Update Living Actors & Emit Fading Ink Trails
+    function updateActors(dt) {
+      if (dt <= 0) return;
+
+      // Update spectral wraith riders on curved elliptical raid paths
+      for (const r of wraithRiders) {
+        r.angle += r.angSpeed * dt;
+        r.phase = (r.phase + r.gallopRate * dt) % 1;
+        const wx = Math.cos(r.angle) * r.orbitRx + Math.sin(r.angle * 2) * 0.45;
+        const wz = Math.sin(r.angle) * r.orbitRz + Math.cos(r.angle * 3) * 0.25;
+        const vx = -Math.sin(r.angle) * r.orbitRx + Math.cos(r.angle * 2) * 0.9;
+        const vz = Math.cos(r.angle) * r.orbitRz - Math.sin(r.angle * 3) * 0.75;
+        r.wx = wx;
+        r.wz = wz;
+        r.heading = Math.atan2(vz, vx);
+
+        r.trailTimer += dt;
+        if (r.trailTimer >= 0.085) {
+          r.trailTimer = 0;
+          // Ground hoof ink smudge only (clean, grounded shadow trail — no floating body smear)
+          trails.emit({
+            wx: wx - Math.cos(r.heading) * 0.14,
+            wz: wz - Math.sin(r.heading) * 0.14,
+            heading: r.heading,
+            kind: 'hoof',
+            radius: 0.065,
+            alpha: 0.26,
+            maxLife: 1.25,
+          });
+        }
+      }
+
+      // Update bustling ink villagers along claimed settlement paths
+      for (const v of villagers) {
+        const a = v.path[v.seg];
+        const b = v.path[(v.seg + 1) % v.path.length];
+        const dist = Math.max(0.01, Math.hypot(b.x - a.x, b.z - a.z));
+        v.t += (v.speed * dt) / dist;
+        if (v.t >= 1) {
+          v.t -= 1;
+          v.seg = (v.seg + 1) % v.path.length;
+        }
+        const pa = v.path[v.seg];
+        const pb = v.path[(v.seg + 1) % v.path.length];
+        v.wx = pa.x + (pb.x - pa.x) * v.t;
+        v.wz = pa.z + (pb.z - pa.z) * v.t;
+        v.heading = Math.atan2(pb.z - pa.z, pb.x - pa.x);
+        v.phase = (v.phase + dt * 2.1) % 1;
+
+        v.trailTimer += dt;
+        if (v.trailTimer >= 0.22) {
+          v.trailTimer = 0;
+          trails.emit({
+            wx: v.wx,
+            wz: v.wz,
+            heading: v.heading,
+            kind: 'foot',
+            radius: 0.038,
+            alpha: 0.15,
+            maxLife: 0.85,
+          });
+        }
+      }
+
+      // Update border pikemen (track nearest passing wraith & lunge when close!)
+      for (const pk of pikemen) {
+        const base = hexToWorld(pk.q, pk.r, 1);
+        pk.wx = base.x + pk.ox;
+        pk.wz = base.z + pk.oz;
+        let nearest = null;
+        let bestD = Infinity;
+        for (const r of wraithRiders) {
+          const d = Math.hypot(r.wx - pk.wx, r.wz - pk.wz);
+          if (d < bestD) { bestD = d; nearest = r; }
+        }
+        if (nearest) {
+          pk.heading = Math.atan2(nearest.wz - pk.wz, nearest.wx - pk.wx);
+        }
+        pk.action = bestD < 3.6 ? 'fight' : 'idle';
+        pk.phase = (pk.phase + dt * (pk.action === 'fight' ? 1.8 : 0.4)) % 1;
+      }
+
+      // Update gliding Canal Sampan
+      sampan.progress += sampan.dir * sampan.speed * dt;
+      if (sampan.progress >= 1) { sampan.progress = 1; sampan.dir = -1; }
+      if (sampan.progress <= 0) { sampan.progress = 0; sampan.dir = 1; }
+      const sp = sampan.progress * (sampan.waypoints.length - 1);
+      const si = Math.min(sampan.waypoints.length - 2, Math.floor(sp));
+      const sf = sp - si;
+      const sa = sampan.waypoints[si];
+      const sb = sampan.waypoints[si + 1];
+      sampan.wx = sa.x + (sb.x - sa.x) * sf;
+      sampan.wz = sa.z + (sb.z - sa.z) * sf;
+      sampan.heading = Math.atan2((sb.z - sa.z) * sampan.dir, (sb.x - sa.x) * sampan.dir);
+      sampan.trailTimer += dt;
+      if (sampan.trailTimer >= 0.28) {
+        sampan.trailTimer = 0;
+        trails.emit({
+          wx: sampan.wx - Math.cos(sampan.heading) * 0.14,
+          wz: sampan.wz - Math.sin(sampan.heading) * 0.14,
+          heading: sampan.heading,
+          kind: 'wake',
+          radius: 0.08,
+          alpha: 0.38,
+          maxLife: 1.15,
+        });
+      }
+
+      trails.update(dt);
+    }
+
+    // 8. Render Main Living Frontier Diorama
+    function renderDiorama() {
+      const ctx = dioramaCtx;
+      const scale = ISO_SCALE * zoom;
+      const cx = dioW * 0.5 + panX;
+      const cy = dioH * 0.5 + panY;
+
+      // Crisp tiled Xuan paper background
+      fillWashiPaper(ctx, dioW, dioH, panX, panY);
+
+      // Subtle warm scroll vignette at outer paper borders
+      const vig = ctx.createRadialGradient(dioW * 0.5, dioH * 0.5, Math.min(dioW, dioH) * 0.34, dioW * 0.5, dioH * 0.5, Math.max(dioW, dioH) * 0.72);
+      vig.addColorStop(0, 'rgba(130, 96, 56, 0)');
+      vig.addColorStop(1, 'rgba(122, 88, 48, 0.14)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, dioW, dioH);
+
+      // Distant misty shan-shui hills & dry-brush grass tufts on the unclaimed frontier
+      paintFrontierLandscape(ctx, cx, cy, scale, looseness);
+
+      // Ultra-delicate cartographer's hex corner ticks
+      if (showTicks) {
+        paintCartographerHexTicks(ctx, cx, cy, 5, scale);
+      }
+
+      // Sort hexes back-to-front by screen Y (north to south) for proper overlap of mountains & towers
+      const sortedTiles = Array.from(tileMap.values()).sort((a, b) => {
+        const wa = hexToWorld(a.q, a.r, 1);
+        const wb = hexToWorld(b.q, b.r, 1);
+        return wa.z - wb.z;
+      });
+
+      // PASS 1: Unified Same-Biome Kubelka–Munk watercolor washes (merge seamlessly wet-into-wet!)
+      const washItems = [];
+      for (const tile of sortedTiles) {
+        const elapsed = simTime - (tile.placedAt + tile.delay);
+        if (elapsed <= 0) continue;
+        const bloom = Math.min(1, elapsed / 0.55);
+        const easedBloom = 1 - Math.pow(1 - bloom, 2.4);
+        const f = features.get(hexKey(tile.q, tile.r));
+        washItems.push({ tile, f, bloom: easedBloom });
+      }
+
+      // Live "Builder painting up a tile" demo on hex (0, 2)
+      const demoCycle = (simTime * 0.22) % 1.35;
+      const demoProg = Math.min(1, demoCycle);
+      const demoTile = { q: 0, r: 2, biome: BIOME.PASTURE, built: true, destroyed: false };
+      paintHexBlueprint(ctx, demoTile.q, demoTile.r, cx, cy, scale, demoProg);
+      if (demoProg > 0.02) {
+        const dBloom = Math.min(1, demoProg / 0.55);
+        washItems.push({ tile: demoTile, f: null, bloom: 1 - Math.pow(1 - dBloom, 2.2) });
+      }
+      paintMergedBiomeWashes(ctx, dioWashLayer, washItems, cx, cy, scale, {
+        looseness,
+        viewW: dioW,
+        viewH: dioH,
+        dpr: dioDpr,
+      });
+
+      // Subtle hover hex calligraphy preview ring
+      if (hoverHex && hexDist(0, 0, hoverHex.q, hoverHex.r) <= 6) {
+        const hp = worldToIso(hexToWorld(hoverHex.q, hoverHex.r, 1).x, hexToWorld(hoverHex.q, hoverHex.r, 1).z, 0, scale);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(168, 38, 30, 0.52)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const px = cx + hp.x + Math.cos(a) * scale * 0.96;
+          const py = cy + hp.y + Math.sin(a) * scale * ISO_Y_SQUASH * 0.96;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Revealed Hidden Jade Vein shimmer beneath (2, 1)
+      paintJadeVeinMarker(ctx, 2, 1, cx, cy, scale, simTime);
+
+      // Fading ink trails (hoof smudges, footprints, sampan wakes)
+      trails.render(ctx, cx, cy, scale);
+
+      // PASS 2: Depth-sorted illustrated buildings, mountains, landmarks & 3D-to-2D animated rigs!
+      const drawables = [];
+
+      if (demoProg > 0.30) {
+        const dInk = Math.min(1, (demoProg - 0.30) / 0.70);
+        const dw = hexToWorld(demoTile.q, demoTile.r, 1);
+        drawables.push({
+          z: dw.z - 0.02,
+          draw: () => paintHexIllustration(ctx, demoTile, { irrigated: false, granary: false }, tileMap, cx, cy, scale, {
+            inkFrac: dInk,
+            looseness,
+            time: simTime,
+          }),
+        });
+      }
+      // Live Scroll Builder working beside (0, 2) sweeping their bamboo brush as the tile paints up!
+      {
+        const dw = hexToWorld(demoTile.q, demoTile.r, 1);
+        const bx = dw.x + 0.32;
+        const bz = dw.z + 0.14;
+        drawables.push({
+          z: bz + 0.10,
+          draw: () => {
+            const p = worldToIso(bx, bz, 0, scale);
+            paintInkVillager(ctx, cx + p.x, cy + p.y, scale, {
+              heading: Math.PI * 1.12,
+              phase: (simTime * 0.95) % 1,
+              role: 'build',
+              action: demoProg < 0.98 ? 'work' : 'idle',
+              looseness,
+              time: simTime,
+              seed: 499,
+            });
+          },
+        });
+      }
+
+      for (const tile of sortedTiles) {
+        const elapsed = simTime - (tile.placedAt + tile.delay);
+        if (elapsed <= 0.16) continue;
+        const inkFrac = Math.min(1, (elapsed - 0.16) / 0.65);
+        const w = hexToWorld(tile.q, tile.r, 1);
+        const f = features.get(hexKey(tile.q, tile.r));
+        drawables.push({
+          z: w.z - 0.02,
+          draw: () => paintHexIllustration(ctx, tile, f, tileMap, cx, cy, scale, {
+            inkFrac,
+            looseness,
+            time: simTime,
+            manned: !!(f && f.watchtower),
+          }),
+        });
+      }
+
+      // Ancient Stele & Buried Ruin landmarks on the outer steppe
+      const steleW = hexToWorld(3, -2, 1);
+      drawables.push({
+        z: steleW.z,
+        draw: () => paintLandmark(ctx, 'stele', 3, -2, cx, cy, scale, { time: simTime, looseness, color: '#1e8c62' }),
+      });
+      const ruinW = hexToWorld(-3, 2, 1);
+      drawables.push({
+        z: ruinW.z,
+        draw: () => paintLandmark(ctx, 'ruin', -3, 2, cx, cy, scale, { time: simTime, looseness }),
+      });
+
+      // Gliding Canal Sampan
+      drawables.push({
+        z: sampan.wz + 0.08,
+        draw: () => {
+          const p = worldToIso(sampan.wx, sampan.wz, 0, scale);
+          paintInkSampan(ctx, cx + p.x, cy + p.y, scale, {
+            heading: sampan.heading,
+            time: simTime,
+            looseness,
+            seed: 303,
+          });
+        },
+      });
+
+      // Bustling Ink Villagers
+      for (const v of villagers) {
+        drawables.push({
+          z: v.wz + 0.10,
+          draw: () => {
+            const p = worldToIso(v.wx, v.wz, 0, scale);
+            paintInkVillager(ctx, cx + p.x, cy + p.y, scale, {
+              heading: v.heading,
+              phase: v.phase,
+              role: v.role,
+              carry: v.carry,
+              action: 'walk',
+              looseness,
+              time: simTime,
+              seed: v.seed,
+            });
+          },
+        });
+      }
+
+      // On-map Border Pikemen
+      for (const pk of pikemen) {
+        drawables.push({
+          z: pk.wz + 0.12,
+          draw: () => {
+            const p = worldToIso(pk.wx, pk.wz, 0, scale);
+            paintInkVillager(ctx, cx + p.x, cy + p.y, scale, {
+              heading: pk.heading,
+              phase: pk.phase,
+              role: 'pikeman',
+              action: pk.action,
+              looseness,
+              time: simTime,
+              seed: pk.seed,
+            });
+          },
+        });
+      }
+
+      // Galloping Spectral Wraith Horsemen in the outer no-man's-land
+      for (const r of wraithRiders) {
+        drawables.push({
+          z: r.wz + 0.14,
+          draw: () => {
+            const p = worldToIso(r.wx, r.wz, 0, scale);
+            paintWraithHorseman(ctx, cx + p.x, cy + p.y, scale, {
+              heading: r.heading,
+              phase: r.phase,
+              speed: 1.0,
+              variant: r.variant,
+              looseness,
+              time: simTime,
+              seed: r.seed,
+            });
+          },
+        });
+      }
+
+      drawables.sort((a, b) => a.z - b.z);
+      for (const d of drawables) d.draw();
+    }
+
+    // 9. Render Magnified 2.4x 3D-to-2D Rig Turntable Study Cards
+    function renderTurntableCards() {
+      const headingRad = (rigHeadingDeg * Math.PI) / 180;
+
+      for (const card of cardSpecs) {
+        const { ctx, w, h, kind } = card;
+        fillWashiPaper(ctx, w, h, 0, 0);
+
+        const ox = w * 0.5;
+        const oy = kind === 'skirmisher' || kind === 'lancer' || kind === 'imperial' ? h * 0.77 : h * 0.74;
+        // Compensate for true miniature game rigScale (~0.50-0.62) so close-up studies fill each card cleanly
+        const cardScale = (kind === 'skirmisher' || kind === 'lancer' || kind === 'imperial' ? 124 : 172);
+
+        // Delicate calligraphy turntable compass ellipse on the paper
+        ctx.save();
+        ctx.strokeStyle = 'rgba(98, 76, 52, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.ellipse(ox, oy + 2, 46, 46 * ISO_Y_SQUASH, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Tiny heading indicator arrow on compass rim
+        const ax = ox + Math.cos(headingRad) * 46;
+        const ay = oy + 2 + Math.sin(headingRad) * 46 * ISO_Y_SQUASH;
+        ctx.fillStyle = 'rgba(168, 38, 30, 0.55)';
+        ctx.beginPath();
+        ctx.arc(ax, ay, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        if (kind === 'skirmisher') {
+          paintWraithHorseman(ctx, ox, oy, cardScale, {
+            heading: headingRad,
+            phase: (simTime * 1.95) % 1,
+            speed: 1.0,
+            variant: 'skirmisher',
+            looseness,
+            time: simTime,
+            seed: 701,
+          });
+        } else if (kind === 'lancer') {
+          paintWraithHorseman(ctx, ox, oy, cardScale * 0.94, {
+            heading: headingRad,
+            phase: (simTime * 1.75 + 0.35) % 1,
+            speed: 1.0,
+            variant: 'lancer',
+            looseness,
+            time: simTime,
+            seed: 702,
+          });
+        } else if (kind === 'imperial') {
+          paintImperialLancer(ctx, ox, oy, cardScale * 0.96, {
+            heading: headingRad,
+            phase: (simTime * 1.85 + 0.15) % 1,
+            speed: 1.0,
+            charging: true,
+            looseness,
+            time: simTime,
+            seed: 707,
+          });
+        } else if (kind === 'villager') {
+          paintInkVillager(ctx, ox, oy, cardScale, {
+            heading: headingRad,
+            phase: (simTime * 1.65) % 1,
+            role: 'harvest',
+            carry: 'grain',
+            action: 'walk',
+            looseness,
+            time: simTime,
+            seed: 703,
+          });
+        } else if (kind === 'builder') {
+          paintInkVillager(ctx, ox, oy, cardScale, {
+            heading: headingRad,
+            phase: (simTime * 0.95) % 1,
+            role: 'build',
+            carry: 'none',
+            action: 'work',
+            looseness,
+            time: simTime,
+            seed: 706,
+          });
+        } else if (kind === 'pikeman') {
+          paintInkVillager(ctx, ox, oy, cardScale, {
+            heading: headingRad,
+            phase: (simTime * 1.45) % 1,
+            role: 'pikeman',
+            action: 'fight',
+            looseness,
+            time: simTime,
+            seed: 704,
+          });
+        } else if (kind === 'sampan') {
+          // Soft celadon canal wash pool under the sampan study
+          ctx.save();
+          ctx.globalCompositeOperation = 'multiply';
+          ctx.fillStyle = 'rgba(72, 146, 168, 0.22)';
+          ctx.beginPath();
+          ctx.ellipse(ox, oy + 2, 56, 56 * ISO_Y_SQUASH, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          paintInkSampan(ctx, ox, oy, cardScale, {
+            heading: headingRad,
+            time: simTime,
+            looseness,
+            seed: 705,
+          });
+        }
+      }
+    }
+
+    // 10. Main Animation Loop
+    let lastTs = performance.now();
+    // Seed initial actor positions before first frame
+    updateActors(0.016);
+
+    function frame(ts) {
+      const rawDt = Math.min(0.05, Math.max(0, (ts - lastTs) / 1000));
+      lastTs = ts;
+      const dt = rawDt * speedMult;
+      simTime += dt;
+
+      if (autoSpin && speedMult > 0) {
+        rigHeadingDeg = (rigHeadingDeg + dt * 34) % 360;
+        slHeading.value = Math.round(rigHeadingDeg);
+        valHeading.textContent = `${Math.round(rigHeadingDeg)}°`;
+      }
+
+      updateActors(dt);
+      renderDiorama();
+      renderTurntableCards();
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>
