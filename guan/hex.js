@@ -63,13 +63,16 @@ export function getVeinAt(q, r, seed = 8842, blockedKeys = null) {
   n = Math.imul(n, 1274126177) >>> 0;
   const roll = ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 
-  if (d <= 15 && roll < 0.045) {
+  if (d <= 14 && roll < 0.045) {
     return { q, r, kind: 'jade', tier: 1 };
   }
-  if (d >= 9 && roll < 0.040) {
-    return { q, r, kind: 'cinnabar', tier: 2 };
+  if (d >= 8 && roll < 0.042) {
+    return { q, r, kind: 'iron', tier: 2 };
   }
-  if (d > 15 && roll >= 0.040 && roll < 0.072) {
+  if (d >= 14 && roll >= 0.042 && roll < 0.070) {
+    return { q, r, kind: 'star_iron', tier: 3 };
+  }
+  if (d > 14 && roll >= 0.070 && roll < 0.098) {
     return { q, r, kind: 'jade', tier: 1 };
   }
   return null;
@@ -625,9 +628,12 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
         if (v.kind === 'jade') {
           claimsJade++;
           effects.push({ q: c.q, r: c.r, key: hexKey(c.q, c.r), isNeighbor: false, kind: 'jade', label: '◆ JADE VEIN' });
-        } else if (v.kind === 'cinnabar') {
+        } else if (v.kind === 'iron' || v.kind === 'cinnabar') {
           claimsCinnabar++;
-          effects.push({ q: c.q, r: c.r, key: hexKey(c.q, c.r), isNeighbor: false, kind: 'cinnabar', label: '◆ CINNABAR VEIN' });
+          effects.push({ q: c.q, r: c.r, key: hexKey(c.q, c.r), isNeighbor: false, kind: 'cinnabar', label: '◆ IRON VEIN' });
+        } else if (v.kind === 'star_iron') {
+          claimsCinnabar++;
+          effects.push({ q: c.q, r: c.r, key: hexKey(c.q, c.r), isNeighbor: false, kind: 'jade', label: '★ STAR-IRON VEIN' });
         }
       }
     }
@@ -725,7 +731,7 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   if (connectsRelic) tags.push('◈ Connects Ruin!');
   if (steleLinks.length > 0 && !connectsRelic) tags.push('✦ Connects Stele!');
   if (claimsJade > 0) tags.push(`◆ +${claimsJade} Jade Vein`);
-  if (claimsCinnabar > 0) tags.push(`◆ +${claimsCinnabar} Cinnabar Vein`);
+  if (claimsCinnabar > 0) tags.push(`◆ +${claimsCinnabar} Mineral Vein`);
   if (newTowers > 0) tags.push(`+${newTowers} Watchtower`);
   if (newFortified > 0) tags.push(`+${newFortified} Fortified`);
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);

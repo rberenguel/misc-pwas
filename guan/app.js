@@ -35,6 +35,9 @@ const ui = {
   resJade: document.getElementById('res-jade'),
   pillCinnabar: document.getElementById('pill-cinnabar'),
   resCinnabar: document.getElementById('res-cinnabar'),
+  pillStarIron: document.getElementById('pill-star-iron'),
+  resStarIron: document.getElementById('res-star-iron'),
+  btnCelestialForge: document.getElementById('btn-celestial-forge'),
   resPop: document.getElementById('res-pop'),
   resPopCap: document.getElementById('res-popcap'),
   resTowers: document.getElementById('res-towers'),
@@ -438,7 +441,7 @@ function updateHud() {
   if (ui.btnSummonLancer) {
     ui.btnSummonLancer.classList.toggle('hidden', !showJade);
     const lCost = sim.getNextLancerJadeCost();
-    ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/3)`;
+    ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/${sim.getMaxLancers()})`;
     ui.lancerBtnCost.textContent = lCost === null ? 'MAX' : `${lCost} Jade`;
     ui.btnSummonLancer.disabled = lCost === null || sim.jade < lCost;
   }
@@ -458,9 +461,17 @@ function updateHud() {
     }
   }
 
-  const showCinn = sim.veinSight >= 2 || sim.cinnabar > 0;
-  ui.pillCinnabar.classList.toggle('hidden', !showCinn);
+  const showIron = sim.veinSight >= 2 || sim.cinnabar > 0;
+  ui.pillCinnabar.classList.toggle('hidden', !showIron);
   ui.resCinnabar.textContent = sim.cinnabar;
+
+  const showStar = sim.veinSight >= 3 || sim.starIron > 0;
+  if (ui.pillStarIron) ui.pillStarIron.classList.toggle('hidden', !showStar);
+  if (ui.resStarIron) ui.resStarIron.textContent = sim.starIron || 0;
+  if (ui.btnCelestialForge) {
+    ui.btnCelestialForge.classList.toggle('hidden', !showStar);
+    ui.btnCelestialForge.disabled = (sim.starIron || 0) < 3;
+  }
 
   const hasPatch = sim.patchTokens > 0;
   ui.btnPatchHole.classList.toggle('hidden', !hasPatch);
@@ -586,7 +597,11 @@ function describeExistingHex(hex) {
 
   const vein = sim.veinSight >= 1 ? sim.getVein(hex.q, hex.r) : null;
   const veinTag = vein && vein.tier <= sim.veinSight
-    ? (vein.kind === 'jade' ? ' · ◆ Jade Vein (HARVEST mines Jade!)' : ' · ◆ Cinnabar Vein (HARVEST mines Cinnabar!)')
+    ? (vein.kind === 'jade'
+      ? ' · ◆ Jade Vein (HARVEST mines Jade!)'
+      : vein.kind === 'star_iron'
+        ? ' · ★ Star-Iron Vein (HARVEST mines Star-Iron!)'
+        : ' · ◆ Iron Vein (HARVEST mines Iron!)')
     : '';
 
   const f = sim.features.get(key) || {};
@@ -784,6 +799,15 @@ ui.btnJadeRite.addEventListener('click', () => {
   const res = sim.invokeJadeRite();
   if (!res.ok) audio.playError();
 });
+
+if (ui.btnCelestialForge) {
+  ui.btnCelestialForge.addEventListener('click', () => {
+    audio.unlock();
+    const res = sim.invokeCelestialForge();
+    if (!res.ok) audio.playError();
+    else saveNow();
+  });
+}
 
 ui.btnSummonLancer.addEventListener('click', () => {
   audio.unlock();

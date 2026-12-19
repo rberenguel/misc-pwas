@@ -297,7 +297,8 @@ html, body, #app {
 .dot.grain { background: #c99422; }
 .dot.stone { background: #5a626c; }
 .dot.jade { background: #1e8c66; transform: rotate(45deg); }
-.dot.cinnabar { background: #b5241c; transform: rotate(45deg); }
+.dot.iron, .dot.cinnabar { background: #7c5330; transform: rotate(45deg); }
+.dot.star-iron { background: #2d4c96; box-shadow: 0 0 0 1px #e2b846; transform: rotate(45deg); }
 .dot.pop { background: #261f18; }
 .dot.tower { background: var(--vermilion); }
 
@@ -484,6 +485,7 @@ html, body, #app {
 
 .reroll-bar-btn,
 .jade-rite-btn,
+.star-btn,
 .lancer-btn,
 .lancer-banner-btn,
 .patch-hole-btn {
@@ -516,10 +518,18 @@ html, body, #app {
 }
 
 .jade-rite-btn:disabled,
+.star-btn:disabled,
 .lancer-btn:disabled {
   opacity: 0.45;
   cursor: default;
 }
+
+.star-btn {
+  border-color: rgba(45, 76, 150, 0.58);
+  background: rgba(45, 76, 150, 0.14);
+  color: #1c3470;
+}
+.star-btn:hover { background: rgba(45, 76, 150, 0.24); }
 
 .lancer-btn {
   border-color: rgba(24, 118, 84, 0.62);
@@ -1064,7 +1074,7 @@ html, body, #app {
   }
   .draft-tag { display: none; }
   .draft-cost { justify-content: center; margin-top: 0; }
-  .reroll-bar-btn, .jade-rite-btn, .lancer-btn, .lancer-banner-btn, .patch-hole-btn { padding: 5px 8px; font-size: 10px; }
+  .reroll-bar-btn, .jade-rite-btn, .star-btn, .lancer-btn, .lancer-banner-btn, .patch-hole-btn { padding: 5px 8px; font-size: 10px; }
   .tray-hint { display: none; }
 
   #preview-pill {

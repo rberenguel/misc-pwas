@@ -1428,7 +1428,7 @@ export function paintHexBlueprint(ctx, q, r, centerX, centerY, scale, progress =
 }
 
 /**
- * Revealed Underground Jade or Cinnabar Vein Seam shimmering delicately through the Xuan paper!
+ * Revealed Underground Jade, Iron, or Star-Iron Vein Seam shimmering delicately through the Xuan paper!
  */
 export function paintJadeVeinMarker(ctx, q, r, centerX, centerY, scale, time = 0, kind = 'jade') {
   const c = hexToIso(q, r, scale);
@@ -1436,23 +1436,26 @@ export function paintJadeVeinMarker(ctx, q, r, centerX, centerY, scale, time = 0
   const sy = centerY + c.y;
   const s = scale / 44;
   const pulse = 0.65 + 0.35 * Math.sin(time * 2.8 + q + r);
-  const isCinn = kind === 'cinnabar';
+  const isStar = kind === 'star_iron';
+  const isIron = kind === 'iron' || kind === 'cinnabar';
 
   ctx.save();
-  ctx.strokeStyle = isCinn
-    ? `rgba(176, 36, 26, ${(0.48 * pulse).toFixed(2)})`
-    : `rgba(26, 132, 92, ${(0.45 * pulse).toFixed(2)})`;
-  ctx.lineWidth = 1.4 * s;
+  ctx.strokeStyle = isStar
+    ? `rgba(46, 78, 152, ${(0.52 * pulse).toFixed(2)})`
+    : isIron
+      ? `rgba(118, 76, 38, ${(0.48 * pulse).toFixed(2)})`
+      : `rgba(26, 132, 92, ${(0.45 * pulse).toFixed(2)})`;
+  ctx.lineWidth = (isStar ? 1.6 : 1.4) * s;
   ctx.setLineDash([4 * s, 3 * s]);
   ctx.beginPath();
   ctx.ellipse(sx, sy, 22 * s, 22 * s * ISO_Y_SQUASH, 0, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Delicate faceted jade or cinnabar crystal cluster at corner
+  // Delicate faceted mineral crystal cluster at corner
   const cx = sx + 13 * s;
   const cy = sy - 7 * s;
-  ctx.fillStyle = isCinn ? '#b42b20' : '#1e8c62';
+  ctx.fillStyle = isStar ? '#2d4c96' : isIron ? '#7c5330' : '#1e8c62';
   ctx.beginPath();
   ctx.moveTo(cx, cy - 8 * s);
   ctx.lineTo(cx + 4 * s, cy - 2 * s);
@@ -1461,8 +1464,8 @@ export function paintJadeVeinMarker(ctx, q, r, centerX, centerY, scale, time = 0
   ctx.lineTo(cx - 4 * s, cy - 3 * s);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(248, 245, 232, 0.72)';
-  ctx.lineWidth = 0.9 * s;
+  ctx.strokeStyle = isStar ? 'rgba(246, 208, 92, 0.90)' : 'rgba(248, 245, 232, 0.72)';
+  ctx.lineWidth = (isStar ? 1.15 : 0.9) * s;
   ctx.stroke();
   ctx.restore();
 }

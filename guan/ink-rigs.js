@@ -942,10 +942,10 @@ export function paintInkVillager(ctx, ox, oy, scale, {
         ctx.beginPath();
         ctx.ellipse(cPt.x + 2.0 * s, cPt.y - 0.8 * s, 2.3 * s, 1.7 * s, 0.3, 0, Math.PI * 2);
         ctx.fill();
-      } else if (carry === 'jade' || carry === 'cinnabar') {
-        // Luminous jade or crimson cinnabar crystal prism
-        ctx.fillStyle = carry === 'cinnabar' ? '#b82a20' : '#1e8c62';
-        ctx.strokeStyle = 'rgba(244, 248, 240, 0.85)';
+      } else if (carry === 'jade' || carry === 'iron' || carry === 'cinnabar' || carry === 'star_iron') {
+        // Luminous jade, burnished iron, or celestial star-iron crystal prism
+        ctx.fillStyle = carry === 'star_iron' ? '#2d4c96' : (carry === 'iron' || carry === 'cinnabar') ? '#7c5330' : '#1e8c62';
+        ctx.strokeStyle = carry === 'star_iron' ? 'rgba(246, 208, 92, 0.95)' : 'rgba(244, 248, 240, 0.85)';
         ctx.lineWidth = 1.0 * s;
         ctx.beginPath();
         ctx.moveTo(cPt.x, cPt.y - 5.5 * s);

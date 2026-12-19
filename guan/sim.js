@@ -63,17 +63,17 @@ const RELIC_DEFS = [
     name: 'Ruined Star Observatory',
     isAntiquity: false,
     discovered: true,
-    story: 'A collapsed armillary tower still points toward deep strata in the outer frontier. Its bronze tablets speak of crimson Cinnabar seams far beyond the Inner Pass.',
+    story: 'A collapsed armillary tower still points toward deep strata in the outer frontier. Its bronze tablets chart rich seams of frontier Iron beneath the steppe.',
     choices: [
       {
         id: 'deep_sight',
-        title: 'Chart the Deep Veins',
-        desc: 'Unlock Deep Sight (reveals Cinnabar Veins — each Cinnabar mined adds +8% tower & pikeman power) & reveal The Obsidian Gate.',
+        title: 'Chart the Iron Veins',
+        desc: 'Unlock Iron Sight (reveals Iron Veins — each Iron mined adds +8% tower, pikeman & lancer power) & reveal The Obsidian Gate.',
       },
       {
         id: 'brass_optics',
         title: 'Regrind Watchtower Lenses',
-        desc: 'Unlock Deep Sight, permanently extend Watchtower range +25%, and reveal The Obsidian Gate.',
+        desc: 'Unlock Iron Sight, permanently extend Watchtower range +25%, and reveal The Obsidian Gate.',
       },
     ],
   },
@@ -190,12 +190,12 @@ const RELIC_DEFS = [
       {
         id: 'seal_gate',
         title: 'Seal the Outer Threshold',
-        desc: '+5 Jade, +3 Cinnabar, and +30% durability on all walls and Hamlets.',
+        desc: 'Unlock Star-Iron Sight (Tier 3 veins), gain +5 Jade, +3 Iron, +2 Star-Iron & +30% wall durability.',
       },
       {
         id: 'study_gate',
         title: 'Transcribe the Gate Script',
-        desc: '+7 Jade, +2 Cinnabar, and Scholars excavate & study 50% faster.',
+        desc: 'Unlock Star-Iron Sight, gain +7 Jade, +2 Iron, +2 Star-Iron & Scholars work 50% faster.',
       },
     ],
   },
@@ -257,10 +257,12 @@ export class GuanSim {
     this.grain = 6;
     this.stone = 8;
     this.jade = 0;
-    this.cinnabar = 0;
+    this.cinnabar = 0; // Backing counter for Tier 2 Iron (kept key name compatible with existing saves)
+    this.starIron = 0; // Tier 3 Deep Frontier Star-Iron!
+    this.extraLancerCap = 0;
     this.patchTokens = 0;
     this.patchMode = false;
-    this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Deep Cinnabar Sight
+    this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Iron Sight, 3 = Star-Iron Sight
     this.pendingRelicChoice = null;
     this.collectedSeals = [];
     this.totalPiecesPlaced = 0;
@@ -478,9 +480,40 @@ export class GuanSim {
     return this.patchMode;
   }
 
+  getMaxLancers() {
+    let cap = 3 + (this.extraLancerCap || 0);
+    // Step 3 Imperial Stables will also contribute here!
+    for (const f of this.features.values()) {
+      if (f?.stable) cap += 1;
+    }
+    return Math.min(5, cap);
+  }
+
   getNextLancerJadeCost() {
-    if (this.lancers.length >= 3) return null;
-    return 4 + this.lancers.length * 2; // 4, 6, 8 Jade (max 3 elite Lancers!)
+    if (this.lancers.length >= this.getMaxLancers()) return null;
+    const hasStable = [...this.features.values()].some((f) => f?.stable);
+    return Math.max(3, 4 + this.lancers.length * 2 - (hasStable ? 1 : 0));
+  }
+
+  invokeCelestialForge() {
+    if (this.starIron < 3) return { ok: false, reason: 'Need 3 Star-Iron' };
+    this.starIron -= 3;
+    this.extraLancerCap = Math.min(2, (this.extraLancerCap || 0) + 1);
+    this.patchTokens += 2;
+    for (const v of this.villagers) v.hp = v.maxHp;
+    for (const l of this.lancers) {
+      l.maxHp += 40;
+      l.hp = l.maxHp;
+    }
+    for (const t of this.tiles.values()) {
+      t.destroyed = false;
+      t.rebuildPaid = false;
+      t.hp = t.maxHp;
+    }
+    this.recomputeWorld(false);
+    this.pushFx('callout', { x: 0, z: 0, text: '★ Celestial Forge: +1 Lancer Cap, +2 Hole Patches & Pass Tempered!', color: '#2d4c96' });
+    this.emit('stele_completed');
+    return { ok: true };
   }
 
   summonJadeLancer() {
@@ -694,13 +727,17 @@ export class GuanSim {
         break;
       case 'seal_gate':
         this.boons.sealGate = true;
+        this.veinSight = Math.max(this.veinSight, 3);
         this.jade += 5;
         this.cinnabar += 3;
+        this.starIron += 2;
         break;
       case 'study_gate':
         this.boons.studyFast = true;
+        this.veinSight = Math.max(this.veinSight, 3);
         this.jade += 7;
         this.cinnabar += 2;
+        this.starIron += 2;
         break;
       case 'imperial_paddies':
         this.boons.imperialPaddies = true;
@@ -733,8 +770,11 @@ export class GuanSim {
     if (this.veinSight > prevSight) {
       const msg = this.veinSight === 1
         ? '◆ Jade Sight Unlocked! Hidden Jade Veins revealed beneath the earth!'
-        : '◆ Deep Sight Unlocked! Crimson Cinnabar Veins revealed in the outer steppe!';
-      this.pushFx('callout', { x: 0, z: 0, text: msg, color: this.veinSight === 1 ? '#1e7858' : '#a8281e' });
+        : this.veinSight === 2
+          ? '◆ Iron Sight Unlocked! Frontier Iron Veins revealed in the Jade Steppe!'
+          : '★ Star-Iron Sight Unlocked! Celestial meteoric seams shimmer in the Deep Frontier!';
+      const col = this.veinSight === 1 ? '#1e7858' : this.veinSight === 2 ? '#7c5330' : '#2d4c96';
+      this.pushFx('callout', { x: 0, z: 0, text: msg, color: col });
     }
 
     this.recomputeWorld(false);
@@ -2115,9 +2155,12 @@ export class GuanSim {
       } else if (v.carry === 'jade') {
         this.jade += v.carryAmount;
         this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Jade`, color: '#1b6e52' });
-      } else if (v.carry === 'cinnabar') {
+      } else if (v.carry === 'iron' || v.carry === 'cinnabar') {
         this.cinnabar += v.carryAmount;
-        this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Cinnabar`, color: '#a8281e' });
+        this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Iron`, color: '#7c5330' });
+      } else if (v.carry === 'star_iron') {
+        this.starIron += v.carryAmount;
+        this.pushFx('callout', { x: v.x, z: v.z, text: `★ +${v.carryAmount} Star-Iron`, color: '#2d4c96' });
       }
       v.carry = null;
       v.carryAmount = 1;
@@ -3085,6 +3128,8 @@ export class GuanSim {
       stone: this.stone,
       jade: this.jade,
       cinnabar: this.cinnabar,
+      starIron: this.starIron || 0,
+      extraLancerCap: this.extraLancerCap || 0,
       patchTokens: this.patchTokens,
       patchMode: this.patchMode,
       veinSight: this.veinSight,
@@ -3167,6 +3212,8 @@ export class GuanSim {
     this.stone = data.stone ?? 8;
     this.jade = data.jade ?? 0;
     this.cinnabar = data.cinnabar ?? 0;
+    this.starIron = data.starIron ?? 0;
+    this.extraLancerCap = data.extraLancerCap ?? 0;
     this.patchTokens = data.patchTokens ?? 0;
     this.patchMode = Boolean(data.patchMode && this.patchTokens > 0);
     this.veinSight = data.veinSight ?? 0;
