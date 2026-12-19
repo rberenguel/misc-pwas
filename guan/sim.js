@@ -22,6 +22,7 @@ import {
   traceCavalryPreviewPath,
   findVillagerPath,
 } from './hex.js';
+import { generateOuterFrontierRing } from './relics.js';
 
 export const ROLES = ['harvest', 'build', 'garrison', 'scholar'];
 
@@ -292,6 +293,7 @@ export class GuanSim {
     }));
     this.relicKeys = new Set(this.relics.map((r) => r.key));
     this.landmarkKeys = new Set([...this.steleKeys, ...this.relicKeys]);
+    this.generatedOuterRings = 0;
 
     this.boons = {
       bow: false,
@@ -708,6 +710,24 @@ export class GuanSim {
         this.boons.jadeBarges = true;
         this.jade += 3;
         break;
+      default: {
+        // Handle infinite procedural outer frontier relic choices!
+        const ch = (relic.choices || []).find((c) => c.id === choiceId);
+        if (ch?.kind === 'proc_forge') {
+          this.jade += ch.jadeAmt || 3;
+          this.cinnabar += ch.ironAmt || 2;
+          if (ch.starAmt) this.starIron = (this.starIron || 0) + ch.starAmt;
+          this.veinSight = Math.max(this.veinSight, 3);
+        } else if (ch?.kind === 'proc_chronicle') {
+          this.jade += ch.jadeAmt || 2;
+          if (ch.starAmt) this.starIron = (this.starIron || 0) + ch.starAmt;
+          this.boons.extraCap += 2;
+          this.spawnVillager(0, 0);
+          this.spawnVillager(0, 0);
+          this.rebalanceVillagerRoles();
+        }
+        break;
+      }
     }
 
     if (this.veinSight > prevSight) {
@@ -820,14 +840,58 @@ export class GuanSim {
    * Compute the active threat point (average raider position during wave, or incoming sector edge during warning).
    */
   /**
-   * Return all active/incoming raid sectors (1 for waves 1–3, 2 angled fronts for waves 4+!).
-   * Matches by sector name so restored IndexedDB saves always find the right secondary front too.
+   * Frontier Act driven by exploration depth & Relics disturbed (not just elapsed time!).
+   * Act 1: Inner Pass (calm probing single-front raids)
+   * Act 2: Jade Steppe (dual-front raids + War-Banner Riders)
+   * Act 3: Deep Frontier (Mist-Weavers, Siege Carts & deep outer Antiquities)
+   */
+  getFrontierAct() {
+    const depth = this.getMaxDepthReached();
+    const excavated = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
+    if (depth >= 3 || excavated >= 6) return { act: 3, label: 'ACT III · DEEP FRONTIER' };
+    if (depth >= 2 || excavated >= 3) return { act: 2, label: 'ACT II · JADE STEPPE' };
+    return { act: 1, label: 'ACT I · INNER PASS' };
+  }
+
+  /**
+   * Scaling Relic excavation hardness: each completed Relic/Antiquity raises future hardness by +18%,
+   * making multiple Scholars and Scholar Pavilions genuinely valuable in long runs!
+   */
+  getExcavationHardnessMult() {
+    const done = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
+    return Math.pow(1.18, done);
+  }
+
+  /**
+   * Procedurally populate endless outer rings of frontier Ruins, Mending Stones & Antiquities
+   * as the player expands further across the parchment!
+   */
+  ensureProceduralOuterRings() {
+    const horizon = this.maxTileHexDist + 10;
+    while (horizon >= 15 + (this.generatedOuterRings + 1) * 6) {
+      this.generatedOuterRings++;
+      const occupied = new Set([...this.tiles.keys(), ...this.landmarkKeys]);
+      const ringRelics = generateOuterFrontierRing(this.generatedOuterRings, this.worldSeed, occupied);
+      for (const rel of ringRelics) {
+        this.relics.push(rel);
+        this.relicKeys.add(rel.key);
+        this.landmarkKeys.add(rel.key);
+      }
+    }
+  }
+
+  /**
+   * Return all active/incoming raid sectors:
+   * - Act I stays single-front (unless Fast mode Wave 4+)
+   * - Act II+ splits into 2 angled fronts!
    */
   getIncomingSectors() {
     const idx = Math.max(0, SECTOR_NAMES.findIndex((s) => s.name === this.nextSector?.name));
     const main = SECTOR_NAMES[idx] || SECTOR_NAMES[0];
     const effectiveWave = this.waveActive ? this.waveNumber : this.waveNumber + 1;
-    if (effectiveWave >= 4) {
+    const act = this.getFrontierAct().act;
+    const dualFront = act >= 2 || (this.mode === 'fast' && effectiveWave >= 4);
+    if (dualFront) {
       const alt = SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length];
       return [main, alt];
     }
@@ -1107,6 +1171,7 @@ export class GuanSim {
       if (d > maxD) maxD = d;
     }
     this.maxTileHexDist = maxD;
+    this.ensureProceduralOuterRings();
 
     // Rebuild cavalry flow-field dynamically around current frontier extent
     this.cavalryFlow = buildCavalryFlowField(this.tiles, Math.min(48, Math.max(20, maxD + 10)));
@@ -1589,12 +1654,19 @@ export class GuanSim {
   spawnWave() {
     this.waveNumber++;
     this.waveActive = true;
-    const baseCount = 3 + Math.round(this.waveNumber * 1.15);
-    const lancerCount = this.waveNumber >= 2 ? Math.floor(this.waveNumber / 2) : 0;
+    const act = this.getFrontierAct().act;
+    const excavated = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
+    // Escalation driven primarily by Frontier Act & disturbed Relics, with gentle wave drift!
+    const effectiveTier = this.mode === 'fast'
+      ? this.waveNumber
+      : Math.min(this.waveNumber, act * 3 + excavated) + Math.floor(this.waveNumber * 0.25);
+
+    const baseCount = 3 + Math.round(effectiveTier * 0.95);
+    const lancerCount = (act >= 2 || this.waveNumber >= 3) ? Math.floor(effectiveTier / 2.2) : 0;
 
     const sectors = this.getIncomingSectors();
 
-    const depthMult = 1 + (this.getMaxDepthReached() - 1) * 0.14;
+    const depthMult = 1 + (act - 1) * 0.14;
     const bellDebuff = this.boons.bellToll ? 0.8 : 1.0;
     const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
 
@@ -1608,7 +1680,7 @@ export class GuanSim {
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       const h = worldToHex(x, z);
-      const hpVal = Math.round((isLancer ? 115 + this.waveNumber * 12 : 58 + this.waveNumber * 8) * depthMult * bellDebuff);
+      const hpVal = Math.round((isLancer ? 110 + effectiveTier * 11 : 56 + effectiveTier * 7) * depthMult * bellDebuff);
 
       this.raiders.push({
         id: this.nextEntityId++,
@@ -2183,7 +2255,8 @@ export class GuanSim {
         return;
       }
       const baseRate = relic.isPatchRelic ? 4.5 : relic.isAntiquity ? 1.7 : 2.8;
-      const rate = baseRate * (this.boons.studyFast ? 1.5 : 1.0);
+      const hardness = relic.isPatchRelic ? 1.0 : this.getExcavationHardnessMult();
+      const rate = (baseRate / hardness) * (this.boons.studyFast ? 1.5 : 1.0);
       relic.progress = Math.min(100, relic.progress + rate * dt);
       if (relic.progress >= 100 && !this.pendingRelicChoice) {
         if (relic.isPatchRelic) {
@@ -3049,7 +3122,8 @@ export class GuanSim {
         progress: s.progress,
         completed: s.completed,
       })),
-      relics: this.relics.map((r) => ({
+      generatedOuterRings: this.generatedOuterRings || 0,
+      relics: this.relics.map((r) => (r.procedural ? { ...r } : {
         id: r.id,
         discovered: r.discovered,
         connected: r.connected,
@@ -3166,6 +3240,7 @@ export class GuanSim {
     });
     this.steleKeys = new Set(this.steles.map((s) => s.key));
 
+    this.generatedOuterRings = data.generatedOuterRings || 0;
     const relicById = new Map((data.relics || []).map((r) => [r.id, r]));
     this.relics = RELIC_DEFS.map((d) => {
       const saved = relicById.get(d.id);
@@ -3178,9 +3253,13 @@ export class GuanSim {
         excavated: saved ? Boolean(saved.excavated) : false,
       };
     });
+    for (const saved of data.relics || []) {
+      if (saved.procedural && !this.relics.some((r) => r.id === saved.id)) {
+        this.relics.push({ ...saved });
+      }
+    }
     this.relicKeys = new Set(this.relics.map((r) => r.key));
     this.landmarkKeys = new Set([...this.steleKeys, ...this.relicKeys]);
-
     this.pendingRelicChoice = data.pendingRelicChoiceId
       ? this.relics.find((r) => r.id === data.pendingRelicChoiceId) || null
       : null;

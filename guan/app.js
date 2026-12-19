@@ -470,12 +470,12 @@ function updateHud() {
   const tw = sim.getWatchtowerStats();
   ui.resTowers.textContent = `${tw.manned}/${tw.totalSlots}`;
 
-  // Top Status Bar
-  const depthInfo = getDepthZone(sim.maxTileHexDist, 0);
+  // Top Status Bar (driven by Frontier Act & depth!)
+  const actInfo = sim.getFrontierAct();
   if (sim.zenMode) {
     const rich = sim.getRichness();
     ui.waveBox.className = 'wave-box peaceful';
-    ui.waveLabel.textContent = `ZEN · ${depthInfo.name.toUpperCase()} · RICHNESS ${rich}`;
+    ui.waveLabel.textContent = `ZEN · ${actInfo.label} · RICHNESS ${rich}`;
     ui.waveFill.style.width = '100%';
     ui.raidBanner.classList.add('hidden');
   } else if (!sim.raidsUnlocked) {
@@ -503,7 +503,7 @@ function updateHud() {
       ui.raidBannerText.textContent = `SPECTRAL HOOFBEATS FROM THE ${sectorNames} (${secs}s)`;
     } else {
       ui.waveBox.className = 'wave-box';
-      ui.waveLabel.textContent = `${depthInfo.name.toUpperCase()} · NEXT RAID ~${secs}s`;
+      ui.waveLabel.textContent = `${actInfo.label} · NEXT RAID ~${secs}s`;
       ui.raidBanner.classList.add('hidden');
     }
   }
