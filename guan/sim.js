@@ -666,6 +666,14 @@ export class GuanSim {
     return Math.max(4, base - (hasStable ? 1 : 0));
   }
 
+  getImperialCityCount() {
+    let count = 0;
+    for (const [k, t] of this.tiles.entries()) {
+      if (t.built && !t.destroyed && this.features.get(k)?.cityCenter) count++;
+    }
+    return count;
+  }
+
   getRationBreakdown() {
     if (this.zenMode) return { garrison: 0, scholars: 0, lancers: 0, total: 0 };
     let garrisonCount = 0;
@@ -674,10 +682,11 @@ export class GuanSim {
       if (v.role === 'garrison') garrisonCount++;
       else if (v.role === 'scholar') scholarCount++;
     }
-    // 0.25 Grain/Garrison, 0.20 Grain/Scholar, 1.40 Grain/Imperial Lancer every 20s
-    const garrison = garrisonCount * 0.25;
-    const scholars = scholarCount * 0.20;
-    const lancers = this.lancers.length * 1.40;
+    // Imperial City logistics discount: −25% Grain Rations upkeep!
+    const cityMult = this.getImperialCityCount() > 0 ? 0.75 : 1.0;
+    const garrison = garrisonCount * 0.25 * cityMult;
+    const scholars = scholarCount * 0.20 * cityMult;
+    const lancers = this.lancers.length * 1.40 * cityMult;
     return { garrison, scholars, lancers, total: garrison + scholars + lancers };
   }
 
@@ -1191,8 +1200,9 @@ export class GuanSim {
     for (const [k, t] of this.tiles.entries()) {
       if (t.built && !t.destroyed && this.features.get(k)?.pavilion) pavilions++;
     }
+    const cityBonus = 1 + this.getImperialCityCount() * 0.15;
     const rationMult = this.lowRations ? 0.70 : 1.0;
-    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35) * rationMult;
+    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35) * cityBonus * rationMult;
   }
 
   hasBeaconRelay() {
@@ -1489,15 +1499,18 @@ export class GuanSim {
 
   recomputeWorld(isInitial = false) {
     const hadGreatWall = [...this.features.values()].some((f) => f?.greatWall);
+    const hadImperialCity = [...this.features.values()].some((f) => f?.imperialCity);
     const activeMap = new Map();
     for (const [k, t] of this.tiles.entries()) {
       if (t.built && !t.destroyed) activeMap.set(k, t);
     }
     this.features = computeTileFeatures(activeMap);
 
-    // Great Wall durability bonus (+60% max HP) & triumphant milestone callout!
+    // Great Wall durability bonus (+60% max HP) & Imperial City milestone callouts!
     let hasGreatWall = false;
     let wallBannerPos = null;
+    let hasImperialCity = false;
+    let cityBannerPos = null;
     for (const [k, t] of activeMap.entries()) {
       const f = this.features.get(k);
       if (t.biome === BIOME.RIDGE) {
@@ -1512,6 +1525,10 @@ export class GuanSim {
         hasGreatWall = true;
         if (!wallBannerPos) wallBannerPos = hexToWorld(t.q, t.r);
       }
+      if (f?.cityCenter) {
+        hasImperialCity = true;
+        cityBannerPos = hexToWorld(t.q, t.r);
+      }
     }
     if (!isInitial && !hadGreatWall && hasGreatWall && wallBannerPos) {
       this.pushFx('callout', {
@@ -1519,6 +1536,15 @@ export class GuanSim {
         z: wallBannerPos.z,
         text: '長城 THE GREAT WALL RISES!',
         color: '#a8261e',
+      });
+      this.emit('stele_completed');
+    }
+    if (!isInitial && !hadImperialCity && hasImperialCity && cityBannerPos) {
+      this.pushFx('callout', {
+        x: cityBannerPos.x,
+        z: cityBannerPos.z,
+        text: '京城 IMPERIAL CITY RISES! (−25% Rations, +25% Build)',
+        color: '#9e5d14',
       });
       this.emit('stele_completed');
     }
@@ -1640,7 +1666,7 @@ export class GuanSim {
       if (!t.built || t.destroyed) continue;
       if (t.biome === BIOME.HAMLET) {
         const f = this.features.get(k);
-        cap += f?.courtyard ? 3 : 2;
+        cap += f?.imperialCity ? 4 : f?.courtyard ? 3 : 2;
       }
     }
     return cap;
@@ -1651,7 +1677,7 @@ export class GuanSim {
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
       const f = this.features.get(k);
-      if (t.biome === BIOME.HAMLET) cap += f?.courtyard ? 3 : 2;
+      if (t.biome === BIOME.HAMLET) cap += f?.imperialCity ? 4 : f?.courtyard ? 3 : 2;
       else if (f?.granary) cap += 6;
     }
     return cap;
@@ -1662,7 +1688,7 @@ export class GuanSim {
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
       const f = this.features.get(k);
-      if (t.biome === BIOME.HAMLET) cap += f?.courtyard ? 2 : 1;
+      if (t.biome === BIOME.HAMLET) cap += f?.imperialCity ? 3 : f?.courtyard ? 2 : 1;
       else if (f?.watchtower) cap += f.fortified ? 5 : 3;
     }
     return cap;
@@ -1689,6 +1715,7 @@ export class GuanSim {
     let base = 5 + Math.floor(this.villagers.length * 1.15);
     if (this.boons.sluice) base *= 0.78;
     if (this.boons.bellHearth) base *= 0.78;
+    if (this.getImperialCityCount() > 0) base *= 0.80;
     return Math.max(4, Math.round(base));
   }
 
@@ -2780,7 +2807,7 @@ export class GuanSim {
         v.state = 'idle';
         return;
       }
-      const mult = this.boons.earth ? 1.5 : 1.0;
+      const mult = (this.boons.earth ? 1.5 : 1.0) * (this.getImperialCityCount() > 0 ? 1.25 : 1.0);
 
       // 1. Construct staked land blueprint
       if (!tile.built) {

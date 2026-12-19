@@ -351,6 +351,9 @@ export function computeTileFeatures(tileMap) {
       fortified: false,
       quarry: false,
       courtyard: false,
+      imperialCity: false,
+      cityCenter: false,
+      citySize: 0,
       bridge: false,
       greatWall: false,
       wallSize: 0,
@@ -444,6 +447,27 @@ export function computeTileFeatures(tileMap) {
     if (biome === BIOME.HAMLET && size >= 2) {
       for (const item of cluster) {
         features.get(item.key).courtyard = true;
+      }
+      if (size >= 6) {
+        let avgQ = 0;
+        let avgR = 0;
+        for (const item of cluster) {
+          avgQ += item.tile.q;
+          avgR += item.tile.r;
+        }
+        avgQ /= size;
+        avgR /= size;
+        const byCenter = [...cluster].sort((a, b) => {
+          const da = (a.tile.q - avgQ) ** 2 + (a.tile.r - avgR) ** 2;
+          const db = (b.tile.q - avgQ) ** 2 + (b.tile.r - avgR) ** 2;
+          return da - db || a.tile.q - b.tile.q || a.tile.r - b.tile.r;
+        });
+        for (const item of cluster) {
+          const f = features.get(item.key);
+          f.imperialCity = true;
+          f.citySize = size;
+        }
+        features.get(byCenter[0].key).cityCenter = true;
       }
     }
   }
@@ -750,6 +774,9 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
     if (nf.greatWall && (!of || !of.greatWall)) {
       effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'fortified_tower', label: '長城 THE GREAT WALL' });
     }
+    if (nf.imperialCity && (!of || !of.imperialCity)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'courtyard', label: '京城 IMPERIAL CITY' });
+    }
   }
 
   const steleLinks = [];
@@ -799,6 +826,7 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);
   if (newIrrigated > 0) tags.push(`+${newIrrigated} Irrigated (2×)`);
   if (newCourtyards > 0) tags.push('+Courtyard');
+  if (effects.some((e) => e.label.includes('IMPERIAL CITY'))) tags.unshift('京城 IMPERIAL CITY!');
   if (effects.some((e) => e.label.includes('THE GREAT WALL'))) tags.unshift('長城 THE GREAT WALL!');
   if (effects.some((e) => e.label.includes('SCHOLAR PAVILION'))) tags.push('★ Scholar Pavilion (+35%)');
   if (effects.some((e) => e.label.includes('IMPERIAL STABLE'))) tags.push('🐎 Imperial Stable');

@@ -867,10 +867,12 @@ function describeExistingHex(hex) {
     case BIOME.WATER:
       return '🌊 Canal — Blocks spectral horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
     case BIOME.HAMLET:
-      if (f.pavilion) return `★ Scholar Pavilion (+35% Scholar speed · +${f.courtyard ? 3 : 2} Pop cap) — Mountain-and-Water Academy${veinTag}`;
+      if (f.cityCenter) return `京城 Imperial City Hall (${f.citySize} hexes · +4 Pop/+4 Grain/+3 Stone · −25% Rations, −20% Birth, +25% Build, +15% Scholar)${veinTag}`;
+      if (f.pavilion) return `★ Scholar Pavilion (+35% Scholar speed · +${f.imperialCity ? 4 : f.courtyard ? 3 : 2} Pop cap${f.imperialCity ? ' · 京城 Imperial City' : ''})${veinTag}`;
+      if (f.imperialCity) return `京城 Imperial City Ward (+4 Pop, +4 Grain, +3 Stone · −25% Rations & +25% Build guilds)${veinTag}`;
       return (f.courtyard
-        ? '🏯 Walled Courtyard (+3 Worker cap) — Stores resources & breeds workers from Grain'
-        : '🏠 Hamlet (+2 Worker cap) — Breeds workers · +Canal & Ridge → Scholar Pavilion') + veinTag;
+        ? '🏯 Walled Courtyard (+3 Worker cap) — 6+ Hamlets → Imperial City'
+        : '🏠 Hamlet (+2 Worker cap) — Breeds workers · +Canal & Ridge → Scholar Pavilion · 6+ → Imperial City') + veinTag;
     case BIOME.ROAD:
       return `🛤 Imperial Road — Workers & Pikemen move 40% faster${veinTag}`;
     default:

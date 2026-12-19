@@ -24,6 +24,7 @@ import {
   paintGreatWallSegment,
   paintHexBlueprint,
   paintHexIllustration,
+  paintImperialCityAvenue,
   paintJadeVeinMarker,
   paintLandmark,
   paintMergedBiomeWashes,
@@ -1077,29 +1078,40 @@ export class GuanScene {
     // PASS 2: Depth-Sorted Illustrated Buildings, Landmarks, Boats, Workers, Pikemen, Wraiths & Deaths
     const drawables = [];
 
-    // Continuous Great Wall (長城) rampart segments bridging every connected Great Wall Ridge pair!
+    // Continuous Great Wall (長城) ramparts & Imperial City (京城) ward avenues!
     for (const item of visibleTiles) {
       const { key, tile, wp } = item;
       const st = tilePaintState.get(key);
       if (st.destroyed || st.inkFrac <= 0.35) continue;
       const f = sim.features.get(key);
-      if (!f?.greatWall) continue;
+      if (!f?.greatWall && !f?.imperialCity) continue;
       for (const n of hexNeighbors(tile.q, tile.r)) {
         const nk = hexKey(n.q, n.r);
-        if (nk <= key) continue; // Draw each connected wall edge once
+        if (nk <= key) continue;
         const nt = sim.tiles.get(nk);
         const nf = sim.features.get(nk);
-        if (!nt || !nt.built || nt.destroyed || !nf?.greatWall) continue;
+        if (!nt || !nt.built || nt.destroyed) continue;
         const nwp = hexToWorld(nt.q, nt.r, 1);
-        drawables.push({
-          z: (wp.z + nwp.z) * 0.5 - 0.025,
-          draw: () => {
-            paintGreatWallSegment(ctx, tile, nt, cx, cy, scale, {
-              looseness: this.looseness,
-              seed: Math.abs((tile.q * 31 + tile.r * 17) ^ (nt.q * 53 + nt.r * 29)) + 700,
-            });
-          },
-        });
+        if (f.greatWall && nf?.greatWall) {
+          drawables.push({
+            z: (wp.z + nwp.z) * 0.5 - 0.025,
+            draw: () => {
+              paintGreatWallSegment(ctx, tile, nt, cx, cy, scale, {
+                looseness: this.looseness,
+                seed: Math.abs((tile.q * 31 + tile.r * 17) ^ (nt.q * 53 + nt.r * 29)) + 700,
+              });
+            },
+          });
+        } else if (f.imperialCity && nf?.imperialCity) {
+          drawables.push({
+            z: (wp.z + nwp.z) * 0.5 - 0.05,
+            draw: () => {
+              paintImperialCityAvenue(ctx, tile, nt, cx, cy, scale, {
+                seed: Math.abs((tile.q * 19 + tile.r * 41) ^ (nt.q * 23 + nt.r * 37)) + 300,
+              });
+            },
+          });
+        }
       }
     }
 

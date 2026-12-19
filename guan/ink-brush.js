@@ -705,7 +705,9 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
   }
 
   if (tile.biome === BIOME.HAMLET) {
-    if (f?.pavilion) {
+    if (f?.cityCenter) {
+      paintImperialCityHall(ctx, sx, sy, s, inkFrac, looseness, time, seed);
+    } else if (f?.pavilion) {
       paintScholarPavilion(ctx, sx, sy, s, inkFrac, looseness, time, seed);
     } else {
       paintCourtyardHamlet(ctx, sx, sy, s, Boolean(f?.courtyard), inkFrac, looseness, seed);
@@ -1210,6 +1212,160 @@ function paintScholarPavilion(ctx, sx, sy, s, inkFrac, looseness, time, seed) {
   ctx.beginPath();
   ctx.arc(sx, tipY - 1.8 * s, 2.0 * s, 0, Math.PI * 2);
   ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Grand Imperial City Hall / Drum Tower (京城 鼓樓) crowning a 6+ Hamlet capital!
+ * Raised limestone terrace, vermilion colonnade, golden-ochre & indigo double-tiered imperial roof,
+ * and swaying crimson court lanterns.
+ */
+function paintImperialCityHall(ctx, sx, sy, s, inkFrac, looseness, time, seed) {
+  const baseY = sy + 9 * s;
+  const plinthW = 30 * s;
+  const plinthH = 5.5 * s;
+  const w1 = 24 * s;
+  const h1 = 9.5 * s;
+  const w2 = 16.5 * s;
+  const h2 = 7.0 * s;
+
+  if (inkFrac > 0.16) {
+    ctx.save();
+    // Soft ink grounding shadow
+    ctx.fillStyle = 'rgba(42, 30, 22, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(sx, baseY + 1.5 * s, plinthW * 0.56, 5.2 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Raised stepped white-stone imperial terrace
+    ctx.fillStyle = '#e9dfc9';
+    ctx.fillRect(sx - plinthW * 0.5, baseY - plinthH, plinthW, plinthH);
+    ctx.strokeStyle = 'rgba(34, 26, 20, 0.85)';
+    ctx.lineWidth = 1.15 * s;
+    ctx.strokeRect(sx - plinthW * 0.5, baseY - plinthH, plinthW, plinthH);
+
+    // First story vermilion colonnade + warm ivory hall
+    const y1 = baseY - plinthH;
+    ctx.fillStyle = '#a82a1e';
+    ctx.fillRect(sx - w1 * 0.45, y1 - h1, w1 * 0.90, h1);
+    ctx.fillStyle = '#f8f0dc';
+    ctx.fillRect(sx - w1 * 0.30, y1 - h1 * 0.82, w1 * 0.60, h1 * 0.82);
+    ctx.fillStyle = '#8c1e16';
+    ctx.fillRect(sx - 3.2 * s, y1 - h1 * 0.68, 6.4 * s, h1 * 0.68);
+    ctx.restore();
+  }
+
+  // Sweeping golden-ochre lower imperial eaves
+  const r1y = baseY - plinthH - h1;
+  if (inkFrac > 0.28) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.46], ['hansa_yellow', 0.24], ['burnt_sienna', 0.12]], 0.96);
+    ctx.beginPath();
+    ctx.moveTo(sx - w1 * 0.72, r1y + 1.8 * s);
+    ctx.quadraticCurveTo(sx - w1 * 0.25, r1y - 4.0 * s, sx - w2 * 0.42, r1y - 5.2 * s);
+    ctx.lineTo(sx + w2 * 0.42, r1y - 5.2 * s);
+    ctx.quadraticCurveTo(sx + w1 * 0.25, r1y - 4.0 * s, sx + w1 * 0.72, r1y + 1.8 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w1 * 0.78, y: r1y - 0.6 * s },
+    { x: sx - w1 * 0.68, y: r1y + 1.8 * s },
+    { x: sx + w1 * 0.68, y: r1y + 1.8 * s },
+    { x: sx + w1 * 0.78, y: r1y - 0.6 * s },
+  ], { width: 1.8 * s, color: 'rgba(30, 22, 16, 0.92)', drawFrac: inkFrac, looseness: looseness * 0.35, seed: seed + 12 });
+
+  // Upper palace story + glowing golden-vermilion imperial roof
+  const y2 = r1y - 4.6 * s;
+  if (inkFrac > 0.42) {
+    ctx.save();
+    ctx.fillStyle = '#a82a1e';
+    ctx.fillRect(sx - w2 * 0.42, y2 - h2, w2 * 0.84, h2);
+    ctx.fillStyle = '#f4d168';
+    ctx.fillRect(sx - 2.6 * s, y2 - h2 * 0.75, 5.2 * s, h2 * 0.50);
+    ctx.restore();
+  }
+
+  const r2y = y2 - h2;
+  const tipY = r2y - 9.5 * s;
+  if (inkFrac > 0.48) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.48], ['hansa_yellow', 0.28], ['alizarin_crimson', 0.10]], 0.96);
+    ctx.beginPath();
+    ctx.moveTo(sx - w2 * 0.78, r2y + 1.6 * s);
+    ctx.quadraticCurveTo(sx - w2 * 0.22, r2y - 4.0 * s, sx - 2.5 * s, tipY);
+    ctx.lineTo(sx + 2.5 * s, tipY);
+    ctx.quadraticCurveTo(sx + w2 * 0.22, r2y - 4.0 * s, sx + w2 * 0.78, r2y + 1.6 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w2 * 0.84, y: r2y - 0.8 * s },
+    { x: sx - w2 * 0.74, y: r2y + 1.6 * s },
+    { x: sx - 2.5 * s, y: tipY },
+    { x: sx + 2.5 * s, y: tipY },
+    { x: sx + w2 * 0.74, y: r2y + 1.6 * s },
+    { x: sx + w2 * 0.84, y: r2y - 0.8 * s },
+  ], { width: 1.75 * s, color: 'rgba(26, 20, 14, 0.94)', drawFrac: inkFrac, looseness: looseness * 0.35, seed: seed + 16 });
+
+  // Twin swaying vermilion court lanterns under the lower eaves!
+  if (inkFrac > 0.75) {
+    const sway = Math.sin(time * 2.8 + seed) * 1.1 * s;
+    ctx.save();
+    for (const side of [-1, 1]) {
+      const lx = sx + side * w1 * 0.58 + sway * 0.4;
+      const ly = r1y + 4.4 * s;
+      ctx.fillStyle = '#cf2a1e';
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, 1.9 * s, 2.5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fce078';
+      ctx.beginPath();
+      ctx.arc(lx, ly, 0.8 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+/**
+ * Subtle warm terracotta-stone paved ward avenue linking adjacent Imperial City Hamlets
+ * so a 6+ Hamlet cluster reads as one unified Chang'an-style walled capital!
+ */
+export function paintImperialCityAvenue(ctx, tileA, tileB, centerX, centerY, scale, { seed = 303 } = {}) {
+  const s = scale / 44;
+  const pA = hexToIso(tileA.q, tileA.r, scale);
+  const pB = hexToIso(tileB.q, tileB.r, scale);
+  const ax = centerX + pA.x;
+  const ay = centerY + pA.y + 5 * s;
+  const bx = centerX + pB.x;
+  const by = centerY + pB.y + 5 * s;
+
+  ctx.save();
+  ctx.strokeStyle = 'rgba(154, 72, 42, 0.24)';
+  ctx.lineWidth = 6.2 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(246, 236, 212, 0.56)';
+  ctx.lineWidth = 3.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(72, 44, 30, 0.24)';
+  ctx.lineWidth = 0.85 * s;
+  ctx.setLineDash([2.5 * s, 3.5 * s]);
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
   ctx.restore();
 }
 
