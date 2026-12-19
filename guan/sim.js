@@ -529,15 +529,16 @@ export class GuanSim {
     const lx = wp.x + Math.cos(ang) * 0.6;
     const lz = wp.z + Math.sin(ang) * 0.6;
 
+    const baseHp = 135 + Math.max(1, this.waveNumber) * 26 + (this.extraLancerCap || 0) * 40;
     const lancer = {
       id: this.nextEntityId++,
       x: lx,
       z: lz,
       vx: Math.cos(ang),
       vz: Math.sin(ang),
-      hp: 360,
-      maxHp: 360,
-      speed: 3.05,
+      hp: baseHp,
+      maxHp: baseHp,
+      speed: 2.85,
       state: 'patrol', // 'patrol' | 'charge' | 'sweep' | 'retreat'
       sweepTimer: 0,
       sweepAngle: ang,
@@ -1750,14 +1751,14 @@ export class GuanSim {
 
       let baseHp = 56 + effectiveTier * 7;
       let spd = 1.95;
-      let dmg = 14;
-      let rng = 1.65;
+      let dmg = 15;
+      let rng = 1.75;
       if (kind === 'lancer') {
-        baseHp = 110 + effectiveTier * 11; spd = 1.55; dmg = 22; rng = 1.4;
+        baseHp = 110 + effectiveTier * 11; spd = 1.55; dmg = 24; rng = 1.45;
       } else if (kind === 'banner') {
-        baseHp = 125 + effectiveTier * 10; spd = 1.65; dmg = 16; rng = 1.6;
+        baseHp = 125 + effectiveTier * 10; spd = 1.65; dmg = 17; rng = 1.70;
       } else if (kind === 'mist') {
-        baseHp = 95 + effectiveTier * 9; spd = 1.75; dmg = 12; rng = 1.8;
+        baseHp = 95 + effectiveTier * 9; spd = 1.75; dmg = 13; rng = 1.90;
       } else if (kind === 'siege') {
         baseHp = 210 + effectiveTier * 15; spd = 0.78; dmg = 34; rng = 7.8;
       }
@@ -1954,9 +1955,9 @@ export class GuanSim {
     if (d <= 1.95) {
       v.state = 'fighting';
       if (v.attackCooldown <= 0) {
-        v.attackCooldown = 0.85;
+        v.attackCooldown = 0.90;
         const cinnMult = 1 + this.cinnabar * 0.08;
-        const dmg = Math.round((this.boons.bow ? 26 : 21) * (this.boons.reforgePikes ? 1.4 : 1.0) * cinnMult);
+        const dmg = Math.round((this.boons.bow ? 22 : 18) * (this.boons.reforgePikes ? 1.35 : 1.0) * cinnMult);
         target.hp -= dmg;
         target.hurtFlash = 1;
         this.pushFx('hit', { x: target.x, z: target.z, color: 0xffe49c });
@@ -2051,13 +2052,13 @@ export class GuanSim {
         v.z = nz;
       }
       v.state = 'moving';
-    } else if (d <= 3.15) {
-      // Hurl short border javelin/dart at kiting horse-archers so Pikemen actively fight back!
+    } else if (d <= 2.65) {
+      // Modest short-range border javelin toss to harass kiting horse-archers (cannot replace Watchtowers!)
       v.state = 'fighting';
       if (v.attackCooldown <= 0) {
-        v.attackCooldown = 1.15;
+        v.attackCooldown = 1.55;
         const cinnMult = 1 + this.cinnabar * 0.08;
-        const dmg = Math.round((this.boons.bow ? 18 : 14) * (this.boons.reforgePikes ? 1.35 : 1.0) * cinnMult);
+        const dmg = Math.round((this.boons.bow ? 13 : 10) * (this.boons.reforgePikes ? 1.3 : 1.0) * cinnMult);
         this.arrows.push({
           fromPlayer: true,
           sx: v.x,
@@ -2658,10 +2659,14 @@ export class GuanSim {
   updateLancers(dt) {
     if (this.lancers.length === 0) return;
 
+    const waveTier = Math.max(1, this.waveNumber);
     const cinnMult = 1 + this.cinnabar * 0.08;
     const pikeBonus = this.boons.reforgePikes ? 1.25 : 1.0;
-    const chargeDmg = Math.round(115 * cinnMult * pikeBonus);
-    const cleaveDmg = Math.round(68 * cinnMult * pikeBonus);
+    // Lancer power scales proportionally with wave so they support early waves without solo-wiping them,
+    // while growing formidable enough to hunt Act III Siege Carts & War-Banners!
+    const chargeDmg = Math.round((26 + waveTier * 11) * cinnMult * pikeBonus);
+    const cleaveDmg = Math.round((10 + waveTier * 6) * cinnMult * pikeBonus);
+    const targetMaxHp = 135 + waveTier * 26 + (this.extraLancerCap || 0) * 40;
 
     const stepHorse = (l, dirX, dirZ, speed) => {
       const step = speed * dt;
@@ -2698,6 +2703,11 @@ export class GuanSim {
 
     for (let li = 0; li < this.lancers.length; li++) {
       const l = this.lancers[li];
+      if (l.maxHp < targetMaxHp) {
+        const gain = targetMaxHp - l.maxHp;
+        l.maxHp = targetMaxHp;
+        l.hp = Math.min(l.maxHp, l.hp + gain);
+      }
       if (l.chargeCooldown > 0) l.chargeCooldown = Math.max(0, l.chargeCooldown - dt);
       if (l.sweepTimer > 0) l.sweepTimer = Math.max(0, l.sweepTimer - dt);
 
@@ -2771,16 +2781,16 @@ export class GuanSim {
           const dirZ = dz / d;
 
           if (d <= 1.35 && l.chargeCooldown <= 0) {
-            // THUNDEROUS LANCE CHARGE + TRAMPLE SHOCKWAVE! Shatters wraith formations & disrupts aim!
+            // Lance charge + tight trample cleave: disrupts enemy aim without solo-erasing early packs!
             const killed = [];
             for (const enemy of this.raiders) {
               const ed = Math.hypot(enemy.x - target.x, enemy.z - target.z);
-              if (enemy === target || ed <= 1.95) {
+              if (enemy === target || ed <= 1.55) {
                 enemy.hp -= enemy === target ? chargeDmg : cleaveDmg;
                 enemy.hurtFlash = 1;
-                // Stagger & disrupt enemy horse-archer aim so Lancer isn't focus-fired mid-charge!
-                enemy.attackCooldown = Math.max(enemy.attackCooldown, 1.25);
-                const pushD = enemy === target ? 0.85 : 0.65;
+                // Brief stagger & knockback so Lancer breaks formations without permanently stun-locking
+                enemy.attackCooldown = Math.max(enemy.attackCooldown, 0.55);
+                const pushD = enemy === target ? 0.80 : 0.55;
                 const kx = enemy.x + dirX * pushD;
                 const kz = enemy.z + dirZ * pushD;
                 if (!this.isWaterAt(kx, kz)) {
@@ -2801,12 +2811,12 @@ export class GuanSim {
                 this.emit('raider_down');
               }
             }
-            // Carry momentum straight through & circle tightly for 0.85s!
+            // Carry momentum straight through & wheel wide for 1.25s before next pass
             l.state = 'sweep';
-            l.sweepTimer = 0.85;
-            l.chargeCooldown = 1.0;
-            l.sweepAngle = Math.atan2(dirZ, dirX) + (li % 2 === 0 ? 0.42 : -0.42);
-            stepHorse(l, Math.cos(l.sweepAngle), Math.sin(l.sweepAngle), l.speed * 1.15);
+            l.sweepTimer = 1.25;
+            l.chargeCooldown = 1.55;
+            l.sweepAngle = Math.atan2(dirZ, dirX) + (li % 2 === 0 ? 0.48 : -0.48);
+            stepHorse(l, Math.cos(l.sweepAngle), Math.sin(l.sweepAngle), l.speed * 1.12);
           } else {
             stepHorse(l, dirX, dirZ, l.speed);
           }
@@ -3121,8 +3131,8 @@ export class GuanSim {
       if (a.targetType === 'lancer') {
         const l = this.lancers.find((x) => x.id === a.targetId);
         if (l) {
-          // Jade-armored Imperial cavalry deflect 70% of incoming arrows at full gallop!
-          const dmg = Math.max(1, Math.round(a.damage * (l.state === 'sweep' || l.state === 'charge' ? 0.30 : 0.50)));
+          // Jade-armored Imperial cavalry deflect 45% of incoming arrows at full gallop (25% standing)
+          const dmg = Math.max(1, Math.round(a.damage * (l.state === 'sweep' || l.state === 'charge' ? 0.55 : 0.75)));
           l.hp -= dmg;
           this.pushFx('hit', { x: l.x, z: l.z, color: 0xe64848 });
           if (l.hp <= 0) {
@@ -3134,11 +3144,12 @@ export class GuanSim {
       } else if (a.targetType === 'villager') {
         const v = this.villagers.find((x) => x.id === a.targetId);
         if (v && v.state !== 'garrisoned') {
-          // Border Pikemen brace against arrows (-50% arrow damage, -65% on Ridge crags)
+          // Border Pikemen brace lightly against arrows (-28% on flat land, -45% on Ridge crags)
+          // so unsupported frontline infantry take real casualties in heavy raids!
           let incoming = a.damage;
           if (v.isPikeman) {
             const tileUnder = this.tiles.get(hexKey(v.q, v.r));
-            incoming = Math.max(1, Math.round(incoming * (tileUnder?.biome === BIOME.RIDGE ? 0.35 : 0.50)));
+            incoming = Math.max(1, Math.round(incoming * (tileUnder?.biome === BIOME.RIDGE ? 0.55 : 0.72)));
           }
           v.hp -= incoming;
           v.hurtFlash = 1;
