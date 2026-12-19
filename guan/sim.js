@@ -1308,37 +1308,64 @@ export class GuanSim {
   }
 
   /**
+   * Relative-frontline helper: computes the closest Watchtower distance to each active threat
+   * so frontline towers on EVERY incoming flank are always recognized (even when a warning marker
+   * is 25+ units out in the steppe on a huge map!), while rear towers on quiet flanks stay free.
+   */
+  computeFrontlineTowerBounds(towers, threats) {
+    if (!threats || threats.length === 0 || !towers || towers.length === 0) return [];
+    return threats.map((th) => {
+      let minD = Infinity;
+      for (const t of towers) {
+        const wp = hexToWorld(t.q, t.r);
+        const d = Math.hypot(wp.x - th.x, wp.z - th.z);
+        if (d < minD) minD = d;
+      }
+      return { th, minD };
+    });
+  }
+
+  isTowerNearFront(t, range, frontBounds) {
+    if (!frontBounds || frontBounds.length === 0) return true;
+    const wp = hexToWorld(t.q, t.r);
+    for (const fb of frontBounds) {
+      const d = Math.hypot(wp.x - fb.th.x, wp.z - fb.th.z);
+      if (d <= Math.max(range + 8.5, fb.minD + 9.5)) return true;
+    }
+    return false;
+  }
+
+  /**
    * Multi-front Garrison Redeployment:
-   * - Splits archers across ALL threatened flanks (prioritizing 1 archer on every threatened front
-   *   before putting a 2nd archer into a fortified tower!).
-   * - Never abandons a tower that is actively engaging raiders unless it has 2 archers and another
-   *   actively threatened tower has 0!
-   * - When one front clears while another is still fighting, idle archers immediately redeploy!
+   * - First assigns ANY free/un-garrisoned Garrison workers (including Pikemen & Call-to-Arms recruits)
+   *   into open threatened frontline Watchtowers BEFORE leaving anyone on the ground as a Pikeman!
+   * - Splits archers across ALL threatened flanks (1 archer on each threatened tower before 2nd slots).
+   * - Pulls archers out of distant rear towers into open frontline towers.
    */
   redeployGarrisonToFrontline() {
     const threats = this.getThreatPoints();
-    if (threats.length === 0 && this.priorityTowers.size === 0) return;
 
     const towers = [...this.tiles.values()].filter(
       (t) => t.built && !t.destroyed && this.features.get(t.key)?.watchtower
     );
 
-    if (towers.length > 1) {
+    if (towers.length > 0) {
       const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
+      const frontBounds = this.computeFrontlineTowerBounds(towers, threats);
 
       const towerInfo = towers.map((t) => {
         const f = this.features.get(t.key);
         const cap = f?.fortified ? 2 : 1;
-        const range = (f?.fortified ? 7.2 : 5.8) * bowMult;
+        const range = (f?.fortified ? 7.2 : 5.8) * bowMult * (f?.beaconRelay ? 1.15 : 1.0);
         const threatD = this.getTowerThreatDist(t, threats);
-        const inRange = threatD <= range + 1.5;
-        const nearFront = threats.length === 0 || threatD <= range + 8.5;
+        const inRange = threats.length > 0 && threatD <= range + 2.0;
+        const nearFront = threats.length === 0 || this.isTowerNearFront(t, range, frontBounds);
         const isPrio = this.priorityTowers.has(t.key);
         return { t, cap, range, threatD, inRange, nearFront, isPrio };
       });
 
-      // During an active raid/warning, pull archers OUT of distant rear towers (not near any threat!)
-      // so they either staff nearby frontline towers OR fight as frontline Pikemen!
+      // 1. During an active raid/warning, release archers from distant rear towers so they can
+      //    staff open frontline Watchtowers (or hold the threatened wall as Pikemen if all frontline towers are full!)
       if (threats.length > 0) {
         for (const info of towerInfo) {
           if (!info.nearFront && !info.isPrio && info.t.occupants.length > 0) {
@@ -1346,6 +1373,7 @@ export class GuanSim {
               const v = this.villagers.find((x) => x.id === vid);
               if (v) {
                 this.releaseGarrison(v);
+                v.taskType = null;
                 v.state = 'idle';
               }
             }
@@ -1362,19 +1390,16 @@ export class GuanSim {
         return prioBonus + rangeBonus + rearPenalty + crowdPenalty + distTerm;
       };
 
-      const donorScore = (info) => {
-        if (info.t.occupants.length === 0) return -Infinity;
-        const prioKeep = info.isPrio ? -1000 : 0;
-        const activeKeep = info.inRange ? (info.t.occupants.length > 1 ? -12 : -50) : 0;
-        const distTerm = Number.isFinite(info.threatD) ? info.threatD : 0;
-        return prioKeep + activeKeep + distTerm + (info.t.occupants.length > 1 ? 18 : 0);
-      };
-
-      for (let moves = 0; moves < towers.length * 2; moves++) {
+      // 2. IMMEDIATELY staff open frontline (or priority) Watchtowers using ANY un-garrisoned Garrison workers!
+      const freeGarrison = this.villagers.filter(
+        (v) => v.role === 'garrison' && !v.garrisonKey && v.state !== 'garrisoned'
+      );
+      while (freeGarrison.length > 0) {
         let bestNeed = null;
         let bestNeedScore = Infinity;
         for (const info of towerInfo) {
           if (info.t.occupants.length >= info.cap) continue;
+          if (threats.length > 0 && !info.nearFront && !info.isPrio) continue;
           const sc = demandScore(info, info.t.occupants.length);
           if (sc < bestNeedScore) {
             bestNeedScore = sc;
@@ -1383,27 +1408,69 @@ export class GuanSim {
         }
         if (!bestNeed) break;
 
-        let bestDonor = null;
-        let bestDonorScore = -Infinity;
-        for (const info of towerInfo) {
-          if (info === bestNeed || info.t.occupants.length === 0) continue;
-          const sc = donorScore(info);
-          if (sc > bestDonorScore) {
-            bestDonorScore = sc;
-            bestDonor = info;
+        // Pick the closest available Garrison worker to this open frontline Watchtower
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < freeGarrison.length; i++) {
+          const d = hexDist(freeGarrison[i].q, freeGarrison[i].r, bestNeed.t.q, bestNeed.t.r);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
           }
         }
-        if (!bestDonor) break;
-
-        const donorCurrentSlotScore = demandScore(bestDonor, bestDonor.t.occupants.length - 1);
-        if (bestNeedScore + 3.0 >= donorCurrentSlotScore) break;
-
-        const vid = bestDonor.t.occupants.pop();
-        const v = this.villagers.find((x) => x.id === vid);
-        if (!v) break;
+        const [v] = freeGarrison.splice(bestIdx, 1);
         v.garrisonKey = bestNeed.t.key;
+        v.isPikeman = false;
         bestNeed.t.occupants.push(v.id);
         this.sendVillagerTo(v, bestNeed.t.q, bestNeed.t.r, bestNeed.t.key, 'garrison');
+      }
+
+      // 3. Rebalance remaining staffed towers if an actively threatened tower still needs archers
+      if (towers.length > 1 && (threats.length > 0 || this.priorityTowers.size > 0)) {
+        const donorScore = (info) => {
+          if (info.t.occupants.length === 0) return -Infinity;
+          const prioKeep = info.isPrio ? -1000 : 0;
+          const activeKeep = info.inRange ? (info.t.occupants.length > 1 ? -12 : -50) : 0;
+          const distTerm = Number.isFinite(info.threatD) ? info.threatD : 0;
+          return prioKeep + activeKeep + distTerm + (info.t.occupants.length > 1 ? 18 : 0);
+        };
+
+        for (let moves = 0; moves < towers.length * 2; moves++) {
+          let bestNeed = null;
+          let bestNeedScore = Infinity;
+          for (const info of towerInfo) {
+            if (info.t.occupants.length >= info.cap) continue;
+            if (threats.length > 0 && !info.nearFront && !info.isPrio) continue;
+            const sc = demandScore(info, info.t.occupants.length);
+            if (sc < bestNeedScore) {
+              bestNeedScore = sc;
+              bestNeed = info;
+            }
+          }
+          if (!bestNeed) break;
+
+          let bestDonor = null;
+          let bestDonorScore = -Infinity;
+          for (const info of towerInfo) {
+            if (info === bestNeed || info.t.occupants.length === 0) continue;
+            const sc = donorScore(info);
+            if (sc > bestDonorScore) {
+              bestDonorScore = sc;
+              bestDonor = info;
+            }
+          }
+          if (!bestDonor) break;
+
+          const donorCurrentSlotScore = demandScore(bestDonor, bestDonor.t.occupants.length - 1);
+          if (bestNeedScore + 3.0 >= donorCurrentSlotScore) break;
+
+          const vid = bestDonor.t.occupants.pop();
+          const v = this.villagers.find((x) => x.id === vid);
+          if (!v) break;
+          v.garrisonKey = bestNeed.t.key;
+          bestNeed.t.occupants.push(v.id);
+          this.sendVillagerTo(v, bestNeed.t.q, bestNeed.t.r, bestNeed.t.key, 'garrison');
+        }
       }
     }
 
@@ -2499,13 +2566,28 @@ export class GuanSim {
         continue;
       }
 
-      // ACTIVE PIKEMAN INTERCEPT! Any Garrison worker not perched on a tower actively hunts raiders!
+      // ACTIVE GARRISON: Always claim an open frontline Watchtower FIRST before fighting on foot as a Pikeman!
       if (v.role === 'garrison') {
-        v.isPikeman = true;
         if (this.raiders.length > 0 && v.taskType !== 'garrison') {
+          if (!v.garrisonKey) {
+            v.towerCheckTimer = (v.towerCheckTimer || 0) - dt;
+            if (v.towerCheckTimer <= 0) {
+              v.towerCheckTimer = 0.85;
+              const openTower = this.findOpenWatchtower(v.q, v.r);
+              if (openTower) {
+                openTower.occupants.push(v.id);
+                v.garrisonKey = openTower.key;
+                v.isPikeman = false;
+                this.sendVillagerTo(v, openTower.q, openTower.r, openTower.key, 'garrison');
+                continue;
+              }
+            }
+          }
+          v.isPikeman = true;
           this.tickPikemanCombat(v, dt, speedMult);
           continue;
         }
+        v.isPikeman = v.taskType !== 'garrison';
       } else {
         v.isPikeman = false;
       }
@@ -3071,28 +3153,29 @@ export class GuanSim {
   findOpenWatchtower(q, r) {
     const threats = this.getThreatPoints();
     const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
+    const allTowers = [...this.tiles.values()].filter(
+      (t) => t.built && !t.destroyed && this.features.get(t.key)?.watchtower
+    );
+    const frontBounds = this.computeFrontlineTowerBounds(allTowers, threats);
     let best = null;
     let bestScore = Infinity;
 
-    for (const [k, t] of this.tiles.entries()) {
-      if (!t.built || t.destroyed) continue;
-      const f = this.features.get(k);
-      if (!f?.watchtower) continue;
+    for (const t of allTowers) {
+      const f = this.features.get(t.key);
       const cap = f.fortified ? 2 : 1;
       if (t.occupants.length >= cap) continue;
 
-      const isPrio = this.priorityTowers.has(k);
+      const isPrio = this.priorityTowers.has(t.key);
       const prioBonus = isPrio ? -1000 : 0;
       let score;
       if (threats.length > 0) {
-        const range = (f.fortified ? 7.2 : 5.8) * bowMult;
+        const range = (f.fortified ? 7.2 : 5.8) * bowMult * (f.beaconRelay ? 1.15 : 1.0);
+        if (!isPrio && !this.isTowerNearFront(t, range, frontBounds)) continue;
         const minThreatD = this.getTowerThreatDist(t, threats);
-        // During an attack/warning, NEVER send Garrison off to distant rear towers!
-        if (!isPrio && minThreatD > range + 8.5) continue;
-        score = prioBonus + minThreatD * 2.2 + t.occupants.length * 24 + hexDist(q, r, t.q, t.r) * 0.2;
+        score = prioBonus + minThreatD * 2.0 + t.occupants.length * 24 + hexDist(q, r, t.q, t.r) * 0.35;
       } else {
         // Calm period: fill priority towers first, else closest open tower
-        score = prioBonus + hexDist(q, r, t.q, t.r) + t.occupants.length * 6;
+        score = prioBonus + hexDist(q, r, t.q, t.r) + t.occupants.length * 8;
       }
 
       if (score < bestScore) {
