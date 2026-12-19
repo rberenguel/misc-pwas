@@ -550,8 +550,11 @@ function updateHud() {
   ui.resGrainCap.textContent = `/${grainCap}`;
   if (ui.pillGrain) {
     ui.pillGrain.classList.toggle('full', sim.grain >= grainCap);
+    ui.pillGrain.classList.toggle('low-rations', Boolean(sim.lowRations));
+    const rationRate = sim.getRationRatePerCycle();
+    const rationNote = rationRate > 0 ? ` · Army upkeep: −${rationRate.toFixed(1)}/20s` : '';
     const needGranary = spawnCost > grainCap ? ' · Build a Granary to store enough for next worker!' : '';
-    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} (Next worker: ${spawnCost} Grain${needGranary}) — Granaries (+6) & Hamlets (+2/+3)`;
+    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} (Next worker: ${spawnCost} Grain${needGranary})${rationNote}${sim.lowRations ? ' · LOW RATIONS (−30% power!)' : ''}`;
   }
 
   ui.resStone.textContent = sim.stone;
@@ -678,6 +681,22 @@ function updateHud() {
   if (buildSub) {
     buildSub.textContent = razedCount > 0 ? `Rebuild ${razedCount} razed!` : 'Stake & Rebuild';
     buildSub.style.color = razedCount > 0 ? '#a8261e' : '';
+  }
+
+  const garrisonSub = document.getElementById('sub-garrison');
+  if (garrisonSub) {
+    const rate = sim.getRationRatePerCycle();
+    if (sim.lowRations) {
+      garrisonSub.textContent = '⚠ LOW RATIONS (−30% pwr)';
+      garrisonSub.style.color = '#a8261e';
+    } else if (rate >= 0.5) {
+      const disp = Number.isInteger(rate) ? `${rate}` : rate.toFixed(1);
+      garrisonSub.textContent = `Towers & Pikes · −${disp}🌾/20s`;
+      garrisonSub.style.color = rate >= 3 ? '#8c5316' : '';
+    } else {
+      garrisonSub.textContent = 'Towers & Pikemen';
+      garrisonSub.style.color = '';
+    }
   }
 
   ui.btnRally.classList.toggle('hidden', sim.zenMode);

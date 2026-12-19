@@ -448,6 +448,7 @@ export function computeTileFeatures(tileMap) {
     let landAdj = 0;
     let ridgeAdj = 0;
     let roadAdj = 0;
+    let hamletAdj = 0;
     for (const n of hexNeighbors(tile.q, tile.r)) {
       const nt = tileMap.get(hexKey(n.q, n.r));
       if (!nt) continue;
@@ -456,6 +457,7 @@ export function computeTileFeatures(tileMap) {
         landAdj++;
         if (nt.biome === BIOME.RIDGE) ridgeAdj++;
         if (nt.biome === BIOME.ROAD) roadAdj++;
+        if (nt.biome === BIOME.HAMLET) hamletAdj++;
       }
     }
     if (tile.biome === BIOME.PASTURE && waterAdj > 0) f.irrigated = true;
@@ -464,8 +466,10 @@ export function computeTileFeatures(tileMap) {
     // Step 3 Emergent Buildings:
     // Scholar Pavilion (Shūyuàn): Hamlet nestled between mountain (Ridge) & water (Canal)!
     if (tile.biome === BIOME.HAMLET && waterAdj > 0 && ridgeAdj > 0) f.pavilion = true;
-    // Imperial Stable: Pasture linked to 2+ Roads (not already a Granary)
-    if (tile.biome === BIOME.PASTURE && !f.granary && roadAdj >= 2) f.stable = true;
+    // Imperial Stable: deliberate cavalry paddock — Pasture (non-Granary) touching 3+ Roads, or 2+ Roads & a Hamlet!
+    if (tile.biome === BIOME.PASTURE && !f.granary && (roadAdj >= 3 || (roadAdj >= 2 && hamletAdj >= 1))) {
+      f.stable = true;
+    }
   }
 
   // Beacon Relay Chain: Watchtowers within 6 hexes of another Watchtower link signals!

@@ -260,6 +260,9 @@ export class GuanSim {
     this.cinnabar = 0; // Backing counter for Tier 2 Iron (kept key name compatible with existing saves)
     this.starIron = 0; // Tier 3 Deep Frontier Star-Iron!
     this.extraLancerCap = 0;
+    this.rationTimer = 0;
+    this.rationCarry = 0;
+    this.lowRations = false;
     this.patchTokens = 0;
     this.patchMode = false;
     this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Iron Sight, 3 = Star-Iron Sight
@@ -481,18 +484,30 @@ export class GuanSim {
   }
 
   getMaxLancers() {
-    let cap = 3 + (this.extraLancerCap || 0);
-    // Step 3 Imperial Stables will also contribute here!
+    let stableCount = 0;
     for (const f of this.features.values()) {
-      if (f?.stable) cap += 1;
+      if (f?.stable) stableCount++;
     }
-    return Math.min(5, cap);
+    // Base 2 Lancers + up to 3 from deliberate Imperial Stables (= 5) + up to 2 from Celestial Forge (= 7 max!)
+    return 2 + Math.min(3, stableCount) + Math.min(2, this.extraLancerCap || 0);
   }
 
   getNextLancerJadeCost() {
     if (this.lancers.length >= this.getMaxLancers()) return null;
     const hasStable = [...this.features.values()].some((f) => f?.stable);
-    return Math.max(3, 4 + this.lancers.length * 2 - (hasStable ? 1 : 0));
+    const costs = [5, 9, 14, 20, 27, 35, 44];
+    const base = costs[Math.min(this.lancers.length, costs.length - 1)];
+    return Math.max(4, base - (hasStable ? 1 : 0));
+  }
+
+  getRationRatePerCycle() {
+    if (this.zenMode) return 0;
+    let garrisonCount = 0;
+    for (const v of this.villagers) {
+      if (v.role === 'garrison') garrisonCount++;
+    }
+    // 0.25 Grain per standing Garrison worker + 0.75 Grain per Imperial Lancer every 20s
+    return garrisonCount * 0.25 + this.lancers.length * 0.75;
   }
 
   invokeCelestialForge() {
@@ -518,7 +533,7 @@ export class GuanSim {
 
   summonJadeLancer() {
     const cost = this.getNextLancerJadeCost();
-    if (cost === null) return { ok: false, reason: 'Max 3 Imperial Lancers' };
+    if (cost === null) return { ok: false, reason: `Max ${this.getMaxLancers()} Imperial Lancers` };
     if (this.jade < cost) return { ok: false, reason: `Need ${cost} Jade` };
     this.jade -= cost;
 
@@ -1540,6 +1555,7 @@ export class GuanSim {
     this.time += dt;
 
     this.updateWaves(dt);
+    this.updateArmyRations(dt);
     this.updatePopulationGrowth();
     this.updateBoats(dt);
     this.updateVillagers(dt);
@@ -1555,6 +1571,63 @@ export class GuanSim {
     for (const t of this.tiles.values()) {
       if (t.flash > 0) t.flash = Math.max(0, t.flash - dt * 3);
       if (t.fireCooldown > 0) t.fireCooldown = Math.max(0, t.fireCooldown - dt);
+    }
+  }
+
+  /**
+   * Standing Army Grain Rations (Option 3A):
+   * Keeping a huge permanent Garrison & Cavalry force drains Grain every 20s,
+   * encouraging lean peacetime Harvesters/Builders/Scholars and using Call to Arms during raids!
+   */
+  updateArmyRations(dt) {
+    if (this.zenMode) {
+      this.lowRations = false;
+      return;
+    }
+    const rate = this.getRationRatePerCycle();
+    if (rate <= 0) {
+      this.lowRations = false;
+      this.rationTimer = 0;
+      return;
+    }
+
+    // Smooth recovery if player harvests enough Grain or stands down Garrison
+    if (this.lowRations && this.grain >= Math.max(2, Math.ceil(rate))) {
+      this.lowRations = false;
+    }
+
+    this.rationTimer += dt;
+    if (this.rationTimer < 20) return;
+    this.rationTimer -= 20;
+
+    this.rationCarry = (this.rationCarry || 0) + rate;
+    const due = Math.floor(this.rationCarry);
+    if (due <= 0) return;
+    this.rationCarry -= due;
+
+    const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
+    const home = hamlets[0] ? hexToWorld(hamlets[0].q, hamlets[0].r) : { x: 0, z: 0 };
+
+    if (this.grain >= due) {
+      this.grain -= due;
+      this.lowRations = false;
+      if (due >= 2) {
+        this.pushFx('callout', {
+          x: home.x,
+          z: home.z,
+          text: `−${due} Grain (Army Rations)`,
+          color: '#8c6522',
+        });
+      }
+    } else {
+      this.grain = 0;
+      this.lowRations = true;
+      this.pushFx('callout', {
+        x: home.x,
+        z: home.z,
+        text: '⚠ Low Army Rations! (−30% Power)',
+        color: '#a8261e',
+      });
     }
   }
 
@@ -1957,7 +2030,8 @@ export class GuanSim {
       if (v.attackCooldown <= 0) {
         v.attackCooldown = 0.90;
         const cinnMult = 1 + this.cinnabar * 0.08;
-        const dmg = Math.round((this.boons.bow ? 22 : 18) * (this.boons.reforgePikes ? 1.35 : 1.0) * cinnMult);
+        const rationMult = this.lowRations ? 0.70 : 1.0;
+        const dmg = Math.round((this.boons.bow ? 22 : 18) * (this.boons.reforgePikes ? 1.35 : 1.0) * cinnMult * rationMult);
         target.hp -= dmg;
         target.hurtFlash = 1;
         this.pushFx('hit', { x: target.x, z: target.z, color: 0xffe49c });
@@ -2058,7 +2132,8 @@ export class GuanSim {
       if (v.attackCooldown <= 0) {
         v.attackCooldown = 1.55;
         const cinnMult = 1 + this.cinnabar * 0.08;
-        const dmg = Math.round((this.boons.bow ? 13 : 10) * (this.boons.reforgePikes ? 1.3 : 1.0) * cinnMult);
+        const rationMult = this.lowRations ? 0.70 : 1.0;
+        const dmg = Math.round((this.boons.bow ? 13 : 10) * (this.boons.reforgePikes ? 1.3 : 1.0) * cinnMult * rationMult);
         this.arrows.push({
           fromPlayer: true,
           sx: v.x,
@@ -2326,7 +2401,7 @@ export class GuanSim {
         return;
       }
       v.workTimer += dt;
-      if (v.workTimer >= 5.2) {
+      if (v.workTimer >= 9.5) {
         v.carry = vein.kind;
         v.carryAmount = 1;
         v.state = 'idle';
@@ -2631,7 +2706,8 @@ export class GuanSim {
 
       if (target) {
         const dmg = Math.round((f.fortified ? 22 : 16) * (this.boons.bow ? 1.35 : 1.0) * cinnMult);
-        t.fireCooldown = (f.fortified ? 0.95 : 1.15) / Math.pow(archers, 0.72);
+        const rationSlow = this.lowRations ? 1.55 : 1.0;
+        t.fireCooldown = ((f.fortified ? 0.95 : 1.15) / Math.pow(archers, 0.72)) * rationSlow;
         this.arrows.push({
           fromPlayer: true,
           sx: wp.x,
@@ -2662,10 +2738,11 @@ export class GuanSim {
     const waveTier = Math.max(1, this.waveNumber);
     const cinnMult = 1 + this.cinnabar * 0.08;
     const pikeBonus = this.boons.reforgePikes ? 1.25 : 1.0;
+    const rationMult = this.lowRations ? 0.70 : 1.0;
     // Lancer power scales proportionally with wave so they support early waves without solo-wiping them,
     // while growing formidable enough to hunt Act III Siege Carts & War-Banners!
-    const chargeDmg = Math.round((26 + waveTier * 11) * cinnMult * pikeBonus);
-    const cleaveDmg = Math.round((10 + waveTier * 6) * cinnMult * pikeBonus);
+    const chargeDmg = Math.round((26 + waveTier * 11) * cinnMult * pikeBonus * rationMult);
+    const cleaveDmg = Math.round((10 + waveTier * 6) * cinnMult * pikeBonus * rationMult);
     const targetMaxHp = 135 + waveTier * 26 + (this.extraLancerCap || 0) * 40;
 
     const stepHorse = (l, dirX, dirZ, speed) => {
@@ -2736,7 +2813,8 @@ export class GuanSim {
         if (d > 1.2) {
           stepHorse(l, dx / d, dz / d, l.speed * 1.05);
         } else {
-          const healRate = stables.length > 0 ? 54 : 28;
+          const baseHeal = stables.length > 0 ? 54 : 28;
+          const healRate = baseHeal * (this.lowRations ? 0.5 : 1.0);
           l.hp = Math.min(l.maxHp, l.hp + healRate * dt);
           l.gallopPhase += dt * 2.5;
         }
@@ -3231,6 +3309,9 @@ export class GuanSim {
       cinnabar: this.cinnabar,
       starIron: this.starIron || 0,
       extraLancerCap: this.extraLancerCap || 0,
+      rationTimer: this.rationTimer || 0,
+      rationCarry: this.rationCarry || 0,
+      lowRations: Boolean(this.lowRations),
       patchTokens: this.patchTokens,
       patchMode: this.patchMode,
       veinSight: this.veinSight,
@@ -3315,6 +3396,9 @@ export class GuanSim {
     this.cinnabar = data.cinnabar ?? 0;
     this.starIron = data.starIron ?? 0;
     this.extraLancerCap = data.extraLancerCap ?? 0;
+    this.rationTimer = data.rationTimer ?? 0;
+    this.rationCarry = data.rationCarry ?? 0;
+    this.lowRations = Boolean(data.lowRations);
     this.patchTokens = data.patchTokens ?? 0;
     this.patchMode = Boolean(data.patchMode && this.patchTokens > 0);
     this.veinSight = data.veinSight ?? 0;

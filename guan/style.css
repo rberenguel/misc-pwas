@@ -287,6 +287,16 @@ html, body, #app {
   color: #8f4e0a;
 }
 
+.res-pill.low-rations {
+  border-color: var(--vermilion);
+  background: rgba(168, 38, 30, 0.16);
+  animation: pulse 1.2s infinite;
+}
+
+.res-pill.low-rations b {
+  color: var(--vermilion);
+}
+
 .dot {
   width: 8px;
   height: 8px;
