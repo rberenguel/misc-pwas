@@ -577,9 +577,13 @@ function updateHud() {
   if (ui.btnSummonLancer) {
     ui.btnSummonLancer.classList.toggle('hidden', !showJade);
     const lCost = sim.getNextLancerJadeCost();
-    ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/${sim.getMaxLancers()})`;
+    const maxL = sim.getMaxLancers();
+    const stCount = sim.getStableCount();
+    const forgeExtra = sim.extraLancerCap || 0;
+    ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/${maxL})`;
     ui.lancerBtnCost.textContent = lCost === null ? 'MAX' : `${lCost} Jade`;
     ui.btnSummonLancer.disabled = lCost === null || sim.jade < lCost;
+    ui.btnSummonLancer.title = `Imperial Jade Lancer (${sim.lancers.length}/${maxL} cap = 2 base + ${stCount} Stable${stCount === 1 ? '' : 's'}${forgeExtra ? ` + ${forgeExtra} Forge` : ''}) · Eats 0.75 Grain/20s`;
   }
   if (ui.btnLancerBanner) {
     const hasLancers = sim.lancers.length > 0;

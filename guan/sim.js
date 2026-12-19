@@ -483,20 +483,26 @@ export class GuanSim {
     return this.patchMode;
   }
 
-  getMaxLancers() {
+  getStableCount() {
     let stableCount = 0;
     for (const f of this.features.values()) {
       if (f?.stable) stableCount++;
     }
-    // Base 2 Lancers + up to 3 from deliberate Imperial Stables (= 5) + up to 2 from Celestial Forge (= 7 max!)
-    return 2 + Math.min(3, stableCount) + Math.min(2, this.extraLancerCap || 0);
+    return stableCount;
+  }
+
+  getMaxLancers() {
+    // Base 2 Lancers + 1 per deliberate Imperial Stable + 1 per Celestial Forge
+    // (bounded naturally by escalating Jade cost & ongoing Grain rations!)
+    return 2 + this.getStableCount() + (this.extraLancerCap || 0);
   }
 
   getNextLancerJadeCost() {
-    if (this.lancers.length >= this.getMaxLancers()) return null;
-    const hasStable = [...this.features.values()].some((f) => f?.stable);
-    const costs = [5, 9, 14, 20, 27, 35, 44];
-    const base = costs[Math.min(this.lancers.length, costs.length - 1)];
+    const n = this.lancers.length;
+    if (n >= this.getMaxLancers()) return null;
+    const hasStable = this.getStableCount() > 0;
+    // Escalating cost: 5, 9, 14, 20, 27, 35, 44, 54... (−1 Jade with a Stable)
+    const base = 5 + n * 4 + Math.floor((n * (n - 1)) / 2);
     return Math.max(4, base - (hasStable ? 1 : 0));
   }
 
@@ -522,7 +528,7 @@ export class GuanSim {
   invokeCelestialForge() {
     if (this.starIron < 3) return { ok: false, reason: 'Need 3 Star-Iron' };
     this.starIron -= 3;
-    this.extraLancerCap = Math.min(2, (this.extraLancerCap || 0) + 1);
+    this.extraLancerCap = (this.extraLancerCap || 0) + 1;
     this.patchTokens += 2;
     for (const v of this.villagers) v.hp = v.maxHp;
     for (const l of this.lancers) {
