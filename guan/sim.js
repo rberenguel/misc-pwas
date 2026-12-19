@@ -1259,7 +1259,8 @@ export class GuanSim {
     const main = SECTOR_NAMES[idx] || SECTOR_NAMES[0];
     const effectiveWave = this.waveActive ? this.waveNumber : this.waveNumber + 1;
     const act = this.getFrontierAct().act;
-    const tripleFront = act >= 3 && (effectiveWave >= 10 || this.tiles.size >= 90);
+    // Never hit the player with multiple simultaneous fronts during the early waves!
+    const tripleFront = act >= 3 && effectiveWave >= 10 && this.tiles.size >= 85;
     if (tripleFront) {
       return [
         main,
@@ -1267,7 +1268,7 @@ export class GuanSim {
         SECTOR_NAMES[(idx + 4) % SECTOR_NAMES.length],
       ];
     }
-    const dualFront = act >= 2 || (this.mode === 'fast' && effectiveWave >= 4);
+    const dualFront = effectiveWave >= 4 && (act >= 2 || this.mode === 'fast');
     if (dualFront) {
       const alt = SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length];
       return [main, alt];
