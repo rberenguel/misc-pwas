@@ -291,15 +291,17 @@ export function paintWraithHorseman(ctx, ox, oy, scale, {
   heading = 0,
   phase = 0,
   speed = 1.0,
-  variant = 'skirmisher', // 'skirmisher' | 'lancer'
+  variant = 'skirmisher', // 'skirmisher' | 'lancer' | 'banner' | 'mist'
   looseness = 0.20,
   time = 0,
   seed = 101,
   hpFrac = 1.0,
 } = {}) {
   const isHeavy = variant === 'lancer';
+  const isBanner = variant === 'banner';
+  const isMist = variant === 'mist';
   // True game-proportional rig scale (about half the original oversized draft)
-  const rigScale = scale * (isHeavy ? 0.62 : 0.54);
+  const rigScale = scale * (isHeavy || isBanner ? 0.63 : isMist ? 0.58 : 0.54);
   const s = rigScale / 44;
   const p = ((phase % 1) + 1) % 1;
   const gRad = p * Math.PI * 2;
@@ -344,6 +346,38 @@ export function paintWraithHorseman(ctx, ox, oy, scale, {
   );
   ctx.fill();
   ctx.restore();
+
+  // Subtle tactical aura ring for War-Banner (+20% horde aura) and Mist-Weaver (arrow shroud)
+  if (isBanner) {
+    const pulse = 0.88 + Math.sin(time * 4.2 + seed) * 0.12;
+    ctx.save();
+    ctx.strokeStyle = `rgba(182, 34, 24, ${(0.30 * pulse).toFixed(3)})`;
+    ctx.lineWidth = 1.5 * s;
+    ctx.setLineDash([5 * s, 4 * s]);
+    ctx.beginPath();
+    ctx.ellipse(groundC.x, groundC.y + 1.5 * s, scale * 1.45, scale * 1.45 * ISO_Y_SQUASH, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (isMist) {
+    const pulse = 0.85 + Math.sin(time * 2.8 + seed) * 0.15;
+    ctx.save();
+    const grad = ctx.createRadialGradient(
+      groundC.x, groundC.y, scale * 0.18,
+      groundC.x, groundC.y, scale * 1.65
+    );
+    grad.addColorStop(0, `rgba(116, 146, 166, ${(0.24 * pulse).toFixed(3)})`);
+    grad.addColorStop(0.65, `rgba(156, 178, 192, ${(0.14 * pulse).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(156, 178, 192, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.ellipse(groundC.x, groundC.y + 1.5 * s, scale * 1.65, scale * 1.65 * ISO_Y_SQUASH, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(104, 138, 158, ${(0.34 * pulse).toFixed(3)})`;
+    ctx.lineWidth = 1.2 * s;
+    ctx.setLineDash([4 * s, 5 * s]);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 2. Compute all 4 articulated equine legs using the EXACT same body pitch/heave at the sockets!
   const legSpecs = [
@@ -637,21 +671,118 @@ export function paintWraithHorseman(ctx, ox, oy, scale, {
     seed: seed + 86,
   });
 
-  // Glowing vermilion wraith eye-slit peering from inside the dark hood!
+  // Glowing vermilion (or ghostly pale-indigo for Mist-Weaver) wraith eye-slit peering from inside the dark hood!
   const cowlEye = P(0.21, 0.98 + riderBob, 0);
   ctx.save();
-  ctx.fillStyle = '#d6281c';
+  ctx.fillStyle = isMist ? '#5ea4c8' : '#d6281c';
   ctx.beginPath();
   ctx.arc(cowlEye.x, cowlEye.y, 1.75 * s, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = '#ff9860';
+  ctx.fillStyle = isMist ? '#dcf6ff' : '#ff9860';
   ctx.beginPath();
   ctx.arc(cowlEye.x, cowlEye.y, 0.75 * s, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // 8. Variant Weaponry: Steppe Horse-Bow (Skirmisher) vs. Crowned Crimson-Pennant Lance (Lancer)
-  if (isHeavy) {
+  // 8. Variant Weaponry: Banner Standard | Mist Censer | Crowned Lance | Composite Horse-Bow
+  if (isBanner) {
+    // Tall lacquered steppe war-standard pole rising high above the rider
+    const poleBase = P(0.06, 0.56 + riderBob, 0.16);
+    const poleMid = P(0.08, 1.28 + riderBob, 0.16);
+    const poleTop = P(0.10, 2.02 + riderBob, 0.16);
+    paintBrushStroke(ctx, [poleBase, poleMid, poleTop], {
+      width: 2.2 * s,
+      color: 'rgba(22, 16, 16, 0.96)',
+      taperStart: 0.9,
+      taperEnd: 0.35,
+      looseness: looseness * 0.25,
+      seed: seed + 91,
+    });
+    // Cross-bar & twin yak-tail horsehair tassels at the finial
+    const barL = P(0.04, 1.92 + riderBob, 0.04);
+    const barR = P(0.14, 1.92 + riderBob, 0.28);
+    paintBrushStroke(ctx, [barL, barR], {
+      width: 1.7 * s,
+      color: 'rgba(28, 22, 20, 0.95)',
+      taperStart: 0.6,
+      taperEnd: 0.6,
+      looseness: 0.1,
+      seed: seed + 92,
+    });
+    // Wide billowing vermilion-and-charcoal war-banner streaming behind
+    for (let bi = 0; bi < 3; bi++) {
+      const yOff = bi * 0.15;
+      const bPts = [];
+      for (let i = 0; i <= 5; i++) {
+        const u = i / 5;
+        bPts.push(P(
+          0.10 - u * 0.76,
+          1.88 - yOff - u * 0.12 + Math.sin(time * 9.5 - u * 4.8 + bi * 0.7 + seed) * 0.08 * u + riderBob,
+          0.16 + Math.cos(time * 7.2 - u * 3.5 + bi) * 0.06 * u
+        ));
+      }
+      paintBrushStroke(ctx, bPts, {
+        width: (bi === 1 ? 5.6 : 3.8) * s,
+        color: bi === 1 ? 'rgba(182, 30, 22, 0.92)' : 'rgba(148, 22, 18, 0.80)',
+        taperStart: 0.95,
+        taperEnd: 0.12,
+        looseness: looseness + 0.18,
+        seed: seed + 93 + bi,
+      });
+    }
+    // Gold war-ring finial atop the banner pole
+    ctx.save();
+    ctx.strokeStyle = '#d49a24';
+    ctx.lineWidth = 1.4 * s;
+    ctx.beginPath();
+    ctx.arc(poleTop.x, poleTop.y - 1.5 * s, 2.5 * s, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (isMist) {
+    // Gnarled shamanic censer staff emitting pale indigo ink-mist coils
+    const staffBot = P(0.08, 0.56 + riderBob, 0.16);
+    const staffTop = P(0.24, 1.48 + riderBob, 0.18);
+    paintBrushStroke(ctx, [staffBot, staffTop], {
+      width: 1.9 * s,
+      color: 'rgba(32, 40, 48, 0.92)',
+      taperStart: 0.8,
+      taperEnd: 0.45,
+      looseness: looseness * 0.4,
+      seed: seed + 91,
+    });
+    // Hanging iron incense censer glowing with misty teal embers
+    const censerPt = P(0.28, 1.38 + riderBob + Math.sin(time * 4 + seed) * 0.03, 0.20);
+    ctx.save();
+    ctx.fillStyle = '#38586e';
+    ctx.beginPath();
+    ctx.arc(censerPt.x, censerPt.y, 2.6 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#9fe2f5';
+    ctx.beginPath();
+    ctx.arc(censerPt.x, censerPt.y, 1.2 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // Swirling sumi-e mist ribbons rising from the censer
+    for (let mi = 0; mi < 2; mi++) {
+      const mPts = [];
+      for (let i = 0; i <= 5; i++) {
+        const u = i / 5;
+        mPts.push(P(
+          0.26 - u * 0.55,
+          1.40 + u * 0.34 + Math.sin(time * 5.0 - u * 4.2 + mi * 2.1 + seed) * 0.09 + riderBob,
+          0.18 + Math.cos(time * 4.4 - u * 3.6 + mi) * 0.12
+        ));
+      }
+      paintBrushStroke(ctx, mPts, {
+        width: (mi === 0 ? 4.4 : 3.2) * s,
+        color: mi === 0 ? 'rgba(136, 172, 192, 0.54)' : 'rgba(186, 210, 224, 0.42)',
+        taperStart: 0.4,
+        taperEnd: 0.05,
+        looseness: looseness + 0.3,
+        seed: seed + 95 + mi,
+      });
+    }
+  } else if (isHeavy) {
     // Jagged iron Nazgûl-like crown spikes above the hood
     for (let k = -1; k <= 1; k++) {
       const cb = P(0.15 + k * 0.03, 1.07 + riderBob, k * 0.04);
@@ -729,6 +860,225 @@ export function paintWraithHorseman(ctx, ox, oy, scale, {
     ctx.fillRect(bx, by, barW, 2.5 * s);
     ctx.fillStyle = '#b8241c';
     ctx.fillRect(bx, by, barW * Math.max(0, hpFrac), 2.5 * s);
+    ctx.restore();
+  }
+}
+
+/**
+ * Paint an Act III Spectral Siege Cart (traction trebuchet / Huíhuí Pào timber engine)
+ * creeping across the wasteland on iron-rimmed ink wheels, with a swinging throwing arm
+ * that snaps forward to hurl burning charcoal boulders at distant Watchtowers.
+ */
+export function paintSpectralSiegeCart(ctx, ox, oy, scale, {
+  heading = 0,
+  phase = 0,
+  firing = 0, // 0..1 recoil/throw animation when launching a boulder
+  looseness = 0.20,
+  time = 0,
+  seed = 404,
+  hpFrac = 1.0,
+} = {}) {
+  const rigScale = scale * 0.76;
+  const s = rigScale / 44;
+  const P = (lx, ly, lz) => projectRigPoint(lx, ly, lz, heading, ox, oy, rigScale);
+
+  // 1. Heavy rectangular ink ground shadow beneath the timber chassis
+  const groundC = P(0, 0, 0);
+  const sAng = Math.atan2(Math.sin(heading) * ISO_Y_SQUASH, Math.cos(heading));
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.fillStyle = 'rgba(28, 22, 22, 0.26)';
+  ctx.beginPath();
+  ctx.ellipse(groundC.x, groundC.y + 2 * s, rigScale * 0.64, rigScale * 0.34, sAng, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Helper for spoked ink wheels at local chassis corners
+  const wheelRot = phase * Math.PI * 2;
+  const drawWheel = (lx, lz, wSeed) => {
+    const c = P(lx, 0.20, lz);
+    const r = 7.4 * s;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(20, 16, 16, 0.95)';
+    ctx.lineWidth = 2.4 * s;
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, r, r * 0.78, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(64, 48, 38, 0.85)';
+    ctx.lineWidth = 1.2 * s;
+    for (let k = 0; k < 4; k++) {
+      const a = wheelRot + (k * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(c.x - Math.cos(a) * r * 0.9, c.y - Math.sin(a) * r * 0.7);
+      ctx.lineTo(c.x + Math.cos(a) * r * 0.9, c.y + Math.sin(a) * r * 0.7);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#a8261a';
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, 1.8 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Sort wheels by isometric depth so far wheels draw behind the timber frame
+  const wheelSpecs = [
+    { lx: -0.34, lz: -0.30, id: 1 },
+    { lx: 0.34, lz: -0.30, id: 2 },
+    { lx: -0.34, lz: 0.30, id: 3 },
+    { lx: 0.34, lz: 0.30, id: 4 },
+  ].map((w) => ({ ...w, depth: P(w.lx, 0.20, w.lz).depth })).sort((a, b) => a.depth - b.depth);
+
+  // Far-side wheels
+  for (const w of wheelSpecs.slice(0, 2)) drawWheel(w.lx, w.lz, seed + w.id);
+
+  // 2. Heavy dark-charred timber deck & crossbeams
+  const fl = P(0.46, 0.24, -0.26);
+  const fr = P(0.46, 0.24, 0.26);
+  const br = P(-0.46, 0.24, 0.26);
+  const bl = P(-0.46, 0.24, -0.26);
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(38, 30, 26, 0.92)';
+  ctx.beginPath();
+  ctx.moveTo(fl.x, fl.y);
+  ctx.lineTo(fr.x, fr.y);
+  ctx.lineTo(br.x, br.y);
+  ctx.lineTo(bl.x, bl.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  paintBrushStroke(ctx, [fl, fr, br, bl, fl], {
+    width: 2.6 * s,
+    color: 'rgba(18, 14, 14, 0.96)',
+    taperStart: 0.85,
+    taperEnd: 0.85,
+    looseness: looseness * 0.35,
+    seed: seed + 10,
+  });
+
+  // 3. Tall A-frame timber trestle supporting the trebuchet axle
+  const axleL = P(0.04, 0.96, -0.18);
+  const axleR = P(0.04, 0.96, 0.18);
+  const axleC = P(0.04, 0.96, 0);
+
+  // Far A-frame struts
+  paintBrushStroke(ctx, [P(-0.34, 0.26, -0.24), axleL, P(0.36, 0.26, -0.24)], {
+    width: 3.1 * s,
+    color: 'rgba(26, 20, 18, 0.94)',
+    taperStart: 0.9,
+    taperEnd: 0.9,
+    looseness: looseness * 0.3,
+    seed: seed + 14,
+  });
+
+  // 4. Pivoting traction-trebuchet throwing arm (cocks back at rest, snaps high forward on firing)
+  const throwSnap = firing > 0 ? Math.sin(Math.min(1, firing) * Math.PI) : 0;
+  // Arm angle: resting cocked back (~-0.38 rad), snapping forward/upward (+1.35 rad)
+  const armAngle = -0.35 + throwSnap * 1.55 + Math.sin(time * 2.4 + seed) * 0.04;
+  const armBackLen = 0.88;
+  const armFrontLen = 0.44;
+  const armTail = P(
+    0.04 - Math.cos(armAngle) * armBackLen,
+    0.96 + Math.sin(armAngle) * armBackLen,
+    0
+  );
+  const armTip = P(
+    0.04 + Math.cos(armAngle) * armFrontLen,
+    0.96 - Math.sin(armAngle) * armFrontLen,
+    0
+  );
+
+  // Hanging traction ropes on the short pulling end (Chinese Huíhuí / Xūanfēng Pào silhouette!)
+  for (let ri = -1; ri <= 1; ri++) {
+    const ropeEnd = P(
+      0.04 + Math.cos(armAngle) * armFrontLen - 0.08 + ri * 0.08,
+      0.34,
+      ri * 0.08
+    );
+    paintBrushStroke(ctx, [armTip, ropeEnd], {
+      width: 1.2 * s,
+      color: 'rgba(72, 60, 48, 0.78)',
+      taperStart: 0.8,
+      taperEnd: 0.4,
+      looseness: 0.2,
+      seed: seed + 20 + ri,
+    });
+  }
+
+  // Main long throwing beam
+  paintBrushStroke(ctx, [armTail, axleC, armTip], {
+    width: 3.6 * s,
+    color: 'rgba(20, 15, 14, 0.98)',
+    taperStart: 0.55,
+    taperEnd: 0.95,
+    looseness: looseness * 0.25,
+    seed: seed + 24,
+  });
+
+  // Glowing burning charcoal boulder cradled in the sling when cocked!
+  if (throwSnap < 0.45) {
+    ctx.save();
+    ctx.fillStyle = '#241a18';
+    ctx.beginPath();
+    ctx.arc(armTail.x, armTail.y, 4.2 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#e0421e';
+    ctx.beginPath();
+    ctx.arc(armTail.x, armTail.y - 0.8 * s, 2.2 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Near A-frame struts & horizontal axle beam
+  paintBrushStroke(ctx, [P(-0.34, 0.26, 0.24), axleR, P(0.36, 0.26, 0.24)], {
+    width: 3.3 * s,
+    color: 'rgba(22, 16, 15, 0.96)',
+    taperStart: 0.9,
+    taperEnd: 0.9,
+    looseness: looseness * 0.3,
+    seed: seed + 28,
+  });
+  paintBrushStroke(ctx, [axleL, axleR], {
+    width: 2.8 * s,
+    color: 'rgba(130, 32, 22, 0.90)',
+    taperStart: 0.8,
+    taperEnd: 0.8,
+    looseness: 0.1,
+    seed: seed + 29,
+  });
+
+  // Ghostly hooded ink crew silhouette hunched by the traction ropes
+  const crewBase = P(0.24, 0.28, 0.08);
+  const crewHead = P(0.26, 0.64, 0.08);
+  paintBrushStroke(ctx, [crewBase, crewHead], {
+    width: 4.5 * s,
+    color: 'rgba(18, 15, 20, 0.88)',
+    taperStart: 0.95,
+    taperEnd: 0.35,
+    looseness: 0.25,
+    seed: seed + 32,
+  });
+  ctx.save();
+  ctx.fillStyle = '#d6281c';
+  ctx.beginPath();
+  ctx.arc(crewHead.x + 0.8 * s, crewHead.y + 1.0 * s, 1.3 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Near-side wheels in front of the chassis
+  for (const w of wheelSpecs.slice(2)) drawWheel(w.lx, w.lz, seed + w.id);
+
+  // Wounded vermilion HP bar
+  if (hpFrac < 0.99) {
+    const barW = 28 * s;
+    const bx = ox - barW * 0.5;
+    const by = oy - rigScale * 1.48;
+    ctx.save();
+    ctx.fillStyle = 'rgba(32, 26, 22, 0.32)';
+    ctx.fillRect(bx, by, barW, 3.0 * s);
+    ctx.fillStyle = '#b8241c';
+    ctx.fillRect(bx, by, barW * Math.max(0, hpFrac), 3.0 * s);
     ctx.restore();
   }
 }

@@ -35,6 +35,7 @@ import {
   paintInkSampan,
   paintInkVillager,
   paintRallyPennant,
+  paintSpectralSiegeCart,
   paintVillagerDeath,
   paintWraithDeath,
   paintWraithHorseman,
@@ -666,12 +667,12 @@ export class GuanScene {
     ctx.restore();
   }
 
-  // --- PROJECTILE ARROWS ---
+  // --- PROJECTILE ARROWS & SIEGE BOULDERS ---
   paintArrows(ctx, sim, cx, cy, scale) {
     const s = scale / 44;
     for (const a of sim.arrows) {
       const t = a.t;
-      const arcH = a.fromPlayer ? 1.75 : 0.85;
+      const arcH = a.isBoulder ? 3.2 : a.fromPlayer ? 1.75 : 0.85;
       const wx = a.sx + (a.tx - a.sx) * t;
       const wz = a.sz + (a.tz - a.sz) * t;
       const wy = a.sy + (0.25 - a.sy) * t + Math.sin(t * Math.PI) * arcH;
@@ -685,19 +686,39 @@ export class GuanScene {
       const tail = worldToIso(pwx, pwz, pwy, scale);
 
       ctx.save();
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = a.fromPlayer ? 'rgba(42, 30, 18, 0.90)' : 'rgba(176, 30, 24, 0.92)';
-      ctx.lineWidth = (a.fromPlayer ? 1.8 : 2.1) * s;
-      ctx.beginPath();
-      ctx.moveTo(cx + tail.x, cy + tail.y);
-      ctx.lineTo(cx + head.x, cy + head.y);
-      ctx.stroke();
+      if (a.isBoulder) {
+        // High-arcing burning charcoal siege boulder with smoky ink tail!
+        ctx.strokeStyle = 'rgba(42, 34, 30, 0.36)';
+        ctx.lineWidth = 3.2 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(cx + tail.x, cy + tail.y);
+        ctx.lineTo(cx + head.x, cy + head.y);
+        ctx.stroke();
 
-      // Tiny gold/crimson arrowhead glint
-      ctx.fillStyle = a.fromPlayer ? '#d49a1e' : '#df2e22';
-      ctx.beginPath();
-      ctx.arc(cx + head.x, cy + head.y, 1.8 * s, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = '#241c1a';
+        ctx.beginPath();
+        ctx.arc(cx + head.x, cy + head.y, 4.0 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#e0421e';
+        ctx.beginPath();
+        ctx.arc(cx + head.x, cy + head.y - 0.8 * s, 2.0 * s, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = a.fromPlayer ? 'rgba(42, 30, 18, 0.90)' : 'rgba(176, 30, 24, 0.92)';
+        ctx.lineWidth = (a.fromPlayer ? 1.8 : 2.1) * s;
+        ctx.beginPath();
+        ctx.moveTo(cx + tail.x, cy + tail.y);
+        ctx.lineTo(cx + head.x, cy + head.y);
+        ctx.stroke();
+
+        // Tiny gold/crimson arrowhead glint
+        ctx.fillStyle = a.fromPlayer ? '#d49a1e' : '#df2e22';
+        ctx.beginPath();
+        ctx.arc(cx + head.x, cy + head.y, 1.8 * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
   }
@@ -1257,23 +1278,38 @@ export class GuanScene {
       });
     }
 
-    // Galloping Spectral Wraith Horsemen
+    // Galloping Spectral Wraith Horsemen, War-Banners, Mist-Weavers & Spectral Siege Carts
     for (const r of sim.raiders) {
       drawables.push({
         z: r.z + 0.14,
         draw: () => {
           const iso = worldToIso(r.x, r.z, 0, scale);
           const heading = Math.atan2(r.vz || 0, r.vx || 1);
-          paintWraithHorseman(ctx, cx + iso.x, cy + iso.y, scale, {
-            heading,
-            phase: ((r.gallopPhase || 0) / (Math.PI * 2)) % 1,
-            speed: 1.0,
-            variant: r.kind === 'lancer' ? 'lancer' : 'skirmisher',
-            looseness: this.looseness + 0.05,
-            time: this.animClock,
-            seed: r.id * 59 + 13,
-            hpFrac: Math.max(0, r.hp / r.maxHp),
-          });
+          if (r.kind === 'siege') {
+            paintSpectralSiegeCart(ctx, cx + iso.x, cy + iso.y, scale, {
+              heading,
+              phase: ((r.gallopPhase || 0) / (Math.PI * 2)) % 1,
+              firing: r.fireAnim || 0,
+              looseness: this.looseness + 0.04,
+              time: this.animClock,
+              seed: r.id * 59 + 13,
+              hpFrac: Math.max(0, r.hp / r.maxHp),
+            });
+          } else {
+            const variant = r.kind === 'lancer' || r.kind === 'banner' || r.kind === 'mist'
+              ? r.kind
+              : 'skirmisher';
+            paintWraithHorseman(ctx, cx + iso.x, cy + iso.y, scale, {
+              heading,
+              phase: ((r.gallopPhase || 0) / (Math.PI * 2)) % 1,
+              speed: 1.0,
+              variant,
+              looseness: this.looseness + 0.05,
+              time: this.animClock,
+              seed: r.id * 59 + 13,
+              hpFrac: Math.max(0, r.hp / r.maxHp),
+            });
+          }
         },
       });
     }

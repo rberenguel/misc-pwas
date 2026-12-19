@@ -1727,20 +1727,45 @@ export class GuanSim {
     const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
 
     const total = baseCount + lancerCount;
-    for (let i = 0; i < total; i++) {
+    // Act II introduces War-Banner Riders; Act III adds Mist-Weavers & long-range Spectral Siege Carts!
+    const bannerCount = act >= 2 ? 1 + (act >= 3 && this.waveNumber >= 7 ? 1 : 0) : 0;
+    const mistCount = act >= 3 ? 1 : 0;
+    const siegeCount = act >= 3 ? 1 + (this.waveNumber >= 10 ? 1 : 0) : 0;
+    const grandTotal = total + bannerCount + mistCount + siegeCount;
+
+    for (let i = 0; i < grandTotal; i++) {
       const sector = sectors[i % sectors.length];
-      const isLancer = i >= baseCount;
+      let kind = 'archer';
+      if (i >= total + bannerCount + mistCount) kind = 'siege';
+      else if (i >= total + bannerCount) kind = 'mist';
+      else if (i >= total) kind = 'banner';
+      else if (i >= baseCount) kind = 'lancer';
+
       const spread = (Math.random() - 0.5) * 0.65;
       const angle = sector.angle + spread;
-      const dist = spawnBaseDist + Math.random() * 4.5;
+      const dist = spawnBaseDist + Math.random() * 4.5 + (kind === 'siege' ? 2.0 : 0);
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       const h = worldToHex(x, z);
-      const hpVal = Math.round((isLancer ? 110 + effectiveTier * 11 : 56 + effectiveTier * 7) * depthMult * bellDebuff);
+
+      let baseHp = 56 + effectiveTier * 7;
+      let spd = 1.95;
+      let dmg = 14;
+      let rng = 1.65;
+      if (kind === 'lancer') {
+        baseHp = 110 + effectiveTier * 11; spd = 1.55; dmg = 22; rng = 1.4;
+      } else if (kind === 'banner') {
+        baseHp = 125 + effectiveTier * 10; spd = 1.65; dmg = 16; rng = 1.6;
+      } else if (kind === 'mist') {
+        baseHp = 95 + effectiveTier * 9; spd = 1.75; dmg = 12; rng = 1.8;
+      } else if (kind === 'siege') {
+        baseHp = 210 + effectiveTier * 15; spd = 0.78; dmg = 34; rng = 7.8;
+      }
+      const hpVal = Math.round(baseHp * depthMult * bellDebuff);
 
       this.raiders.push({
         id: this.nextEntityId++,
-        kind: isLancer ? 'lancer' : 'archer',
+        kind,
         x,
         z,
         vx: -Math.cos(angle),
@@ -1749,18 +1774,19 @@ export class GuanSim {
         r: h.r,
         hp: hpVal,
         maxHp: hpVal,
-        speed: isLancer ? 1.55 : 1.95,
-        damage: Math.round((isLancer ? 22 : 14) * depthMult),
-        range: isLancer ? 1.4 : 1.65,
+        speed: spd,
+        damage: Math.round(dmg * depthMult),
+        range: rng,
         attackCooldown: 0.35 + Math.random() * 0.4,
         hurtFlash: 0,
         gallopPhase: Math.random() * Math.PI * 2,
         dustTimer: 0,
+        fireAnim: 0,
       });
     }
 
     this.redeployGarrisonToFrontline();
-    this.emit('wave_start', { wave: this.waveNumber, count: total, sector: this.nextSector });
+    this.emit('wave_start', { wave: this.waveNumber, count: grandTotal, sector: this.nextSector });
   }
 
   updateVillagers(dt) {
@@ -2715,7 +2741,7 @@ export class GuanSim {
         continue;
       }
 
-      // 3. Active Raiders -> Pick priority target (Banner flank first, else split across weakest/closest raiders!)
+      // 3. Active Raiders -> Pick priority target (Banner flank first, else snipe Siege Carts/Banners/Mist-Weavers!)
       if (this.raiders.length > 0) {
         let target = null;
         let bestScore = Infinity;
@@ -2724,9 +2750,11 @@ export class GuanSim {
           const bannerTerm = this.lancerBanner
             ? Math.hypot(r.x - this.lancerBanner.x, r.z - this.lancerBanner.z) * 2.2
             : 0;
+          // Jade Lancers instinctively hunt high-value support threats (Siege Carts, War-Banners, Mist-Weavers)!
+          const priorityBonus = r.kind === 'siege' ? -7.5 : (r.kind === 'banner' || r.kind === 'mist') ? -4.5 : 0;
           // Spread multiple Lancers across different riders / opposite fronts
           const takenPenalty = this.lancers.some((o) => o !== l && o.targetRaiderId === r.id) ? 6.5 : 0;
-          const sc = distMe + bannerTerm + takenPenalty;
+          const sc = distMe + bannerTerm + priorityBonus + takenPenalty;
           if (sc < bestScore) {
             bestScore = sc;
             target = r;
@@ -2833,7 +2861,13 @@ export class GuanSim {
       const r = this.raiders[i];
       if (r.hurtFlash > 0) r.hurtFlash = Math.max(0, r.hurtFlash - dt * 4);
       if (r.attackCooldown > 0) r.attackCooldown = Math.max(0, r.attackCooldown - dt);
-      r.gallopPhase += dt * 11.5;
+      if (r.fireAnim > 0) r.fireAnim = Math.max(0, r.fireAnim - dt * 2.2);
+      r.gallopPhase += dt * (r.kind === 'siege' ? 3.8 : 11.5);
+
+      // War-Banner Rider rally aura (+20% speed & +20% damage to nearby wraiths!)
+      const hasBannerAura = this.raiders.some(
+        (b) => b.kind === 'banner' && Math.hypot(b.x - r.x, b.z - r.z) <= 4.5
+      );
 
       const h = worldToHex(r.x, r.z);
       r.q = h.q;
@@ -2861,17 +2895,20 @@ export class GuanSim {
         r.vz /= vl;
 
         if (r.attackCooldown <= 0) {
-          r.attackCooldown = r.kind === 'lancer' ? 1.10 : 1.40;
+          r.attackCooldown = r.kind === 'siege' ? 3.5 : r.kind === 'lancer' ? 1.10 : 1.40;
+          if (r.kind === 'siege') r.fireAnim = 1.0;
+          const dmgOut = Math.round(r.damage * (hasBannerAura ? 1.2 : 1.0));
           this.arrows.push({
             fromPlayer: false,
+            isBoulder: r.kind === 'siege',
             sx: r.x,
-            sy: 0.55,
+            sy: r.kind === 'siege' ? 0.85 : 0.55,
             sz: r.z,
             tx: attackTarget.x,
             tz: attackTarget.z,
             t: 0,
-            duration: 0.26,
-            damage: r.damage,
+            duration: r.kind === 'siege' ? 0.85 : 0.26,
+            damage: dmgOut,
             targetType: attackTarget.type,
             targetKey: attackTarget.key,
             targetId: attackTarget.id,
@@ -2932,7 +2969,7 @@ export class GuanSim {
       moveX /= ml;
       moveZ /= ml;
 
-      let speed = r.speed;
+      let speed = r.speed * (hasBannerAura ? 1.20 : 1.0);
       if (curTile && curTile.built && !curTile.destroyed && curTile.biome === BIOME.RIDGE) speed *= 0.22;
       else if (curTile && curTile.built && !curTile.destroyed && curTile.biome === BIOME.ROAD) speed *= 1.15;
 
@@ -2978,6 +3015,27 @@ export class GuanSim {
   }
 
   findRaiderAttackTarget(r) {
+    // Spectral Siege Carts specifically bombard Watchtowers & Hamlets from long range (7.8 units)!
+    if (r.kind === 'siege') {
+      let bestFort = null;
+      let bestScore = Infinity;
+      for (const [k, t] of this.tiles.entries()) {
+        if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+        const wp = hexToWorld(t.q, t.r);
+        const d = Math.hypot(wp.x - r.x, wp.z - r.z);
+        if (d <= r.range) {
+          const f = this.features.get(k);
+          const prio = f?.watchtower ? -4.0 : t.biome === BIOME.HAMLET ? -2.0 : 1.0;
+          const sc = d + prio;
+          if (sc < bestScore) {
+            bestScore = sc;
+            bestFort = { type: 'tile', key: t.key, x: wp.x, z: wp.z };
+          }
+        }
+      }
+      return bestFort;
+    }
+
     // 1. Prioritize engaging nearby Imperial Lancers, Pikemen, or non-garrisoned villagers
     let bestUnit = null;
     let bestVD = r.range + 0.35;
@@ -3044,7 +3102,12 @@ export class GuanSim {
         hit = this.raiders.find((r) => Math.hypot(r.x - a.tx, r.z - a.tz) < 1.3);
       }
       if (hit) {
-        hit.hp -= a.damage;
+        // Mist-Weaver shroud: enemy wraiths within 3.6 units of a Mist-Weaver take -35% arrow damage!
+        const shrouded = this.raiders.some(
+          (m) => m.kind === 'mist' && Math.hypot(m.x - hit.x, m.z - hit.z) <= 3.6
+        );
+        const finalDmg = Math.max(1, Math.round(a.damage * (shrouded ? 0.65 : 1.0)));
+        hit.hp -= finalDmg;
         hit.hurtFlash = 1;
         this.pushFx('hit', { x: hit.x, z: hit.z, color: 0xf6d365 });
         if (hit.hp <= 0) {
