@@ -1405,7 +1405,10 @@ export class GuanSim {
           const h = worldToHex(p.x, p.z);
           const t = this.tiles.get(hexKey(h.q, h.r));
           if (t && t.built && !t.destroyed && t.biome !== BIOME.WATER) {
-            if (!landingTiles.some((x) => x.key === t.key)) landingTiles.push(t);
+            // Pick the strongest defensive hex (Great Wall / Ridge / Hamlet) near the landing zone
+            // instead of marching Pikemen out onto expendable flat Pastures/Roads in front of the wall!
+            const bestFort = this.findBestDefenseTileNear(p.x, p.z) || t;
+            if (!landingTiles.some((x) => x.key === bestFort.key)) landingTiles.push(bestFort);
             break;
           }
         }
@@ -1421,36 +1424,66 @@ export class GuanSim {
   }
 
   /**
-   * Find the best border tile for a Pikeman to guard (facing incoming warning fronts
-   * during a raid warning, or guarding nearby outer edges during peace).
+   * Tactical terrain scoring for Pikemen (lower = better!):
+   * - Strongly prefers holding The Great Wall, Ridges/Watchtowers, and valuable Hamlets/Pavilions
+   * - Avoids walking OUTSIDE a fortified wall onto expendable flat Pastures/Roads!
+   */
+  scorePikemanDefenseTile(t, targetX, targetZ) {
+    const wp = hexToWorld(t.q, t.r);
+    const d = Math.hypot(wp.x - targetX, wp.z - targetZ);
+    const f = this.features.get(t.key);
+    let terrainBias = 0;
+    if (f?.greatWall) terrainBias = -3.6;
+    else if (t.biome === BIOME.HAMLET) terrainBias = -2.8;
+    else if (t.biome === BIOME.RIDGE) terrainBias = -2.4;
+    else if (f?.granary || f?.stable) terrainBias = -0.7;
+    else terrainBias = +1.8;
+    return d + terrainBias;
+  }
+
+  findBestDefenseTileNear(targetX, targetZ) {
+    let best = null;
+    let bestScore = Infinity;
+    for (const t of this.tiles.values()) {
+      if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+      const sc = this.scorePikemanDefenseTile(t, targetX, targetZ);
+      if (sc < bestScore) {
+        bestScore = sc;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Find the best defensive tile for a Pikeman to guard (preferring Great Wall, Ridges, and
+   * valuable Hamlets facing incoming fronts rather than expendable Pastures/Roads outside walls).
    */
   findBestPikemanGuardTile(v) {
     const threats = this.getThreatPoints();
-    const outer = [];
-    for (const t of this.tiles.values()) {
-      if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
-      const hasOpenEdge = hexNeighbors(t.q, t.r).some((n) => !this.tiles.has(hexKey(n.q, n.r)));
-      if (hasOpenEdge) outer.push(t);
-    }
-    if (outer.length === 0) return null;
-
     if (threats.length > 0) {
       const myThreat = threats[v.id % threats.length];
-      let best = outer[0];
-      let bestD = Infinity;
-      for (const t of outer) {
-        const wp = hexToWorld(t.q, t.r);
-        const d = Math.hypot(wp.x - myThreat.x, wp.z - myThreat.z);
-        if (d < bestD) {
-          bestD = d;
-          best = t;
-        }
-      }
-      return best;
+      return this.findBestDefenseTileNear(myThreat.x, myThreat.z);
     }
 
-    outer.sort((a, b) => hexDist(v.q, v.r, a.q, a.r) - hexDist(v.q, v.r, b.q, b.r));
-    const pool = outer.slice(0, Math.min(4, outer.length));
+    // During peace, patrol Great Wall / Ridge / Hamlet border tiles rather than outer dirt roads!
+    const candidates = [];
+    for (const t of this.tiles.values()) {
+      if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+      const f = this.features.get(t.key);
+      if (f?.greatWall || t.biome === BIOME.RIDGE || t.biome === BIOME.HAMLET) {
+        candidates.push(t);
+      }
+    }
+    if (candidates.length === 0) {
+      for (const t of this.tiles.values()) {
+        if (t.built && !t.destroyed && t.biome !== BIOME.WATER) candidates.push(t);
+      }
+    }
+    if (candidates.length === 0) return null;
+
+    candidates.sort((a, b) => hexDist(v.q, v.r, a.q, a.r) - hexDist(v.q, v.r, b.q, b.r));
+    const pool = candidates.slice(0, Math.min(4, candidates.length));
     return pool[v.id % pool.length];
   }
 
@@ -2493,26 +2526,17 @@ export class GuanSim {
       return;
     }
 
-    // Find the best BUILT, INTACT claimed land hex closest to the target raider!
-    let bestTile = null;
-    let bestTileD = Infinity;
-    for (const t of this.tiles.values()) {
-      if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
-      const wp = hexToWorld(t.q, t.r);
-      const td = Math.hypot(wp.x - target.x, wp.z - target.z);
-      if (td < bestTileD) {
-        bestTileD = td;
-        bestTile = t;
-      }
-    }
+    // Pick the strongest defensive hex (preferring Great Wall, Ridges & valuable Hamlets
+    // over expendable flat Pastures/Roads outside the wall!)
+    let bestTile = this.findBestDefenseTileNear(target.x, target.z);
     if (!bestTile) return;
+    const bestTileScore = this.scorePikemanDefenseTile(bestTile, target.x, target.z);
 
-    // Hysteresis: keep current target tile unless the new tile is meaningfully closer (eliminates zig-zagging!)
+    // Hysteresis: keep current target tile unless the new tile is meaningfully stronger (eliminates zig-zagging!)
     const curTargetTile = v.targetKey ? this.tiles.get(v.targetKey) : null;
     if (curTargetTile && curTargetTile.built && !curTargetTile.destroyed && curTargetTile.biome !== BIOME.WATER) {
-      const cwp = hexToWorld(curTargetTile.q, curTargetTile.r);
-      const curD = Math.hypot(cwp.x - target.x, cwp.z - target.z);
-      if (curD <= bestTileD + 0.95) {
+      const curScore = this.scorePikemanDefenseTile(curTargetTile, target.x, target.z);
+      if (curScore <= bestTileScore + 0.95) {
         bestTile = curTargetTile;
       }
     }
