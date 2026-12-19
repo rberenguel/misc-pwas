@@ -91,6 +91,17 @@ export class GuanScene {
     this.callouts = [];   // { el, x, z, age, life }
     this.previewBadges = [];
     this.trailAccum = new Map();
+    this.fireworks = {
+      active: false,
+      ambient: false,
+      rockets: [],
+      bursts: [],
+      lanterns: [],
+      launchSites: [],
+      spawnTimer: 0,
+      lanternTimer: 0,
+      onBurst: null,
+    };
 
     // Cached distant frontier scenery (hills & steppe grass tufts in world space)
     this.bgHills = this.generateDistantHills();
@@ -242,6 +253,446 @@ export class GuanScene {
     for (const c of this.callouts) c.el.remove();
     this.callouts.length = 0;
     this.clearPreviewBadges();
+    this.stopVictoryFireworks();
+  }
+
+  /**
+   * Smoothly pan & zoom out to frame the player's entire settlement & Imperial Cities for the victory celebration.
+   */
+  frameSettlementForVictory(sim) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    let sumX = 0;
+    let sumZ = 0;
+    let count = 0;
+
+    for (const [k, t] of sim.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const wp = hexToWorld(t.q, t.r, 1);
+      if (wp.x < minX) minX = wp.x;
+      if (wp.x > maxX) maxX = wp.x;
+      if (wp.z < minZ) minZ = wp.z;
+      if (wp.z > maxZ) maxZ = wp.z;
+      const f = sim.features.get(k);
+      const w = f?.cityCenter ? 5 : f?.imperialCity ? 2.5 : t.biome === BIOME.HAMLET ? 2 : 1;
+      sumX += wp.x * w;
+      sumZ += wp.z * w;
+      count += w;
+    }
+
+    if (count > 0) {
+      this.camGoalX = sumX / count;
+      this.camGoalZ = sumZ / count - 0.6;
+      const spanX = Math.max(8, (maxX - minX) + 7);
+      const spanZ = Math.max(8, (maxZ - minZ) + 8);
+      const fitX = (this.width * 0.78) / (spanX * ISO_SCALE);
+      const fitZ = (this.height * 0.72) / (spanZ * ISO_SCALE * ISO_Y_SQUASH);
+      this.zoomGoal = Math.max(0.46, Math.min(1.02, Math.min(fitX, fitZ)));
+    }
+  }
+
+  /**
+   * Launch celebratory painterly Chinese fireworks & rising sky lanterns over all Cities, Hamlets & Steles!
+   */
+  startVictoryFireworks(sim, onBurst = null) {
+    const fw = this.fireworks;
+    fw.active = true;
+    fw.ambient = false;
+    fw.rockets.length = 0;
+    fw.bursts.length = 0;
+    fw.lanterns.length = 0;
+    fw.launchSites = [];
+    fw.onBurst = onBurst;
+    fw.spawnTimer = 0.12;
+    fw.lanternTimer = 0.08;
+
+    const sites = [];
+    for (const [k, t] of sim.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const f = sim.features.get(k);
+      if (f?.cityCenter) {
+        const wp = hexToWorld(t.q, t.r, 1);
+        sites.push({ x: wp.x, z: wp.z, grand: true, weight: 4 });
+      } else if (f?.imperialCity || f?.courtyard || t.biome === BIOME.HAMLET) {
+        const wp = hexToWorld(t.q, t.r, 1);
+        sites.push({ x: wp.x, z: wp.z, grand: Boolean(f?.imperialCity), weight: f?.imperialCity ? 2 : 1 });
+      }
+    }
+    for (const st of sim.steles || []) {
+      if (st.completed) {
+        const wp = hexToWorld(st.q, st.r, 1);
+        sites.push({ x: wp.x, z: wp.z, grand: true, weight: 1.5 });
+      }
+    }
+    if (sites.length === 0) {
+      sites.push({ x: 0, z: 0, grand: true, weight: 2 });
+    }
+    fw.launchSites = sites;
+
+    // Immediate opening salvo across cities + first wave of rising sky lanterns!
+    const openingSalvo = Math.min(6, Math.max(3, sites.length));
+    for (let i = 0; i < openingSalvo; i++) {
+      const site = sites[i % sites.length];
+      this.spawnFireworkRocket(site, i * 0.14);
+    }
+    for (let i = 0; i < Math.min(10, Math.max(4, sites.length)); i++) {
+      const site = sites[Math.floor(Math.random() * sites.length)];
+      this.spawnSkyLantern(site);
+    }
+  }
+
+  setFireworksAmbient(ambient = true) {
+    this.fireworks.ambient = Boolean(ambient);
+  }
+
+  stopVictoryFireworks() {
+    const fw = this.fireworks;
+    if (!fw) return;
+    fw.active = false;
+    fw.ambient = false;
+    fw.rockets.length = 0;
+    fw.bursts.length = 0;
+    fw.lanterns.length = 0;
+    fw.launchSites = [];
+    fw.onBurst = null;
+  }
+
+  pickFireworkSite() {
+    const sites = this.fireworks.launchSites;
+    if (!sites || sites.length === 0) return { x: 0, z: 0, grand: true };
+    let totalW = 0;
+    for (const s of sites) totalW += s.weight || 1;
+    let r = Math.random() * totalW;
+    for (const s of sites) {
+      r -= s.weight || 1;
+      if (r <= 0) return s;
+    }
+    return sites[0];
+  }
+
+  spawnFireworkRocket(site, delay = 0) {
+    const palettes = [
+      { outer: '#c93420', inner: '#f0b62a', wash: 'rgba(205, 58, 34, 0.24)' }, // Imperial Vermilion & Gold
+      { outer: '#d4951c', inner: '#fbe07a', wash: 'rgba(218, 158, 34, 0.25)' }, // Imperial Gold Willow
+      { outer: '#1f8a65', inner: '#eab536', wash: 'rgba(34, 144, 106, 0.22)' }, // Celadon Jade & Gold
+      { outer: '#d04c38', inner: '#f8cb64', wash: 'rgba(212, 82, 58, 0.22)' }, // Cinnabar Peony
+      { outer: '#286496', inner: '#f0bc3c', wash: 'rgba(44, 102, 154, 0.20)' }, // Lapis & Gold Leaf
+    ];
+    const pal = palettes[Math.floor(Math.random() * palettes.length)];
+    const jitterX = (Math.random() - 0.5) * 0.9;
+    const jitterZ = (Math.random() - 0.5) * 0.9;
+    this.fireworks.rockets.push({
+      x: site.x + jitterX,
+      z: site.z + jitterZ,
+      y: 0.45,
+      vx: (Math.random() - 0.5) * 0.65,
+      vz: (Math.random() - 0.5) * 0.45,
+      vy: 4.4 + Math.random() * 1.4,
+      targetY: (site.grand ? 3.8 : 3.0) + Math.random() * 1.6,
+      delay,
+      grand: Boolean(site.grand),
+      pal,
+      trail: [],
+    });
+  }
+
+  spawnSkyLantern(site) {
+    this.fireworks.lanterns.push({
+      x: site.x + (Math.random() - 0.5) * 1.6,
+      z: site.z + (Math.random() - 0.5) * 1.6,
+      y: 0.55 + Math.random() * 0.5,
+      vy: 0.55 + Math.random() * 0.35,
+      swayPhase: Math.random() * Math.PI * 2,
+      swayAmp: 0.22 + Math.random() * 0.24,
+      age: 0,
+      maxAge: 6.5 + Math.random() * 3.5,
+      scale: 0.8 + Math.random() * 0.45,
+    });
+  }
+
+  spawnFireworkBurst(rocket) {
+    const fw = this.fireworks;
+    const sparks = [];
+    const outerCount = rocket.grand ? 28 : 20;
+    const style = Math.random() < 0.35 ? 'willow' : 'peony';
+
+    for (let i = 0; i < outerCount; i++) {
+      const ang = (i / outerCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.16;
+      const spd = (rocket.grand ? 2.5 : 1.95) * (0.72 + Math.random() * 0.45);
+      const lift = (Math.random() - 0.25) * 1.3;
+      sparks.push({
+        x: rocket.x,
+        y: rocket.y,
+        z: rocket.z,
+        px: rocket.x,
+        py: rocket.y,
+        pz: rocket.z,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd * 0.72 + lift,
+        vz: Math.sin(ang) * spd * 0.55,
+        color: i % 4 === 0 ? rocket.pal.inner : rocket.pal.outer,
+        width: style === 'willow' ? 1.8 : 2.2,
+        drag: style === 'willow' ? 0.94 : 0.915,
+        grav: style === 'willow' ? 1.55 : 1.05,
+        twinkle: Math.random() * Math.PI * 2,
+      });
+    }
+
+    // Double-ring gold inner crown on Grand Imperial City bursts!
+    if (rocket.grand) {
+      const innerCount = 14;
+      for (let i = 0; i < innerCount; i++) {
+        const ang = (i / innerCount) * Math.PI * 2 + 0.15;
+        const spd = 1.15 * (0.8 + Math.random() * 0.35);
+        sparks.push({
+          x: rocket.x,
+          y: rocket.y,
+          z: rocket.z,
+          px: rocket.x,
+          py: rocket.y,
+          pz: rocket.z,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd * 0.75 + 0.35,
+          vz: Math.sin(ang) * spd * 0.45,
+          color: rocket.pal.inner,
+          width: 1.7,
+          drag: 0.90,
+          grav: 0.85,
+          twinkle: Math.random() * Math.PI * 2,
+        });
+      }
+    }
+
+    fw.bursts.push({
+      x: rocket.x,
+      y: rocket.y,
+      z: rocket.z,
+      age: 0,
+      maxAge: style === 'willow' ? 1.85 : 1.45,
+      grand: rocket.grand,
+      pal: rocket.pal,
+      sparks,
+    });
+
+    if (fw.onBurst && !fw.ambient) {
+      fw.onBurst(rocket.grand);
+    }
+  }
+
+  updateFireworks(dt) {
+    const fw = this.fireworks;
+    if (!fw || (!fw.active && fw.rockets.length === 0 && fw.bursts.length === 0 && fw.lanterns.length === 0)) {
+      return;
+    }
+
+    if (fw.active && fw.launchSites.length > 0) {
+      fw.spawnTimer -= dt;
+      if (fw.spawnTimer <= 0) {
+        const site = this.pickFireworkSite();
+        this.spawnFireworkRocket(site, 0);
+        // Occasional twin volley during the main finale!
+        if (!fw.ambient && Math.random() < 0.42) {
+          this.spawnFireworkRocket(this.pickFireworkSite(), 0.12);
+        }
+        fw.spawnTimer = fw.ambient
+          ? 0.85 + Math.random() * 0.65
+          : 0.28 + Math.random() * 0.32;
+      }
+
+      fw.lanternTimer -= dt;
+      if (fw.lanternTimer <= 0 && fw.lanterns.length < 22) {
+        this.spawnSkyLantern(this.pickFireworkSite());
+        fw.lanternTimer = fw.ambient ? 1.1 : 0.42;
+      }
+    }
+
+    // Advance ascending rockets
+    for (let i = fw.rockets.length - 1; i >= 0; i--) {
+      const r = fw.rockets[i];
+      if (r.delay > 0) {
+        r.delay -= dt;
+        continue;
+      }
+      r.trail.push({ x: r.x, y: r.y, z: r.z });
+      if (r.trail.length > 9) r.trail.shift();
+      r.x += r.vx * dt;
+      r.z += r.vz * dt;
+      r.y += r.vy * dt;
+      r.vy *= Math.pow(0.55, dt);
+      if (r.y >= r.targetY || r.vy < 0.9) {
+        this.spawnFireworkBurst(r);
+        fw.rockets.splice(i, 1);
+      }
+    }
+
+    // Advance peony/willow bursts
+    for (let i = fw.bursts.length - 1; i >= 0; i--) {
+      const b = fw.bursts[i];
+      b.age += dt;
+      if (b.age >= b.maxAge) {
+        fw.bursts.splice(i, 1);
+        continue;
+      }
+      for (const sp of b.sparks) {
+        sp.px = sp.x;
+        sp.py = sp.y;
+        sp.pz = sp.z;
+        const dragStep = Math.pow(sp.drag, dt * 60);
+        sp.vx *= dragStep;
+        sp.vy = sp.vy * dragStep - sp.grav * dt;
+        sp.vz *= dragStep;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.z += sp.vz * dt;
+      }
+    }
+
+    // Advance rising sky lanterns
+    for (let i = fw.lanterns.length - 1; i >= 0; i--) {
+      const l = fw.lanterns[i];
+      l.age += dt;
+      if (l.age >= l.maxAge) {
+        fw.lanterns.splice(i, 1);
+        continue;
+      }
+      l.y += l.vy * dt;
+      l.x += Math.sin(l.age * 1.15 + l.swayPhase) * l.swayAmp * dt;
+    }
+  }
+
+  paintFireworks(ctx, cx, cy, scale) {
+    const fw = this.fireworks;
+    if (!fw || (fw.rockets.length === 0 && fw.bursts.length === 0 && fw.lanterns.length === 0)) {
+      return;
+    }
+    const s = scale / 44;
+
+    // 1. Floating warm paper Sky Lanterns (孔明燈)
+    for (const l of fw.lanterns) {
+      const t = l.age / l.maxAge;
+      const alpha = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88);
+      const iso = worldToIso(l.x, l.z, l.y, scale);
+      const sx = cx + iso.x;
+      const sy = cy + iso.y;
+      const r = 6.5 * s * l.scale;
+
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.88;
+      // Soft amber lantern glow on Xuan paper
+      const glow = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, r * 2.4);
+      glow.addColorStop(0, 'rgba(248, 196, 78, 0.48)');
+      glow.addColorStop(1, 'rgba(235, 132, 42, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r * 2.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Delicate paper lantern silhouette (warm cinnabar/gold dome)
+      ctx.fillStyle = '#f2b84b';
+      ctx.strokeStyle = 'rgba(138, 46, 22, 0.72)';
+      ctx.lineWidth = Math.max(0.8, 1.0 * s);
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, r * 0.65, r * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Tiny warm wick glow at base
+      ctx.fillStyle = '#fff5cc';
+      ctx.beginPath();
+      ctx.arc(sx, sy + r * 0.35, Math.max(1.2, r * 0.26), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Rising firework rockets (delicate ink-and-gold comets)
+    for (const r of fw.rockets) {
+      if (r.delay > 0) continue;
+      ctx.save();
+      if (r.trail.length > 1) {
+        for (let i = 1; i < r.trail.length; i++) {
+          const a = r.trail[i - 1];
+          const b = r.trail[i];
+          const pa = worldToIso(a.x, a.z, a.y, scale);
+          const pb = worldToIso(b.x, b.z, b.y, scale);
+          const frac = i / r.trail.length;
+          ctx.strokeStyle = i > r.trail.length - 3 ? r.pal.inner : 'rgba(92, 68, 40, 0.45)';
+          ctx.globalAlpha = frac * 0.75;
+          ctx.lineWidth = (0.8 + frac * 1.5) * s;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx + pa.x, cy + pa.y);
+          ctx.lineTo(cx + pb.x, cy + pb.y);
+          ctx.stroke();
+        }
+      }
+      const tip = worldToIso(r.x, r.z, r.y, scale);
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = r.pal.inner;
+      ctx.beginPath();
+      ctx.arc(cx + tip.x, cy + tip.y, Math.max(1.6, 2.3 * s), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Painterly Watercolor & Gold-Leaf Firework Bursts
+    for (const b of fw.bursts) {
+      const t = b.age / b.maxAge;
+      const centerIso = worldToIso(b.x, b.z, b.y, scale);
+      const bx = cx + centerIso.x;
+      const by = cy + centerIso.y;
+
+      // Soft pigment wash halo blooming onto the paper at detonation
+      if (t < 0.65) {
+        const haloFrac = t / 0.65;
+        const haloR = (16 + haloFrac * (b.grand ? 76 : 54)) * s;
+        ctx.save();
+        ctx.globalAlpha = (1 - haloFrac) * (1 - haloFrac) * 0.95;
+        const grad = ctx.createRadialGradient(bx, by, 1, bx, by, haloR);
+        grad.addColorStop(0, b.pal.wash);
+        grad.addColorStop(0.55, b.pal.wash);
+        grad.addColorStop(1, 'rgba(246, 239, 224, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bx, by, haloR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Calligraphic arching sparks with gold-leaf ember tips
+      const sparkAlpha = t < 0.15 ? 1.0 : Math.max(0, 1 - Math.pow((t - 0.15) / 0.85, 1.35));
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const sp of b.sparks) {
+        const p0 = worldToIso(sp.px, sp.pz, sp.py, scale);
+        const p1 = worldToIso(sp.x, sp.z, sp.y, scale);
+        const x0 = cx + p0.x;
+        const y0 = cy + p0.y;
+        const x1 = cx + p1.x;
+        const y1 = cy + p1.y;
+        // Extend tail slightly backward along velocity so streaks stay graceful even at 60fps
+        const tx = x1 - (x1 - x0) * 4.5;
+        const ty = y1 - (y1 - y0) * 4.5;
+        const twinkle = t > 0.55 ? (0.55 + 0.45 * Math.sin(this.animClock * 18 + sp.twinkle)) : 1;
+
+        ctx.strokeStyle = sp.color;
+        ctx.globalAlpha = sparkAlpha * twinkle * 0.92;
+        ctx.lineWidth = Math.max(0.85, sp.width * (1 - t * 0.45) * s);
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+
+        // Warm gold-leaf ember bead at tip
+        ctx.fillStyle = '#fff3c4';
+        ctx.globalAlpha = sparkAlpha * twinkle * 0.85;
+        ctx.beginPath();
+        ctx.arc(x1, y1, Math.max(0.9, 1.55 * (1 - t * 0.4) * s), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   clearPreviewBadges() {
@@ -903,6 +1354,7 @@ export class GuanScene {
         this.hitSparks.splice(i, 1);
       }
     }
+    this.updateFireworks(dt);
     for (let i = this.callouts.length - 1; i >= 0; i--) {
       const c = this.callouts[i];
       c.age += dt;
@@ -1428,6 +1880,9 @@ export class GuanScene {
       ctx.stroke();
       ctx.restore();
     }
+
+    // 6. Celebratory Victory Fireworks & Sky Lanterns soaring above your cities!
+    this.paintFireworks(ctx, cx, cy, scale);
   }
 
   drawProgressArc(ctx, sx, sy, radius, frac, color) {

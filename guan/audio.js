@@ -94,4 +94,50 @@ export class GuanAudio {
   playError() {
     this.tone(155, 0.1, 'sawtooth', 0.04);
   }
+
+  playVictoryFanfare() {
+    if (this.muted || !this.ctx) return;
+    // Regal ascending pentatonic guzheng & bronze bell fanfare
+    const notes = [
+      [PENTA[0], 0.00, 0.45, 'triangle', 0.075],
+      [PENTA[2], 0.11, 0.45, 'triangle', 0.075],
+      [PENTA[3], 0.22, 0.48, 'triangle', 0.08],
+      [PENTA[5], 0.34, 0.65, 'sine',     0.085],
+      [PENTA[6], 0.48, 0.70, 'sine',     0.075],
+      [PENTA[7], 0.64, 1.10, 'triangle', 0.09],
+      [PENTA[5] * 2, 0.80, 1.25, 'sine', 0.065],
+    ];
+    for (const [f, d, dur, typ, g] of notes) {
+      this.tone(f, dur, typ, g, d);
+    }
+  }
+
+  playFireworkBurst(grand = false) {
+    if (this.muted || !this.ctx) return;
+    const now = performance.now();
+    if (now - (this.lastFireworkAt || 0) < 120) return;
+    this.lastFireworkAt = now;
+
+    // Warm distant festival thump (low pitch-dropping sine)
+    const t0 = this.ctx.currentTime;
+    const boom = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(grand ? 135 : 160, t0);
+    boom.frequency.exponentialRampToValueAtTime(48, t0 + 0.16);
+    bg.gain.setValueAtTime(0.0001, t0);
+    bg.gain.exponentialRampToValueAtTime(grand ? 0.085 : 0.055, t0 + 0.01);
+    bg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.22);
+    boom.connect(bg);
+    bg.connect(this.ctx.destination);
+    boom.start(t0);
+    boom.stop(t0 + 0.25);
+
+    // Delicate shimmering pentatonic spark chimes
+    const sparkCount = grand ? 3 : 2;
+    for (let i = 0; i < sparkCount; i++) {
+      const f = PENTA[4 + Math.floor(Math.random() * 4)] * (grand && i === 0 ? 2 : 1.5);
+      this.tone(f, 0.28 + Math.random() * 0.18, 'sine', grand ? 0.036 : 0.026, 0.02 + i * 0.045);
+    }
+  }
 }

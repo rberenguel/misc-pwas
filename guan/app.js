@@ -89,9 +89,16 @@ const ui = {
   relicTitle: document.getElementById('relic-title'),
   relicStory: document.getElementById('relic-story'),
   relicChoices: document.getElementById('relic-choices'),
+  victoryRibbon: document.getElementById('victory-ribbon'),
+  btnOpenChronicle: document.getElementById('btn-open-chronicle'),
   endOverlay: document.getElementById('end-overlay'),
+  endEyebrow: document.getElementById('end-eyebrow'),
   endTitle: document.getElementById('end-title'),
   endStats: document.getElementById('end-stats'),
+  endMetrics: document.getElementById('end-metrics'),
+  endWonders: document.getElementById('end-wonders'),
+  endSeals: document.getElementById('end-seals'),
+  btnWatchFireworks: document.getElementById('btn-watch-fireworks'),
   btnEndless: document.getElementById('btn-endless'),
   btnRestart: document.getElementById('btn-restart'),
   ioOverlay: document.getElementById('io-overlay'),
@@ -177,9 +184,8 @@ const sim = new GuanSim({
         scheduleSave();
         break;
       case 'victory':
-        audio.playStele();
         saveNow();
-        showEndModal(true);
+        startVictoryCelebration();
         break;
       case 'game_over':
         clearSavedGame();
@@ -194,6 +200,7 @@ let started = false;
 let hasSavedGame = false;
 let saveDebounceTimer = null;
 let autoSaveAccum = 0;
+let victoryRevealTimer = null;
 
 function buildSavePayload() {
   return {
@@ -381,6 +388,9 @@ function resumeSavedGame() {
   if (sim.pendingRelicChoice) {
     sim.paused = true;
     showRelicModal(sim.pendingRelicChoice);
+  } else if (sim.victory && !sim.endless) {
+    sim.paused = true;
+    startVictoryCelebration();
   } else {
     sim.paused = false;
   }
@@ -997,22 +1007,131 @@ function showRelicModal(relic) {
   ui.relicOverlay.classList.remove('hidden');
 }
 
+function formatChronicleTime(secs) {
+  const total = Math.max(0, Math.floor(secs || 0));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function clearVictoryTimer() {
+  if (victoryRevealTimer) {
+    clearTimeout(victoryRevealTimer);
+    victoryRevealTimer = null;
+  }
+}
+
+function startVictoryCelebration() {
+  clearVictoryTimer();
+  ui.endOverlay.classList.add('hidden');
+  if (ui.victoryRibbon) ui.victoryRibbon.classList.remove('hidden');
+  audio.playVictoryFanfare();
+  scene.frameSettlementForVictory(sim);
+  scene.startVictoryFireworks(sim, (grand) => audio.playFireworkBurst(grand));
+  victoryRevealTimer = setTimeout(() => {
+    victoryRevealTimer = null;
+    if (sim.victory && !sim.endless && !sim.gameOver) {
+      showEndModal(true);
+    }
+  }, 6200);
+}
+
 function showEndModal(isVictory) {
+  clearVictoryTimer();
+  if (ui.victoryRibbon) ui.victoryRibbon.classList.add('hidden');
+  ui.endOverlay.classList.toggle('victory-mode', isVictory);
+
   ui.endSealSlot.innerHTML = '';
   ui.endSealSlot.appendChild(
     renderHankoSealCanvas(isVictory ? '勝' : '破', {
-      size: 58,
+      size: 62,
       color: isVictory ? '#9e6814' : '#a8261e',
       inverted: true,
       seed: isVictory ? 99 : 13,
     })
   );
   ui.endOverlay.classList.remove('hidden');
+
   if (isVictory) {
+    scene.setFireworksAmbient(true);
+    if (ui.endEyebrow) ui.endEyebrow.classList.remove('hidden');
     ui.endTitle.textContent = 'ALL FOUR STELES DECIPHERED';
-    ui.endStats.textContent = `Your pass withstood ${sim.waveNumber} wraith waves, defeated ${sim.raidersDefeated} horsemen, unearthed ${sim.collectedSeals.length} relics, and staked ${sim.totalPiecesPlaced} frontier tracts.`;
+    ui.endStats.textContent = 'Lanterns rise across the frontier pass — your realm endures in the imperial chronicles.';
+
+    // Rich 6-plaque frontier metrics
+    let builtHexes = 0;
+    let greatWallHexes = 0;
+    let imperialCities = 0;
+    let hasTerraces = false;
+    let hasSilkRoad = false;
+    for (const [k, t] of sim.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      builtHexes++;
+      const f = sim.features.get(k);
+      if (f?.greatWall) greatWallHexes++;
+      if (f?.cityCenter) imperialCities++;
+      if (f?.imperialTerrace) hasTerraces = true;
+      if (f?.silkRoad) hasSilkRoad = true;
+    }
+
+    if (ui.endMetrics) {
+      const metrics = [
+        [String(sim.waveNumber), 'Waves Withstood'],
+        [sim.raidersDefeated.toLocaleString(), 'Horsemen Defeated'],
+        [String(builtHexes), 'Claimed Hexes'],
+        [sim.lancers.length > 0 ? `${sim.villagers.length} + ${sim.lancers.length}🐎` : String(sim.villagers.length), 'Citizens & Lancers'],
+        [String(sim.collectedSeals.length), 'Relics Unearthed'],
+        [formatChronicleTime(sim.time), 'Campaign Time'],
+      ];
+      ui.endMetrics.innerHTML = metrics
+        .map(([val, lbl]) => `<div class="end-metric"><div class="end-metric-val">${val}</div><div class="end-metric-lbl">${lbl}</div></div>`)
+        .join('');
+      ui.endMetrics.classList.remove('hidden');
+    }
+
+    if (ui.endWonders) {
+      const wonders = [];
+      if (imperialCities > 0) wonders.push(`京城 Imperial ${imperialCities > 1 ? `Cities ×${imperialCities}` : 'City'}`);
+      if (greatWallHexes > 0) wonders.push(`長城 The Great Wall (${greatWallHexes} hexes)`);
+      if (hasTerraces) wonders.push('皇田 Imperial Terraces');
+      if (hasSilkRoad) wonders.push('絲路 The Silk Road');
+      if (sim.boats.length > 0) wonders.push(`⛵ Canal Fleet ×${sim.boats.length}`);
+      if (wonders.length > 0) {
+        ui.endWonders.innerHTML = wonders.map((w) => `<span class="end-wonder-tag">${w}</span>`).join('');
+        ui.endWonders.classList.remove('hidden');
+      } else {
+        ui.endWonders.classList.add('hidden');
+      }
+    }
+
+    if (ui.endSeals) {
+      ui.endSeals.innerHTML = '';
+      if (sim.collectedSeals.length > 0) {
+        for (const seal of sim.collectedSeals) {
+          const c = renderHankoSealCanvas(seal.kanji, {
+            size: 32,
+            color: seal.isAntiquity ? '#9e6814' : '#a8261e',
+            inverted: true,
+            seed: seal.kanji.charCodeAt(0) + 11,
+          });
+          c.title = seal.name;
+          ui.endSeals.appendChild(c);
+        }
+        ui.endSeals.classList.remove('hidden');
+      } else {
+        ui.endSeals.classList.add('hidden');
+      }
+    }
+
+    if (ui.btnWatchFireworks) ui.btnWatchFireworks.classList.remove('hidden');
     ui.btnEndless.classList.remove('hidden');
   } else {
+    scene.stopVictoryFireworks();
+    if (ui.endEyebrow) ui.endEyebrow.classList.add('hidden');
+    if (ui.endMetrics) ui.endMetrics.classList.add('hidden');
+    if (ui.endWonders) ui.endWonders.classList.add('hidden');
+    if (ui.endSeals) ui.endSeals.classList.add('hidden');
+    if (ui.btnWatchFireworks) ui.btnWatchFireworks.classList.add('hidden');
     ui.endTitle.textContent = 'THE PASS HAS FALLEN';
     ui.endStats.textContent = `Survived ${sim.waveNumber} waves · ${sim.raidersDefeated} wraiths defeated · ${sim.collectedSeals.length} relics unearthed · ${sim.steles.filter((s) => s.completed).length}/4 Steles.`;
     ui.btnEndless.classList.add('hidden');
@@ -1021,12 +1140,15 @@ function showEndModal(isVictory) {
 
 function startMode(mode) {
   audio.unlock();
+  clearVictoryTimer();
+  scene.stopVictoryFireworks();
   sim.reset({ mode });
   started = true;
   sim.paused = false;
   ui.titleOverlay.classList.add('hidden');
   ui.relicOverlay.classList.add('hidden');
   ui.endOverlay.classList.add('hidden');
+  if (ui.victoryRibbon) ui.victoryRibbon.classList.add('hidden');
   scene.lastMapVersion = -1;
   scene.lastVeinSig = '';
   scene.centerCamera();
@@ -1115,10 +1237,35 @@ ui.btnImportText.addEventListener('click', () => {
 
 ui.btnRestart.addEventListener('click', () => startMode(sim.mode));
 
+if (ui.btnOpenChronicle) {
+  ui.btnOpenChronicle.addEventListener('click', () => {
+    audio.unlock();
+    audio.playSelect();
+    showEndModal(true);
+  });
+}
+
+if (ui.btnWatchFireworks) {
+  ui.btnWatchFireworks.addEventListener('click', () => {
+    audio.unlock();
+    audio.playSelect();
+    ui.endOverlay.classList.add('hidden');
+    if (ui.victoryRibbon) ui.victoryRibbon.classList.remove('hidden');
+    scene.setFireworksAmbient(false);
+    if (!scene.fireworks.active) {
+      scene.startVictoryFireworks(sim, (grand) => audio.playFireworkBurst(grand));
+    }
+  });
+}
+
 ui.btnEndless.addEventListener('click', () => {
+  clearVictoryTimer();
+  scene.stopVictoryFireworks();
   sim.endless = true;
   sim.paused = false;
+  if (ui.victoryRibbon) ui.victoryRibbon.classList.add('hidden');
   ui.endOverlay.classList.add('hidden');
+  saveNow();
 });
 
 ui.btnCenter.addEventListener('click', () => {

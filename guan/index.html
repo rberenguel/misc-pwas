@@ -255,13 +255,25 @@
       </div>
     </div>
 
+    <!-- Celebratory Fireworks Victory Ribbon (shown while cities launch fireworks before the scroll opens) -->
+    <div id="victory-ribbon" class="victory-ribbon hidden">
+      <span class="victory-ribbon-seal">勝</span>
+      <span class="victory-ribbon-text">ALL FOUR STELES DECIPHERED · THE FRONTIER CELEBRATES</span>
+      <button id="btn-open-chronicle" class="victory-ribbon-btn">OPEN CHRONICLE</button>
+    </div>
+
     <!-- Victory / Game Over Modal -->
     <div id="end-overlay" class="modal hidden">
-      <div class="modal-card">
+      <div class="modal-card end-card">
         <div id="end-seal-slot" class="modal-seal-slot"></div>
+        <div class="relic-eyebrow hidden" id="end-eyebrow">IMPERIAL CHRONICLE · FRONTIER SECURED</div>
         <h2 id="end-title">THE PASS HAS FALLEN</h2>
         <p class="modal-sub" id="end-stats"></p>
+        <div id="end-metrics" class="end-metrics hidden"></div>
+        <div id="end-wonders" class="end-wonders hidden"></div>
+        <div id="end-seals" class="end-seals hidden"></div>
         <div class="modal-actions">
+          <button id="btn-watch-fireworks" class="secondary-btn hidden">🎆 WATCH FIREWORKS</button>
           <button id="btn-endless" class="secondary-btn hidden">CONTINUE ENDLESS</button>
           <button id="btn-restart" class="primary-btn">NEW FRONTIER</button>
         </div>
