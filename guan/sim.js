@@ -268,6 +268,7 @@ export class GuanSim {
     this.grainEarnedLog = [];
     this.stoneEarnedLog = [];
     this.flowSampleAge = 0;
+    this.caravanTimer = 0;
     this.lastFullCalloutAt = { grain: -99, stone: -99, jade: -99 };
     this.patchTokens = 0;
     this.patchMode = false;
@@ -1500,17 +1501,23 @@ export class GuanSim {
   recomputeWorld(isInitial = false) {
     const hadGreatWall = [...this.features.values()].some((f) => f?.greatWall);
     const hadImperialCity = [...this.features.values()].some((f) => f?.imperialCity);
+    const hadTerrace = [...this.features.values()].some((f) => f?.imperialTerrace);
+    const hadSilkRoad = [...this.features.values()].some((f) => f?.silkRoad);
     const activeMap = new Map();
     for (const [k, t] of this.tiles.entries()) {
       if (t.built && !t.destroyed) activeMap.set(k, t);
     }
     this.features = computeTileFeatures(activeMap);
 
-    // Great Wall durability bonus (+60% max HP) & Imperial City milestone callouts!
+    // Great Wall durability bonus (+60% max HP) & grand macro-synergy milestone callouts!
     let hasGreatWall = false;
     let wallBannerPos = null;
     let hasImperialCity = false;
     let cityBannerPos = null;
+    let hasTerrace = false;
+    let terracePos = null;
+    let hasSilkRoad = false;
+    let silkPos = null;
     for (const [k, t] of activeMap.entries()) {
       const f = this.features.get(k);
       if (t.biome === BIOME.RIDGE) {
@@ -1538,6 +1545,14 @@ export class GuanSim {
         hasImperialCity = true;
         cityBannerPos = hexToWorld(t.q, t.r);
       }
+      if (f?.imperialTerrace) {
+        hasTerrace = true;
+        if (!terracePos) terracePos = hexToWorld(t.q, t.r);
+      }
+      if (f?.postStation) {
+        hasSilkRoad = true;
+        silkPos = hexToWorld(t.q, t.r);
+      }
     }
     if (!isInitial && !hadGreatWall && hasGreatWall && wallBannerPos) {
       this.pushFx('callout', {
@@ -1554,6 +1569,24 @@ export class GuanSim {
         z: cityBannerPos.z,
         text: '京城 IMPERIAL CITY RISES! (−25% Rations, +25% Build)',
         color: '#9e5d14',
+      });
+      this.emit('stele_completed');
+    }
+    if (!isInitial && !hadTerrace && hasTerrace && terracePos) {
+      this.pushFx('callout', {
+        x: terracePos.x,
+        z: terracePos.z,
+        text: '皇田 IMPERIAL TERRACES! (+50% Harvest, +1 Grain/trip)',
+        color: '#2b7042',
+      });
+      this.emit('stele_completed');
+    }
+    if (!isInitial && !hadSilkRoad && hasSilkRoad && silkPos) {
+      this.pushFx('callout', {
+        x: silkPos.x,
+        z: silkPos.z,
+        text: '絲路 THE SILK ROAD OPENS! (+30% Speed & Caravan Tribute)',
+        color: '#8f6214',
       });
       this.emit('stele_completed');
     }
@@ -1687,7 +1720,10 @@ export class GuanSim {
       if (!t.built || t.destroyed) continue;
       const f = this.features.get(k);
       if (t.biome === BIOME.HAMLET) cap += f?.imperialCity ? 4 : f?.courtyard ? 3 : 2;
-      else if (f?.granary) cap += 6;
+      else if (t.biome === BIOME.PASTURE) {
+        if (f?.granary) cap += 6;
+        if (f?.imperialTerrace) cap += 2;
+      }
     }
     return cap;
   }
@@ -1948,6 +1984,7 @@ export class GuanSim {
 
     this.updateWaves(dt);
     this.updateArmyRations(dt);
+    this.updateSilkRoadCaravans(dt);
     this.updatePopulationGrowth();
     this.updateBoats(dt);
     this.updateVillagers(dt);
@@ -2092,6 +2129,49 @@ export class GuanSim {
             color: '#6b4226',
           });
         }
+      }
+    }
+  }
+
+  /**
+   * Silk Road / Imperial Highway Caravan Tribute (every 30s per 7+ Road highway post-station):
+   * Delivers +1 Grain, +1 Stone (and +1 Jade if Jade Sight is active & vault has space)!
+   */
+  updateSilkRoadCaravans(dt) {
+    const stations = [];
+    for (const [k, t] of this.tiles.entries()) {
+      if (t.built && !t.destroyed && this.features.get(k)?.postStation) {
+        stations.push(t);
+      }
+    }
+    if (stations.length === 0) return;
+
+    this.caravanTimer = (this.caravanTimer || 0) + dt;
+    if (this.caravanTimer < 30) return;
+    this.caravanTimer -= 30;
+
+    for (const st of stations) {
+      const wp = hexToWorld(st.q, st.r);
+      const gCap = this.getGrainCap();
+      const sCap = this.getStoneCap();
+      const gAdd = Math.max(0, Math.min(1, gCap - this.grain));
+      const sAdd = Math.max(0, Math.min(1, sCap - this.stone));
+      this.grain += gAdd;
+      this.stone += sAdd;
+      this.recordResourceEarned('grain', 1);
+      this.recordResourceEarned('stone', 1);
+      let jadeTxt = '';
+      if (this.veinSight >= 1) {
+        const jAdd = this.addJade(1);
+        if (jAdd > 0) jadeTxt = ' +1◆';
+      }
+      if (gAdd > 0 || sAdd > 0 || jadeTxt) {
+        this.pushFx('callout', {
+          x: wp.x,
+          z: wp.z,
+          text: `絲路 Caravan: +${gAdd}🌾 +${sAdd}🪨${jadeTxt}`,
+          color: '#8f6214',
+        });
       }
     }
   }
@@ -2444,7 +2524,8 @@ export class GuanSim {
         const featHere = tileHere ? this.features.get(tileHere.key) : null;
         const isMilitaryMarch = v.role === 'garrison' && (v.taskType === 'garrison' || this.warningFired || this.waveActive);
         let tileSpeed = isMilitaryMarch ? 1.22 : 0.58;
-        if (tileHere?.biome === BIOME.ROAD || featHere?.greatWall) tileSpeed = isMilitaryMarch ? 1.65 : 0.84;
+        if (featHere?.silkRoad) tileSpeed = isMilitaryMarch ? 2.10 : 1.12;
+        else if (tileHere?.biome === BIOME.ROAD || featHere?.greatWall) tileSpeed = isMilitaryMarch ? 1.65 : 0.84;
         else if (tileHere?.biome === BIOME.WATER) tileSpeed = isMilitaryMarch ? 0.65 : 0.36;
         const stepDist = tileSpeed * speedMult * dt;
 
@@ -2592,8 +2673,10 @@ export class GuanSim {
       const md = Math.hypot(mdx, mdz);
       const tileHere = this.tiles.get(hexKey(v.q, v.r));
       const featHere = tileHere ? this.features.get(tileHere.key) : null;
-      // Brisk military march speed on Roads & Great Wall battlement walkways!
-      const baseSpd = (tileHere?.biome === BIOME.ROAD || featHere?.greatWall) ? 1.55 : 1.15;
+      // Brisk military march speed on Silk Road highways, Roads & Great Wall battlement walkways!
+      const baseSpd = featHere?.silkRoad
+        ? 1.95
+        : (tileHere?.biome === BIOME.ROAD || featHere?.greatWall) ? 1.55 : 1.15;
       const step = baseSpd * speedMult * dt;
       if (md > 0.01) v.facing = Math.atan2(mdx, mdz);
 
@@ -2880,13 +2963,14 @@ export class GuanSim {
       let workDuration = 5.4;
       if (f?.irrigated) workDuration *= 0.62;
       if (f?.granary) workDuration *= 0.72;
+      if (f?.imperialTerrace) workDuration *= 0.66;
       if (this.boons.sluice) workDuration *= 0.7;
       if (this.boons.imperialPaddies) workDuration *= 0.72;
 
       v.workTimer += dt;
       if (v.workTimer >= workDuration) {
         v.carry = 'grain';
-        v.carryAmount = f?.irrigated || f?.granary ? 2 : 1;
+        v.carryAmount = (f?.irrigated || f?.granary ? 2 : 1) + (f?.imperialTerrace ? 1 : 0);
         v.state = 'idle';
       }
       return;

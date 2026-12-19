@@ -29,6 +29,7 @@ import {
   paintLandmark,
   paintMergedBiomeWashes,
   paintRazedHex,
+  paintSilkRoadSegment,
   paintWatercolorWash,
   worldToIso,
 } from './ink-brush.js';
@@ -1078,13 +1079,13 @@ export class GuanScene {
     // PASS 2: Depth-Sorted Illustrated Buildings, Landmarks, Boats, Workers, Pikemen, Wraiths & Deaths
     const drawables = [];
 
-    // Continuous Great Wall (長城) ramparts & Imperial City (京城) ward avenues!
+    // Continuous Great Wall (長城) ramparts, Imperial City (京城) avenues & Silk Road (絲路) highways!
     for (const item of visibleTiles) {
       const { key, tile, wp } = item;
       const st = tilePaintState.get(key);
       if (st.destroyed || st.inkFrac <= 0.35) continue;
       const f = sim.features.get(key);
-      if (!f?.greatWall && !f?.imperialCity) continue;
+      if (!f?.greatWall && !f?.imperialCity && !f?.silkRoad) continue;
       for (const n of hexNeighbors(tile.q, tile.r)) {
         const nk = hexKey(n.q, n.r);
         if (nk <= key) continue;
@@ -1108,6 +1109,15 @@ export class GuanScene {
             draw: () => {
               paintImperialCityAvenue(ctx, tile, nt, cx, cy, scale, {
                 seed: Math.abs((tile.q * 19 + tile.r * 41) ^ (nt.q * 23 + nt.r * 37)) + 300,
+              });
+            },
+          });
+        } else if (f.silkRoad && nf?.silkRoad) {
+          drawables.push({
+            z: (wp.z + nwp.z) * 0.5 - 0.06,
+            draw: () => {
+              paintSilkRoadSegment(ctx, tile, nt, cx, cy, scale, {
+                seed: Math.abs((tile.q * 29 + tile.r * 13) ^ (nt.q * 43 + nt.r * 19)) + 500,
               });
             },
           });

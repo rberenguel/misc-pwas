@@ -859,11 +859,14 @@ function describeExistingHex(hex) {
         return `長城 Great Wall Rampart (+60% HP · Road-speed parapet walkway · −55% Pikeman arrow dmg)${veinTag}`;
       }
       return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower · 9+ → Great Wall${veinTag}`;
-    case BIOME.PASTURE:
-      if (f.granary) return `🏛 Granary (+6 Grain cap${f.irrigated ? ' · Irrigated 2×' : ''}) — Grain storehouse · Link via Canal → Trade Boat${veinTag}`;
-      if (f.stable) return `🐎 Imperial Stable (+1 Lancer cap, −1 Jade cost, 2× Lancer heal${f.irrigated ? ' · Irrigated 2×' : ''})${veinTag}`;
-      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary · 3+ Roads (or 2+Hamlet) → Stable${veinTag}`;
-      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary · 3+ Roads (or 2+Hamlet) → Stable${veinTag}`;
+    case BIOME.PASTURE: {
+      const tTag = f.imperialTerrace ? ' · 皇田 Imperial Terraces (+50% harvest, +1 Grain/trip, +2 cap)' : '';
+      if (f.granary) return `🏛 Granary (+6 Grain cap${f.irrigated ? ' · Irrigated 2×' : ''}${tTag}) — Grain storehouse · Link via Canal → Trade Boat${veinTag}`;
+      if (f.stable) return `🐎 Imperial Stable (+1 Lancer cap, −1 Jade cost, 2× Lancer heal${f.irrigated ? ' · Irrigated 2×' : ''}${tTag})${veinTag}`;
+      if (f.imperialTerrace) return `皇田 Imperial Rice Terrace (+50% harvest, +1 Grain/trip, +2 Grain cap${f.irrigated ? ' · Irrigated 2×' : ''})${veinTag}`;
+      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary · 6+ → Imperial Terraces${veinTag}`;
+      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary · 6+ → Imperial Terraces${veinTag}`;
+    }
     case BIOME.WATER:
       return '🌊 Canal — Blocks spectral horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
     case BIOME.HAMLET:
@@ -875,9 +878,15 @@ function describeExistingHex(hex) {
         : '🏠 Hamlet (+2 Worker cap) — Breeds workers · +Canal & Ridge → Scholar Pavilion · 6+ → Imperial City') + veinTag;
     case BIOME.ROAD:
       if (f.wallGate) {
-        return `關門 ${f.greatWall ? 'Great Wall Pass Gate' : 'Fortified Wall Gate'} — Bridges wall & blocks wraiths while letting your workers, Pikemen & Lancers pass freely!${veinTag}`;
+        return `關門 ${f.greatWall ? 'Great Wall Pass Gate' : 'Fortified Wall Gate'}${f.silkRoad ? ' · 絲路 Silk Road' : ''} — Bridges wall & blocks wraiths while letting your forces pass freely!${veinTag}`;
       }
-      return `🛤 Imperial Road — Workers & Pikemen move 40% faster · Flank with 2+ Ridges → Wall Gate${veinTag}`;
+      if (f.postStation) {
+        return `絲路 Silk Road Post-Station (${f.silkRoadSize} hexes · +30% swift stride · Caravan delivers +1🌾 +1🪨 +1◆ every 30s)${veinTag}`;
+      }
+      if (f.silkRoad) {
+        return `絲路 The Silk Road (+30% speed over Roads · Caravan tribute every 30s)${veinTag}`;
+      }
+      return `🛤 Imperial Road — Workers & Pikemen move 40% faster · 7+ Roads → Silk Road · Flank with 2+ Ridges → Wall Gate${veinTag}`;
     default:
       return BIOME_INFO[t.biome]?.role || null;
   }

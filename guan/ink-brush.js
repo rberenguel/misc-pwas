@@ -562,6 +562,8 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
     }
     if (f?.wallGate) {
       paintGreatWallGate(ctx, sx, sy, s, Boolean(f.greatWall), inkFrac, looseness, time, seed);
+    } else if (f?.postStation) {
+      paintSilkPostStation(ctx, sx, sy, s, inkFrac, looseness, time, seed);
     }
     return;
   }
@@ -662,13 +664,37 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
   }
 
   if (tile.biome === BIOME.PASTURE) {
+    // Imperial Rice Terraces (皇田 · 6+ Pastures): sweeping stepped contour pools beneath everything!
+    if (f?.imperialTerrace && inkFrac > 0.2) {
+      ctx.save();
+      const a = Math.min(1, (inkFrac - 0.18) / 0.5);
+      for (let ti = 0; ti < 4; ti++) {
+        const yOff = (ti - 1.5) * 6.5 * s;
+        const w = (24 - Math.abs(ti - 1.5) * 3.5) * s;
+        ctx.fillStyle = ti % 2 === 0
+          ? `rgba(116, 178, 152, ${(0.24 * a).toFixed(3)})`
+          : `rgba(218, 176, 62, ${(0.22 * a).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(sx - w, sy + yOff + 2.2 * s);
+        ctx.quadraticCurveTo(sx, sy + yOff - 3.6 * s, sx + w, sy + yOff + 2.0 * s);
+        ctx.quadraticCurveTo(sx, sy + yOff + 1.2 * s, sx - w, sy + yOff + 2.2 * s);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = `rgba(42, 92, 54, ${(0.34 * a).toFixed(3)})`;
+        ctx.lineWidth = 0.95 * s;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     if (f?.granary) {
       paintGranaryPavilion(ctx, sx, sy, s, inkFrac, looseness, seed);
     } else if (f?.stable) {
       paintImperialStable(ctx, sx, sy, s, inkFrac, looseness, seed);
     } else {
       // Delicate terraced rice paddy contour arcs + golden millet wisps
-      for (let t = 0; t < 2; t++) {
+      const arcCount = f?.imperialTerrace ? 0 : 2;
+      for (let t = 0; t < arcCount; t++) {
         const yOff = (t - 0.5) * 11 * s;
         const pts = [
           { x: sx - 20 * s, y: sy + yOff + 2 * s },
@@ -683,8 +709,8 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
           seed: seed + t * 11,
         });
       }
-      const tuftCount = f?.irrigated ? 9 : 6;
-      const tuftCol = f?.irrigated ? 'rgba(182, 130, 18, 0.85)' : 'rgba(48, 94, 42, 0.68)';
+      const tuftCount = f?.imperialTerrace ? 10 : f?.irrigated ? 9 : 6;
+      const tuftCol = (f?.irrigated || f?.imperialTerrace) ? 'rgba(186, 134, 20, 0.88)' : 'rgba(48, 94, 42, 0.68)';
       for (let i = 0; i < tuftCount; i++) {
         if (i / tuftCount > inkFrac) break;
         const tx = sx + (rng() - 0.5) * 38 * s;
@@ -1370,6 +1396,109 @@ export function paintImperialCityAvenue(ctx, tileA, tileB, centerX, centerY, sca
   ctx.lineTo(bx, by);
   ctx.stroke();
   ctx.restore();
+}
+
+/**
+ * Continuous paved Imperial Highway / Silk Road (絲路) segment linking 7+ connected Roads!
+ */
+export function paintSilkRoadSegment(ctx, tileA, tileB, centerX, centerY, scale, { seed = 505 } = {}) {
+  const s = scale / 44;
+  const pA = hexToIso(tileA.q, tileA.r, scale);
+  const pB = hexToIso(tileB.q, tileB.r, scale);
+  const ax = centerX + pA.x;
+  const ay = centerY + pA.y + 3 * s;
+  const bx = centerX + pB.x;
+  const by = centerY + pB.y + 3 * s;
+
+  ctx.save();
+  // Warm carved sandstone curb border
+  ctx.strokeStyle = 'rgba(92, 66, 36, 0.42)';
+  ctx.lineWidth = 7.4 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
+
+  // Bright imperial ochre-sandstone flagstone causeway
+  ctx.strokeStyle = 'rgba(244, 232, 200, 0.86)';
+  ctx.lineWidth = 5.0 * s;
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
+
+  // Delicate center courier carriage ruts
+  ctx.strokeStyle = 'rgba(154, 112, 54, 0.45)';
+  ctx.lineWidth = 1.0 * s;
+  ctx.setLineDash([3.5 * s, 3.0 * s]);
+  ctx.beginPath();
+  ctx.moveTo(ax, ay);
+  ctx.lineTo(bx, by);
+  ctx.stroke();
+
+  // Tiny vermilion milepost marker at midpoint
+  const mx = (ax + bx) * 0.5;
+  const my = (ay + by) * 0.5;
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#a8261e';
+  ctx.fillRect(mx + 3.4 * s, my - 3.6 * s, 1.8 * s, 3.8 * s);
+  ctx.restore();
+}
+
+/**
+ * Timber Silk Road Courier Post-Station (驛站 Yìzhàn) with fluttering golden caravan pennant!
+ */
+function paintSilkPostStation(ctx, sx, sy, s, inkFrac, looseness, time, seed) {
+  if (inkFrac <= 0.22) return;
+  const baseY = sy + 6 * s;
+  const w = 18 * s;
+  const h = 8.5 * s;
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (inkFrac - 0.18) / 0.5);
+  // Open timber relay pavilion
+  ctx.fillStyle = '#f4ebd4';
+  ctx.fillRect(sx - w * 0.38, baseY - h, w * 0.76, h);
+  ctx.fillStyle = '#6c4824';
+  ctx.fillRect(sx - w * 0.42, baseY - h, 2.0 * s, h);
+  ctx.fillRect(sx + w * 0.42 - 2.0 * s, baseY - h, 2.0 * s, h);
+
+  // Sweeping warm-ochre courier roof
+  const ry = baseY - h;
+  ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.44], ['burnt_sienna', 0.24]], 0.94);
+  ctx.beginPath();
+  ctx.moveTo(sx - w * 0.64, ry + 1.5 * s);
+  ctx.quadraticCurveTo(sx - w * 0.18, ry - 3.2 * s, sx, ry - 6.8 * s);
+  ctx.quadraticCurveTo(sx + w * 0.18, ry - 3.2 * s, sx + w * 0.64, ry + 1.5 * s);
+  ctx.closePath();
+  ctx.fill();
+
+  // Tall courier banner pole + fluttering golden silk pennant!
+  const poleX = sx + w * 0.54;
+  ctx.strokeStyle = 'rgba(42, 30, 18, 0.92)';
+  ctx.lineWidth = 1.3 * s;
+  ctx.beginPath();
+  ctx.moveTo(poleX, baseY);
+  ctx.lineTo(poleX, ry - 11.5 * s);
+  ctx.stroke();
+
+  const flutter = Math.sin(time * 5.0 + seed) * 1.6 * s;
+  ctx.strokeStyle = '#d49a1e';
+  ctx.lineWidth = 2.4 * s;
+  ctx.beginPath();
+  ctx.moveTo(poleX, ry - 10.5 * s);
+  ctx.quadraticCurveTo(poleX + 4.5 * s, ry - 9.0 * s + flutter * 0.5, poleX + 8.5 * s, ry - 7.5 * s + flutter);
+  ctx.stroke();
+  ctx.restore();
+
+  paintBrushStroke(ctx, [
+    { x: sx - w * 0.68, y: ry - 0.3 * s },
+    { x: sx - w * 0.60, y: ry + 1.5 * s },
+    { x: sx, y: ry - 6.8 * s },
+    { x: sx + w * 0.60, y: ry + 1.5 * s },
+    { x: sx + w * 0.68, y: ry - 0.3 * s },
+  ], { width: 1.5 * s, color: 'rgba(28, 22, 16, 0.90)', drawFrac: inkFrac, looseness: looseness * 0.35, seed: seed + 9 });
 }
 
 /**

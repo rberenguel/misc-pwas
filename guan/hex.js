@@ -358,6 +358,11 @@ export function computeTileFeatures(tileMap) {
       greatWall: false,
       wallGate: false,
       wallSize: 0,
+      imperialTerrace: false,
+      terraceSize: 0,
+      silkRoad: false,
+      postStation: false,
+      silkRoadSize: 0,
       clusterSize: 1,
       clusterId: 0,
     });
@@ -416,6 +421,35 @@ export function computeTileFeatures(tileMap) {
       for (let i = 0; i < granaryCount; i++) {
         features.get(byCenter[i].key).granary = true;
       }
+      if (size >= 6) {
+        for (const item of cluster) {
+          const f = features.get(item.key);
+          f.imperialTerrace = true;
+          f.terraceSize = size;
+        }
+      }
+    }
+
+    if (biome === BIOME.ROAD && size >= 7) {
+      let avgQ = 0;
+      let avgR = 0;
+      for (const item of cluster) {
+        avgQ += item.tile.q;
+        avgR += item.tile.r;
+      }
+      avgQ /= size;
+      avgR /= size;
+      const byCenter = [...cluster].sort((a, b) => {
+        const da = (a.tile.q - avgQ) ** 2 + (a.tile.r - avgR) ** 2;
+        const db = (b.tile.q - avgQ) ** 2 + (b.tile.r - avgR) ** 2;
+        return da - db || a.tile.q - b.tile.q || a.tile.r - b.tile.r;
+      });
+      for (const item of cluster) {
+        const f = features.get(item.key);
+        f.silkRoad = true;
+        f.silkRoadSize = size;
+      }
+      features.get(byCenter[0].key).postStation = true;
     }
 
     if (biome === BIOME.RIDGE) {
@@ -816,6 +850,12 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
     if (nf.imperialCity && (!of || !of.imperialCity)) {
       effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'courtyard', label: '京城 IMPERIAL CITY' });
     }
+    if (nf.imperialTerrace && (!of || !of.imperialTerrace)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'granary', label: '皇田 IMPERIAL TERRACES' });
+    }
+    if (nf.silkRoad && (!of || !of.silkRoad)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'stele', label: '絲路 THE SILK ROAD' });
+    }
   }
 
   const steleLinks = [];
@@ -865,6 +905,8 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);
   if (newIrrigated > 0) tags.push(`+${newIrrigated} Irrigated (2×)`);
   if (newCourtyards > 0) tags.push('+Courtyard');
+  if (effects.some((e) => e.label.includes('IMPERIAL TERRACES'))) tags.unshift('皇田 IMPERIAL TERRACES!');
+  if (effects.some((e) => e.label.includes('THE SILK ROAD'))) tags.unshift('絲路 THE SILK ROAD!');
   if (effects.some((e) => e.label.includes('GREAT WALL GATE'))) tags.unshift('關門 Great Wall Gate!');
   if (effects.some((e) => e.label.includes('IMPERIAL CITY'))) tags.unshift('京城 IMPERIAL CITY!');
   if (effects.some((e) => e.label.includes('THE GREAT WALL'))) tags.unshift('長城 THE GREAT WALL!');
@@ -1016,7 +1058,7 @@ export function findVillagerPath(startQ, startR, goalQ, goalR, tileMap, steleKey
 
       let moveCost = 1.0;
       if (tile) {
-        if (tile.biome === BIOME.ROAD) moveCost = 0.65;
+        if (tile.biome === BIOME.ROAD) moveCost = features?.get(nk)?.silkRoad ? 0.48 : 0.65;
         else if (tile.biome === BIOME.WATER) {
           // Cross bridged canals reasonably; strongly avoid unbridged open water so workers don't walk on water
           const hasBridge = features?.get(nk)?.bridge;
