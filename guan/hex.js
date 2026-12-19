@@ -446,15 +446,46 @@ export function computeTileFeatures(tileMap) {
     const f = features.get(key);
     let waterAdj = 0;
     let landAdj = 0;
+    let ridgeAdj = 0;
+    let roadAdj = 0;
     for (const n of hexNeighbors(tile.q, tile.r)) {
       const nt = tileMap.get(hexKey(n.q, n.r));
       if (!nt) continue;
       if (nt.biome === BIOME.WATER) waterAdj++;
-      else landAdj++;
+      else {
+        landAdj++;
+        if (nt.biome === BIOME.RIDGE) ridgeAdj++;
+        if (nt.biome === BIOME.ROAD) roadAdj++;
+      }
     }
     if (tile.biome === BIOME.PASTURE && waterAdj > 0) f.irrigated = true;
     if (f.watchtower && waterAdj > 0) f.fortified = true;
     if (tile.biome === BIOME.WATER && landAdj >= 2) f.bridge = true;
+    // Step 3 Emergent Buildings:
+    // Scholar Pavilion (Shūyuàn): Hamlet nestled between mountain (Ridge) & water (Canal)!
+    if (tile.biome === BIOME.HAMLET && waterAdj > 0 && ridgeAdj > 0) f.pavilion = true;
+    // Imperial Stable: Pasture linked to 2+ Roads (not already a Granary)
+    if (tile.biome === BIOME.PASTURE && !f.granary && roadAdj >= 2) f.stable = true;
+  }
+
+  // Beacon Relay Chain: Watchtowers within 6 hexes of another Watchtower link signals!
+  const towerKeys = [];
+  for (const [k, f] of features.entries()) {
+    if (f.watchtower) towerKeys.push(k);
+  }
+  for (let i = 0; i < towerKeys.length; i++) {
+    const tA = tileMap.get(towerKeys[i]);
+    const fA = features.get(towerKeys[i]);
+    for (let j = i + 1; j < towerKeys.length; j++) {
+      const tB = tileMap.get(towerKeys[j]);
+      const fB = features.get(towerKeys[j]);
+      if (hexDist(tA.q, tA.r, tB.q, tB.r) <= 6) {
+        fA.beaconRelay = true;
+        fB.beaconRelay = true;
+        if (!fA.relayPeers) fA.relayPeers = [];
+        fA.relayPeers.push({ q: tB.q, r: tB.r });
+      }
+    }
   }
 
   return features;
@@ -688,6 +719,16 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
         });
       }
     }
+
+    if (nf.pavilion && (!of || !of.pavilion)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'stele', label: '★ SCHOLAR PAVILION (+35%)' });
+    }
+    if (nf.stable && (!of || !of.stable)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'granary', label: '🐎 IMPERIAL STABLE' });
+    }
+    if (nf.beaconRelay && (!of || !of.beaconRelay)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'tower', label: '✦ BEACON RELAY (+15%)' });
+    }
   }
 
   const steleLinks = [];
@@ -737,6 +778,9 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);
   if (newIrrigated > 0) tags.push(`+${newIrrigated} Irrigated (2×)`);
   if (newCourtyards > 0) tags.push('+Courtyard');
+  if (effects.some((e) => e.label.includes('SCHOLAR PAVILION'))) tags.push('★ Scholar Pavilion (+35%)');
+  if (effects.some((e) => e.label.includes('IMPERIAL STABLE'))) tags.push('🐎 Imperial Stable');
+  if (effects.some((e) => e.label.includes('BEACON RELAY'))) tags.push('✦ Beacon Relay');
   if (newWaterway) tags.push('⛵ Canal Trade Boat!');
 
   return { tags, effects, steleLinks, afterFeatures };

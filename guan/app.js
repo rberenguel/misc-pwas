@@ -611,19 +611,22 @@ function describeExistingHex(hex) {
         const cap = f.fortified ? 2 : 1;
         const stoneCapAdd = f.fortified ? 5 : 3;
         const prio = sim.priorityTowers.has(key) ? '★ PRIORITY ' : '';
-        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers · +${stoneCapAdd} Stone cap) — Click to toggle Priority Garrison${veinTag}`;
+        const relayTag = f.beaconRelay ? ' · ✦ Beacon Relay (+15% range)' : '';
+        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers · +${stoneCapAdd} Stone cap${relayTag}) — Click to toggle Priority Garrison${veinTag}`;
       }
       return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower (+3 Stone cap)${veinTag}`;
     case BIOME.PASTURE:
       if (f.granary) return `🏛 Granary (+6 Grain cap${f.irrigated ? ' · Irrigated 2×' : ''}) — Grain storehouse · Link via Canal → Trade Boat${veinTag}`;
-      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary${veinTag}`;
-      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary${veinTag}`;
+      if (f.stable) return `🐎 Imperial Stable (+1 Lancer cap, −1 Jade cost, 2× Lancer heal${f.irrigated ? ' · Irrigated 2×' : ''})${veinTag}`;
+      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary · +2 Roads → Stable${veinTag}`;
+      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary · +2 Roads → Imperial Stable${veinTag}`;
     case BIOME.WATER:
       return '🌊 Canal — Blocks spectral horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
     case BIOME.HAMLET:
+      if (f.pavilion) return `★ Scholar Pavilion (+35% Scholar speed · +${f.courtyard ? 3 : 2} Pop cap) — Mountain-and-Water Academy${veinTag}`;
       return (f.courtyard
         ? '🏯 Walled Courtyard (+3 Worker cap) — Stores resources & breeds workers from Grain'
-        : '🏠 Hamlet (+2 Worker cap) — Breeds workers from Grain · 2+ → Courtyard') + veinTag;
+        : '🏠 Hamlet (+2 Worker cap) — Breeds workers · +Canal & Ridge → Scholar Pavilion') + veinTag;
     case BIOME.ROAD:
       return `🛤 Imperial Road — Workers & Pikemen move 40% faster${veinTag}`;
     default:

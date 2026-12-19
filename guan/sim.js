@@ -885,6 +885,21 @@ export class GuanSim {
    * Act 2: Jade Steppe (dual-front raids + War-Banner Riders)
    * Act 3: Deep Frontier (Mist-Weavers, Siege Carts & deep outer Antiquities)
    */
+  getScholarSpeedMult() {
+    let pavilions = 0;
+    for (const [k, t] of this.tiles.entries()) {
+      if (t.built && !t.destroyed && this.features.get(k)?.pavilion) pavilions++;
+    }
+    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35);
+  }
+
+  hasBeaconRelay() {
+    for (const [k, t] of this.tiles.entries()) {
+      if (t.built && !t.destroyed && this.features.get(k)?.beaconRelay) return true;
+    }
+    return false;
+  }
+
   getFrontierAct() {
     const depth = this.getMaxDepthReached();
     const excavated = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
@@ -1646,7 +1661,8 @@ export class GuanSim {
 
     if (!this.waveActive) {
       this.waveTimer -= dt;
-      if (!this.warningFired && this.waveTimer <= 18) {
+      const warnLead = this.hasBeaconRelay() ? 26 : 18;
+      if (!this.warningFired && this.waveTimer <= warnLead) {
         this.warningFired = true;
         this.redeployGarrisonToFrontline();
         this.emit('raid_warning', { wave: this.waveNumber + 1, sector: this.nextSector });
@@ -2299,7 +2315,7 @@ export class GuanSim {
       }
       const baseRate = relic.isPatchRelic ? 4.5 : relic.isAntiquity ? 1.7 : 2.8;
       const hardness = relic.isPatchRelic ? 1.0 : this.getExcavationHardnessMult();
-      const rate = (baseRate / hardness) * (this.boons.studyFast ? 1.5 : 1.0);
+      const rate = (baseRate / hardness) * this.getScholarSpeedMult();
       relic.progress = Math.min(100, relic.progress + rate * dt);
       if (relic.progress >= 100 && !this.pendingRelicChoice) {
         if (relic.isPatchRelic) {
@@ -2327,7 +2343,7 @@ export class GuanSim {
         v.state = 'idle';
         return;
       }
-      stele.progress = Math.min(100, stele.progress + 1.4 * (this.boons.studyFast ? 1.5 : 1.0) * dt);
+      stele.progress = Math.min(100, stele.progress + 1.4 * this.getScholarSpeedMult() * dt);
       if (stele.progress >= 100) {
         stele.completed = true;
         this.boons[stele.id] = true;
@@ -2557,7 +2573,7 @@ export class GuanSim {
   updateWatchtowers(dt) {
     if (this.raiders.length === 0) return;
 
-    const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
+    const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0) * (1 + (this.starIron || 0) * 0.08);
     const cinnMult = 1 + this.cinnabar * 0.08;
 
     for (const [k, t] of this.tiles.entries()) {
@@ -2573,7 +2589,8 @@ export class GuanSim {
       if (t.fireCooldown > 0) continue;
 
       const wp = hexToWorld(t.q, t.r);
-      const range = (f.fortified ? 7.6 : 6.2) * bowMult;
+      const relayMult = f.beaconRelay ? 1.15 : 1.0;
+      const range = (f.fortified ? 7.6 : 6.2) * bowMult * relayMult;
 
       let target = null;
       let bestD = range;
@@ -2666,15 +2683,25 @@ export class GuanSim {
       }
 
       if (l.state === 'retreat') {
+        // Retreat to nearest Imperial Stable (2x faster healing!) or Hamlet
+        const stables = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && this.features.get(t.key)?.stable);
         const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
-        const home = hamlets[0] ? hexToWorld(hamlets[0].q, hamlets[0].r) : { x: 0, z: 0 };
+        const havens = stables.length > 0 ? stables : hamlets;
+        let home = { x: 0, z: 0 };
+        let bestHD = Infinity;
+        for (const h of havens) {
+          const wp = hexToWorld(h.q, h.r);
+          const hd = Math.hypot(wp.x - l.x, wp.z - l.z);
+          if (hd < bestHD) { bestHD = hd; home = wp; }
+        }
         const dx = home.x - l.x;
         const dz = home.z - l.z;
         const d = Math.hypot(dx, dz);
         if (d > 1.2) {
           stepHorse(l, dx / d, dz / d, l.speed * 1.05);
         } else {
-          l.hp = Math.min(l.maxHp, l.hp + 28 * dt);
+          const healRate = stables.length > 0 ? 54 : 28;
+          l.hp = Math.min(l.maxHp, l.hp + healRate * dt);
           l.gallopPhase += dt * 2.5;
         }
         continue;

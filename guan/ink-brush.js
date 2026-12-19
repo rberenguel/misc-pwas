@@ -661,6 +661,8 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
   if (tile.biome === BIOME.PASTURE) {
     if (f?.granary) {
       paintGranaryPavilion(ctx, sx, sy, s, inkFrac, looseness, seed);
+    } else if (f?.stable) {
+      paintImperialStable(ctx, sx, sy, s, inkFrac, looseness, seed);
     } else {
       // Delicate terraced rice paddy contour arcs + golden millet wisps
       for (let t = 0; t < 2; t++) {
@@ -703,7 +705,11 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
   }
 
   if (tile.biome === BIOME.HAMLET) {
-    paintCourtyardHamlet(ctx, sx, sy, s, Boolean(f?.courtyard), inkFrac, looseness, seed);
+    if (f?.pavilion) {
+      paintScholarPavilion(ctx, sx, sy, s, inkFrac, looseness, time, seed);
+    } else {
+      paintCourtyardHamlet(ctx, sx, sy, s, Boolean(f?.courtyard), inkFrac, looseness, seed);
+    }
     return;
   }
 
@@ -1057,6 +1063,146 @@ function paintGranaryPavilion(ctx, sx, sy, s, inkFrac, looseness, seed) {
   ctx.fillStyle = '#d49a1e';
   ctx.beginPath();
   ctx.arc(sx, tipY - 2 * s, 2.2 * s, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Illustrated Imperial Stable (Pasture + 2 Roads): Cedar horse-shelter with timber paddock fence & jade banner
+ */
+function paintImperialStable(ctx, sx, sy, s, inkFrac, looseness, seed) {
+  const baseY = sy + 6 * s;
+  const w = 24 * s;
+  const h = 10 * s;
+
+  // Timber paddock fence rails curving in front
+  paintBrushStroke(ctx, [
+    { x: sx - 16 * s, y: baseY + 5 * s },
+    { x: sx - 6 * s, y: baseY + 8 * s },
+    { x: sx + 8 * s, y: baseY + 8 * s },
+    { x: sx + 16 * s, y: baseY + 4 * s },
+  ], { width: 1.2 * s, color: 'rgba(84, 58, 30, 0.78)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 4 });
+
+  // Open timber stable posts & warm wood shed back
+  if (inkFrac > 0.25) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['burnt_sienna', 0.32], ['yellow_ochre', 0.34]], 0.90);
+    ctx.fillRect(sx - w * 0.42, baseY - h, w * 0.84, h);
+    // Warm hay stall shadows
+    ctx.fillStyle = 'rgba(42, 30, 18, 0.72)';
+    ctx.fillRect(sx - 7 * s, baseY - h * 0.65, 5.5 * s, h * 0.65);
+    ctx.fillRect(sx + 1.5 * s, baseY - h * 0.65, 5.5 * s, h * 0.65);
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w * 0.44, y: baseY },
+    { x: sx - w * 0.44, y: baseY - h },
+    { x: sx + w * 0.44, y: baseY - h },
+    { x: sx + w * 0.44, y: baseY },
+  ], { width: 1.3 * s, color: 'rgba(42, 30, 20, 0.86)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 5 });
+
+  // Sweeping jade-trimmed timber roof
+  const ry = baseY - h;
+  if (inkFrac > 0.3) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['viridian', 0.38], ['paynes_grey', 0.36]], 0.92);
+    ctx.beginPath();
+    ctx.moveTo(sx - w * 0.66, ry + 1.5 * s);
+    ctx.quadraticCurveTo(sx - w * 0.2, ry - 4 * s, sx, ry - 8.5 * s);
+    ctx.quadraticCurveTo(sx + w * 0.2, ry - 4 * s, sx + w * 0.66, ry + 1.5 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w * 0.70, y: ry - 0.5 * s },
+    { x: sx - w * 0.60, y: ry + 1.5 * s },
+    { x: sx, y: ry - 8.5 * s },
+    { x: sx + w * 0.60, y: ry + 1.5 * s },
+    { x: sx + w * 0.70, y: ry - 0.5 * s },
+  ], { width: 1.65 * s, color: 'rgba(26, 22, 18, 0.90)', drawFrac: inkFrac, looseness: looseness * 0.45, seed: seed + 6 });
+}
+
+/**
+ * Illustrated Scholar Pavilion (Shūyuàn — Hamlet touching Canal & Ridge):
+ * Graceful two-tiered indigo-tiled pavilion with warm glowing study lantern!
+ */
+function paintScholarPavilion(ctx, sx, sy, s, inkFrac, looseness, time, seed) {
+  const baseY = sy + 6 * s;
+  const w1 = 23 * s;
+  const h1 = 9 * s;
+  const w2 = 16 * s;
+  const h2 = 7.5 * s;
+
+  // Ground plaster story + vermilion doorway
+  if (inkFrac > 0.22) {
+    ctx.save();
+    ctx.fillStyle = '#f6efe0';
+    ctx.fillRect(sx - w1 * 0.42, baseY - h1, w1 * 0.84, h1);
+    ctx.fillStyle = '#a82c20';
+    ctx.fillRect(sx - 2.3 * s, baseY - h1 * 0.6, 4.6 * s, h1 * 0.6);
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w1 * 0.42, y: baseY - h1 },
+    { x: sx - w1 * 0.42, y: baseY },
+    { x: sx + w1 * 0.42, y: baseY },
+    { x: sx + w1 * 0.42, y: baseY - h1 },
+  ], { width: 1.25 * s, color: 'rgba(34, 26, 20, 0.85)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 1 });
+
+  // Lower upturned indigo eave
+  const r1y = baseY - h1;
+  paintBrushStroke(ctx, [
+    { x: sx - w1 * 0.66, y: r1y - 1.2 * s },
+    { x: sx - w1 * 0.56, y: r1y + 1.0 * s },
+    { x: sx + w1 * 0.56, y: r1y + 1.0 * s },
+    { x: sx + w1 * 0.66, y: r1y - 1.2 * s },
+  ], { width: 2.2 * s, color: kmRgbCss([['french_ultramarine', 0.45], ['paynes_grey', 0.45]], 0.94), drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 2 });
+
+  // Second story study room + warm golden lantern glow
+  const y2 = r1y - 1.5 * s;
+  if (inkFrac > 0.42) {
+    ctx.save();
+    ctx.fillStyle = '#f6efe0';
+    ctx.fillRect(sx - w2 * 0.40, y2 - h2, w2 * 0.80, h2);
+    const glow = 0.72 + 0.28 * Math.sin(time * 3.2 + seed);
+    ctx.fillStyle = `rgba(234, 174, 52, ${glow.toFixed(2)})`;
+    ctx.fillRect(sx - 2.4 * s, y2 - h2 * 0.72, 4.8 * s, h2 * 0.45);
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w2 * 0.40, y: y2 },
+    { x: sx - w2 * 0.40, y: y2 - h2 },
+    { x: sx + w2 * 0.40, y: y2 - h2 },
+    { x: sx + w2 * 0.40, y: y2 },
+  ], { width: 1.15 * s, color: 'rgba(34, 26, 20, 0.85)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 3 });
+
+  // Upper swept indigo scholar-pagoda roof + jade finial
+  const r2y = y2 - h2;
+  const tipY = r2y - 9.5 * s;
+  if (inkFrac > 0.45) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['french_ultramarine', 0.46], ['paynes_grey', 0.42]], 0.94);
+    ctx.beginPath();
+    ctx.moveTo(sx - w2 * 0.72, r2y + 1.2 * s);
+    ctx.quadraticCurveTo(sx - w2 * 0.18, r2y - 3.5 * s, sx, tipY);
+    ctx.quadraticCurveTo(sx + w2 * 0.18, r2y - 3.5 * s, sx + w2 * 0.72, r2y + 1.2 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - w2 * 0.78, y: r2y - 1.0 * s },
+    { x: sx - w2 * 0.68, y: r2y + 1.2 * s },
+    { x: sx, y: tipY },
+    { x: sx + w2 * 0.68, y: r2y + 1.2 * s },
+    { x: sx + w2 * 0.78, y: r2y - 1.0 * s },
+  ], { width: 1.55 * s, color: 'rgba(24, 20, 18, 0.90)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 4 });
+
+  ctx.save();
+  ctx.fillStyle = '#1e8c62';
+  ctx.beginPath();
+  ctx.arc(sx, tipY - 1.8 * s, 2.0 * s, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }

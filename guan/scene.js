@@ -1001,8 +1001,32 @@ export class GuanScene {
       dpr: this.dpr,
     });
 
-    // 3. Revealed Hidden Veins, Raid Route Preview & Ground Ink Trails
+    // 3. Revealed Hidden Veins, Beacon Relay Signal Arcs, Raid Route Preview & Ground Ink Trails
     this.paintVisibleVeins(ctx, sim, cx, cy, scale);
+    // Subtle curved signal-relay ink arcs linking nearby Watchtowers (<= 6 hexes)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(184, 118, 28, 0.28)';
+    ctx.lineWidth = 1.2 * s;
+    ctx.setLineDash([4 * s, 4 * s]);
+    for (const [k, f] of sim.features.entries()) {
+      if (!f?.relayPeers || f.relayPeers.length === 0) continue;
+      const tA = sim.tiles.get(k);
+      if (!tA || !tA.built || tA.destroyed) continue;
+      const pA = worldToIso(hexToWorld(tA.q, tA.r, 1).x, hexToWorld(tA.q, tA.r, 1).z, 0.6, scale);
+      for (const peer of f.relayPeers) {
+        const tB = sim.tiles.get(hexKey(peer.q, peer.r));
+        if (!tB || !tB.built || tB.destroyed) continue;
+        const pB = worldToIso(hexToWorld(tB.q, tB.r, 1).x, hexToWorld(tB.q, tB.r, 1).z, 0.6, scale);
+        const mx = (cx + pA.x + cx + pB.x) * 0.5;
+        const my = (cy + pA.y + cy + pB.y) * 0.5 - 12 * s;
+        ctx.beginPath();
+        ctx.moveTo(cx + pA.x, cy + pA.y);
+        ctx.quadraticCurveTo(mx, my, cx + pB.x, cy + pB.y);
+        ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
     this.paintRaidRoute(ctx, sim, cx, cy, scale);
     this.trails.render(ctx, cx, cy, scale);
 
