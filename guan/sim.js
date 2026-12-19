@@ -1166,6 +1166,7 @@ export class GuanSim {
       if (this.roleQuotas.build === 0 && this.villagers.length > 0) {
         this.adjustRoleQuota('build', 1);
       }
+      this.wakeBuildersForRebuild();
       return true;
     }
 
@@ -2306,6 +2307,7 @@ export class GuanSim {
     } else if (this.raiders.length === 0) {
       this.waveActive = false;
       this.warningFired = false;
+      this.wakeBuildersForRebuild();
       const rewardStone = 2 + Math.min(4, Math.floor(this.waveNumber / 2));
       const rewardGrain = 2 + Math.min(3, Math.floor(this.waveNumber / 3));
       this.stone = Math.min(this.getStoneCap(), this.stone + rewardStone);
@@ -2793,9 +2795,9 @@ export class GuanSim {
       }
     }
 
-    // 3. Build role -> raise emergent building scaffolding & rebuild Razed/damaged plots!
+    // 3. Build role -> raise emergent building scaffolding & rebuild Razed/damaged plots in parallel!
     if (v.role === 'build') {
-      const buildSite = this.findNearestBuildOrRepair(v.q, v.r);
+      const buildSite = this.findNearestBuildOrRepair(v.q, v.r, v);
       if (buildSite) {
         this.sendVillagerTo(v, buildSite.q, buildSite.r, buildSite.key, 'build');
         return;
@@ -2809,7 +2811,7 @@ export class GuanSim {
       return;
     }
 
-    const anyBuild = this.findNearestBuildOrRepair(v.q, v.r);
+    const anyBuild = this.findNearestBuildOrRepair(v.q, v.r, v);
     if (anyBuild) {
       this.sendVillagerTo(v, anyBuild.q, anyBuild.r, anyBuild.key, 'build');
       return;
@@ -3148,7 +3150,36 @@ export class GuanSim {
     return null;
   }
 
-  findNearestBuildOrRepair(q, r) {
+  /**
+   * Immediately wake Builders who are wandering, doing fallback harvesting (empty-handed),
+   * or building a fresh blueprint when urgent razed plots need parallel reconstruction!
+   */
+  wakeBuildersForRebuild() {
+    for (const v of this.villagers) {
+      if (v.role !== 'build' || v.carry) continue;
+      if (v.taskType === 'build') {
+        const t = this.tiles.get(v.targetKey);
+        // Only interrupt a Builder if they're working on an unbuilt blueprint (not already repairing a razed tile)
+        if (t && !t.built && !t.destroyed) {
+          v.state = 'idle';
+          v.path = [];
+        }
+      } else if (v.taskType !== 'deliver') {
+        v.state = 'idle';
+        v.path = [];
+      }
+    }
+  }
+
+  /**
+   * Parallel, proximity-aware Builder assignment:
+   * 1. Razed tiles ALWAYS outrank new blueprints (Hamlets > Great Wall/Towers > Pastures > Quarries > Roads).
+   * 2. Counts Builders already heading to / working on each tile so 12 Builders fan out across
+   *    12 different razed tiles simultaneously instead of dogpiling 1 tile at a time!
+   * 3. Strong proximity weight (hexDist * 1.35) so each Builder fixes the nearest breach first.
+   * 4. Avoids sending Builders directly into active raiders still camping on a razed tile.
+   */
+  findNearestBuildOrRepair(q, r, selfVillager = null) {
     const canWorkTile = (t) => {
       if (!t) return false;
       if (!t.built) return true;
@@ -3156,47 +3187,79 @@ export class GuanSim {
       return t.hp < t.maxHp * 0.92;
     };
 
-    // 1. Player-clicked Priority Rebuild always wins!
+    // Count how many OTHER Builders are already assigned to each tile for true parallelization!
+    const claimedCounts = new Map();
+    for (const o of this.villagers) {
+      if (o === selfVillager) continue;
+      if (o.taskType === 'build' && o.targetKey && (o.state === 'moving' || o.state === 'working')) {
+        claimedCounts.set(o.targetKey, (claimedCounts.get(o.targetKey) || 0) + 1);
+      }
+    }
+
+    // Clear stale priorityRepairKey if already restored
     if (this.priorityRepairKey) {
       const pt = this.tiles.get(this.priorityRepairKey);
-      if (pt && (!pt.built || pt.destroyed || pt.hp < pt.maxHp * 0.95)) {
-        if (canWorkTile(pt)) return pt;
-      } else {
+      if (!pt || (pt.built && !pt.destroyed && pt.hp >= pt.maxHp * 0.95)) {
         this.priorityRepairKey = null;
       }
     }
 
-    // 2. Smart resource-aware rebuild & construction priority:
-    //    Razed Hamlets (people!) > Grain (Pastures) > Stone (Quarries) > Mountain Towers > Roads
     const stoneCritical = this.stone <= 2;
     const grainCritical = this.grain < this.getSpawnGrainCost() * 0.6;
 
+    const isWallRidgeOrGate = (t) => {
+      if (t.biome !== BIOME.RIDGE && t.biome !== BIOME.ROAD) return false;
+      let adjRidges = 0;
+      for (const n of hexNeighbors(t.q, t.r)) {
+        const nt = this.tiles.get(hexKey(n.q, n.r));
+        if (nt && nt.biome === BIOME.RIDGE) adjRidges++;
+      }
+      return adjRidges >= 2;
+    };
+
     const tilePriority = (t) => {
-      const f = this.features.get(t.key);
+      const isPrio = this.priorityRepairKey && t.key === this.priorityRepairKey;
+      const prioBonus = isPrio ? -24 : 0;
+
       if (t.destroyed) {
-        const paidBonus = t.rebuildPaid ? -4 : 0;
-        if (t.biome === BIOME.HAMLET) return 0 + paidBonus;
-        if (t.biome === BIOME.PASTURE) return (grainCritical ? 7 : 10) + paidBonus;
-        if (t.biome === BIOME.RIDGE) {
-          const isQuarry = !f?.watchtower;
-          if (isQuarry) return (stoneCritical ? 6 : 18) + paidBonus;
-          return 26 + paidBonus; // Watchtower / mountain fortification
-        }
-        return 36 + paidBonus; // Roads rebuilt last
+        const paidBonus = t.rebuildPaid ? -3 : 0;
+        if (t.biome === BIOME.HAMLET) return 0 + paidBonus + prioBonus;
+        if (isWallRidgeOrGate(t)) return (stoneCritical ? 7 : 4) + paidBonus + prioBonus;
+        if (t.biome === BIOME.PASTURE) return (grainCritical ? 3 : 6) + paidBonus + prioBonus;
+        if (t.biome === BIOME.RIDGE) return (stoneCritical ? 3 : 8) + paidBonus + prioBonus;
+        return 14 + paidBonus + prioBonus; // Razed standalone Road
       }
       if (!t.built) {
-        // New blueprints (still pause if a Hamlet is razed!)
-        return t.biome === BIOME.HAMLET ? 4 : 14;
+        // New blueprints always wait until nearby razed tiles are claimed!
+        return (t.biome === BIOME.HAMLET ? 20 : 24) + prioBonus;
       }
       // Minor hull repairs on intact damaged tiles (lowest urgency)
-      return t.biome === BIOME.HAMLET ? 24 : 42;
+      return (t.biome === BIOME.HAMLET || isWallRidgeOrGate(t) ? 28 : 36) + prioBonus;
     };
 
     let best = null;
     let bestScore = Infinity;
     for (const t of this.tiles.values()) {
       if (!canWorkTile(t)) continue;
-      const score = tilePriority(t) + hexDist(q, r, t.q, t.r) * 0.45;
+      const claimed = claimedCounts.get(t.key) || 0;
+      const isPrio = this.priorityRepairKey && t.key === this.priorityRepairKey;
+      // Spread Builders across separate razed tiles (allow 2-3 on player-clicked priority!)
+      const crowdPenalty = claimed * (isPrio ? 10 : 19);
+
+      // Avoid marching Builders straight into active wraiths camping on top of a razed hex
+      let dangerPenalty = 0;
+      if (this.raiders.length > 0) {
+        const wp = hexToWorld(t.q, t.r);
+        for (const rd of this.raiders) {
+          if (Math.hypot(rd.x - wp.x, rd.z - wp.z) < 3.4) {
+            dangerPenalty = 22;
+            break;
+          }
+        }
+      }
+
+      const distPenalty = hexDist(q, r, t.q, t.r) * 1.35;
+      const score = tilePriority(t) + distPenalty + crowdPenalty + dangerPenalty;
       if (score < bestScore) {
         bestScore = score;
         best = t;
@@ -3928,6 +3991,7 @@ export class GuanSim {
             }
             t.occupants = [];
             this.recomputeWorld(false);
+            this.wakeBuildersForRebuild();
             this.pushFx('callout', { x: a.tx, z: a.tz, text: 'Razed! (BUILD to repair)', color: '#f06a6a' });
             this.emit('tile_razed', { tile: t });
           }
