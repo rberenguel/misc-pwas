@@ -855,8 +855,11 @@ function describeExistingHex(hex) {
         const label = f.greatWall ? 'Gatehouse Bastion' : `${f.fortified ? 'Fortified ' : ''}Watchtower`;
         return `🗼 ${prio}${label} (${t.occupants.length}/${cap} archers · +${stoneCapAdd} Stone cap${relayTag}${wallTag}) — Click to toggle Priority Garrison${veinTag}`;
       }
+      if (f.wallGate) {
+        return `關門 Great Wall Pass Gate (+60% HP · Bridges Silk Road & lets your armies pass freely while barring wraiths!${f.silkRoad ? ' · 絲路 Silk Road' : ''})${veinTag}`;
+      }
       if (f.greatWall) {
-        return `長城 Great Wall Rampart (+60% HP · Road-speed parapet walkway · −55% Pikeman arrow dmg)${veinTag}`;
+        return `長城 Great Wall Rampart (+60% HP · Road-speed parapet · −55% Pikeman arrow dmg · Roads on opposite sides → Pass Gate)${veinTag}`;
       }
       return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower · 9+ → Great Wall${veinTag}`;
     case BIOME.PASTURE: {
@@ -877,16 +880,13 @@ function describeExistingHex(hex) {
         ? '🏯 Walled Courtyard (+3 Worker cap) — 6+ Hamlets → Imperial City'
         : '🏠 Hamlet (+2 Worker cap) — Breeds workers · +Canal & Ridge → Scholar Pavilion · 6+ → Imperial City') + veinTag;
     case BIOME.ROAD:
-      if (f.wallGate) {
-        return `關門 ${f.greatWall ? 'Great Wall Pass Gate' : 'Fortified Wall Gate'}${f.silkRoad ? ' · 絲路 Silk Road' : ''} — Bridges wall & blocks wraiths while letting your forces pass freely!${veinTag}`;
-      }
       if (f.postStation) {
         return `絲路 Silk Road Post-Station (${f.silkRoadSize} hexes · +30% swift stride · Caravan delivers +1🌾 +1🪨 +1◆ every 30s)${veinTag}`;
       }
       if (f.silkRoad) {
-        return `絲路 The Silk Road (+30% speed over Roads · Caravan tribute every 30s)${veinTag}`;
+        return `絲路 The Silk Road (+30% speed over Roads · Caravan tribute every 30s · Crosses Great Wall via Pass Gates)${veinTag}`;
       }
-      return `🛤 Imperial Road — Workers & Pikemen move 40% faster · 7+ Roads → Silk Road · Flank with 2+ Ridges → Wall Gate${veinTag}`;
+      return `🛤 Imperial Road — Workers & Pikemen move 40% faster · 7+ Roads → Silk Road · Place on both sides of Great Wall → Pass Gate${veinTag}`;
     default:
       return BIOME_INFO[t.biome]?.role || null;
   }

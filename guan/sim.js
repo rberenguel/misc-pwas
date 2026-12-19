@@ -1619,15 +1619,6 @@ export class GuanSim {
           t.maxHp = targetMax;
           t.hp = Math.round(targetMax * frac);
         }
-      } else if (t.biome === BIOME.ROAD) {
-        const targetMax = f?.wallGate
-          ? Math.round(this.getBaseMaxHp(BIOME.RIDGE) * (f.greatWall ? 1.4 : 1.0))
-          : this.getBaseMaxHp(BIOME.ROAD);
-        if (t.maxHp !== targetMax) {
-          const frac = t.maxHp > 0 ? Math.min(1, t.hp / t.maxHp) : 1;
-          t.maxHp = targetMax;
-          t.hp = Math.round(targetMax * frac);
-        }
       }
       if (f?.greatWall) {
         hasGreatWall = true;

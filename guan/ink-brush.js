@@ -560,9 +560,7 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
       ctx.stroke();
       ctx.restore();
     }
-    if (f?.wallGate) {
-      paintGreatWallGate(ctx, sx, sy, s, Boolean(f.greatWall), inkFrac, looseness, time, seed);
-    } else if (f?.postStation) {
+    if (f?.postStation) {
       paintSilkPostStation(ctx, sx, sy, s, inkFrac, looseness, time, seed);
     }
     return;
@@ -750,6 +748,8 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
     if (f?.greatWall) {
       if (f.watchtower) {
         paintGreatWallBastion(ctx, sx, sy - 3 * s, s, manned, inkFrac, looseness, time, seed);
+      } else if (f.wallGate) {
+        paintGreatWallGate(ctx, sx, sy - 1 * s, s, true, inkFrac, looseness, time, seed);
       } else {
         paintGreatWallTurret(ctx, sx, sy + 1 * s, s, inkFrac, looseness, seed);
       }

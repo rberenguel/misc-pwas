@@ -430,28 +430,6 @@ export function computeTileFeatures(tileMap) {
       }
     }
 
-    if (biome === BIOME.ROAD && size >= 7) {
-      let avgQ = 0;
-      let avgR = 0;
-      for (const item of cluster) {
-        avgQ += item.tile.q;
-        avgR += item.tile.r;
-      }
-      avgQ /= size;
-      avgR /= size;
-      const byCenter = [...cluster].sort((a, b) => {
-        const da = (a.tile.q - avgQ) ** 2 + (a.tile.r - avgR) ** 2;
-        const db = (b.tile.q - avgQ) ** 2 + (b.tile.r - avgR) ** 2;
-        return da - db || a.tile.q - b.tile.q || a.tile.r - b.tile.r;
-      });
-      for (const item of cluster) {
-        const f = features.get(item.key);
-        f.silkRoad = true;
-        f.silkRoadSize = size;
-      }
-      features.get(byCenter[0].key).postStation = true;
-    }
-
     if (biome === BIOME.RIDGE) {
       if (size === 1) {
         features.get(cluster[0].key).quarry = true;
@@ -470,6 +448,11 @@ export function computeTileFeatures(tileMap) {
             if (size >= 3) f.fortified = true;
           } else {
             f.quarry = true;
+          }
+          // The Great Wall (長城): strictly 9+ connected Ridges (Roads can NEVER fake a wall!)
+          if (size >= 9) {
+            f.greatWall = true;
+            f.wallSize = size;
           }
         });
       }
@@ -510,14 +493,19 @@ export function computeTileFeatures(tileMap) {
     let ridgeAdj = 0;
     let roadAdj = 0;
     let hamletAdj = 0;
-    for (const n of hexNeighbors(tile.q, tile.r)) {
-      const nt = tileMap.get(hexKey(n.q, n.r));
+    const roadDirs = [];
+    for (let d = 0; d < 6; d++) {
+      const n = HEX_DIRS[d];
+      const nt = tileMap.get(hexKey(tile.q + n.q, tile.r + n.r));
       if (!nt) continue;
       if (nt.biome === BIOME.WATER) waterAdj++;
       else {
         landAdj++;
         if (nt.biome === BIOME.RIDGE) ridgeAdj++;
-        if (nt.biome === BIOME.ROAD) roadAdj++;
+        if (nt.biome === BIOME.ROAD) {
+          roadAdj++;
+          roadDirs.push(d);
+        }
         if (nt.biome === BIOME.HAMLET) hamletAdj++;
       }
     }
@@ -531,44 +519,68 @@ export function computeTileFeatures(tileMap) {
     if (tile.biome === BIOME.PASTURE && !f.granary && (roadAdj >= 3 || (roadAdj >= 2 && hamletAdj >= 1))) {
       f.stable = true;
     }
-    // Great Wall Gate (關門): Road flanked by 2+ Ridges forms a fortified pass doorway!
-    if (tile.biome === BIOME.ROAD && ridgeAdj >= 2) {
-      f.wallGate = true;
+    // Great Wall Gate (關門): a Great Wall Ridge (non-Watchtower) flanked by Roads on two NON-ADJACENT sides!
+    if (tile.biome === BIOME.RIDGE && f.greatWall && !f.watchtower && roadDirs.length >= 2) {
+      let hasCrossing = false;
+      for (let i = 0; i < roadDirs.length && !hasCrossing; i++) {
+        for (let j = i + 1; j < roadDirs.length; j++) {
+          const diff = Math.abs(roadDirs[i] - roadDirs[j]);
+          const circ = Math.min(diff, 6 - diff);
+          if (circ >= 2) {
+            hasCrossing = true;
+            break;
+          }
+        }
+      }
+      if (hasCrossing) f.wallGate = true;
     }
   }
 
-  // Great Wall (長城) unified spine detection: Ridges + Wall Gates bridge seamlessly!
-  // Any connected Ridge+Gate chain of 9+ hexes (with at least 7 Ridges) forms The Great Wall!
-  const wallVisited = new Set();
+  // The Silk Road (絲路): 7+ connected Roads, seamlessly passing through Great Wall Gates (關門)!
+  const silkVisited = new Set();
   for (const [key, tile] of tileMap.entries()) {
     const f0 = features.get(key);
-    if (wallVisited.has(key) || (tile.biome !== BIOME.RIDGE && !f0?.wallGate)) continue;
+    if (silkVisited.has(key) || (tile.biome !== BIOME.ROAD && !f0?.wallGate)) continue;
     const q = [key];
     const comp = [];
-    let ridgeCount = 0;
-    wallVisited.add(key);
+    const roadItems = [];
+    silkVisited.add(key);
     while (q.length > 0) {
       const ck = q.shift();
       const ct = tileMap.get(ck);
       comp.push(ck);
-      if (ct.biome === BIOME.RIDGE) ridgeCount++;
+      if (ct.biome === BIOME.ROAD) roadItems.push({ key: ck, tile: ct });
       for (const n of hexNeighbors(ct.q, ct.r)) {
         const nk = hexKey(n.q, n.r);
-        if (wallVisited.has(nk)) continue;
+        if (silkVisited.has(nk)) continue;
         const nt = tileMap.get(nk);
         const nf = features.get(nk);
-        if (nt && (nt.biome === BIOME.RIDGE || nf?.wallGate)) {
-          wallVisited.add(nk);
+        if (nt && (nt.biome === BIOME.ROAD || nf?.wallGate)) {
+          silkVisited.add(nk);
           q.push(nk);
         }
       }
     }
-    if (comp.length >= 9 && ridgeCount >= 7) {
+    if (roadItems.length >= 7) {
+      let avgQ = 0;
+      let avgR = 0;
+      for (const item of roadItems) {
+        avgQ += item.tile.q;
+        avgR += item.tile.r;
+      }
+      avgQ /= roadItems.length;
+      avgR /= roadItems.length;
+      roadItems.sort((a, b) => {
+        const da = (a.tile.q - avgQ) ** 2 + (a.tile.r - avgR) ** 2;
+        const db = (b.tile.q - avgQ) ** 2 + (b.tile.r - avgR) ** 2;
+        return da - db || a.tile.q - b.tile.q || a.tile.r - b.tile.r;
+      });
       for (const ck of comp) {
         const cf = features.get(ck);
-        cf.greatWall = true;
-        cf.wallSize = comp.length;
+        cf.silkRoad = true;
+        cf.silkRoadSize = roadItems.length;
       }
+      features.get(roadItems[0].key).postStation = true;
     }
   }
 
@@ -957,7 +969,7 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 23, features = null
     switch (t.biome) {
       case BIOME.WATER: return Infinity; // Hard barrier: steppe cavalry CANNOT cross rivers!
       case BIOME.RIDGE: return features?.get(hexKey(q, r))?.greatWall ? 34.0 : 18.0; // Great Wall funnels hordes dramatically!
-      case BIOME.ROAD: return features?.get(hexKey(q, r))?.wallGate ? 28.0 : 0.9; // Wall Gates block enemy cavalry!
+      case BIOME.ROAD: return 0.9;
       case BIOME.PASTURE: return 1.3;
       case BIOME.HAMLET: return 1.3;
       default: return 1.0;
@@ -1064,8 +1076,9 @@ export function findVillagerPath(startQ, startR, goalQ, goalR, tileMap, steleKey
           const hasBridge = features?.get(nk)?.bridge;
           moveCost = hasBridge ? 1.8 : 14.0;
         } else if (tile.biome === BIOME.RIDGE) {
-          // Great Wall battlement walkways let workers & Pikemen stride at near-Road speed!
-          moveCost = features?.get(nk)?.greatWall ? 0.70 : 1.25;
+          // Great Wall Gates pass through at full Road/Silk Road speed; battlements stride at near-Road speed!
+          const rf = features?.get(nk);
+          moveCost = rf?.wallGate ? (rf.silkRoad ? 0.48 : 0.65) : rf?.greatWall ? 0.70 : 1.25;
         }
       }
 
