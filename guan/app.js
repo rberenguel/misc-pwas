@@ -41,6 +41,7 @@ const ui = {
   pillStarIron: document.getElementById('pill-star-iron'),
   resStarIron: document.getElementById('res-star-iron'),
   btnCelestialForge: document.getElementById('btn-celestial-forge'),
+  celestialForgeCost: document.getElementById('celestial-forge-cost'),
   resPop: document.getElementById('res-pop'),
   resPopCap: document.getElementById('res-popcap'),
   resTowers: document.getElementById('res-towers'),
@@ -49,6 +50,7 @@ const ui = {
   draftCards: document.getElementById('draft-cards'),
   rerollCost: document.getElementById('reroll-cost'),
   btnJadeRite: document.getElementById('btn-jade-rite'),
+  jadeRiteCost: document.getElementById('jade-rite-cost'),
   btnSwapTiles: document.getElementById('btn-swap-tiles'),
   swapBtnLabel: document.getElementById('swap-btn-label'),
   swapBtnCost: document.getElementById('swap-btn-cost'),
@@ -610,11 +612,13 @@ function updateHud() {
   if (ui.resJadeCap) ui.resJadeCap.textContent = `/${jadeCap}`;
   ui.pillJade.title = `Jade ${sim.jade}/${jadeCap} (Vault cap = 1.5× most expensive Jade purchase) — Rites, Tile Swaps & Lancers`;
   const inBattle = sim.waveActive || sim.raiders.length > 0;
+  const riteCost = sim.getJadeRiteCost();
   ui.btnJadeRite.classList.toggle('hidden', !showJade);
-  ui.btnJadeRite.disabled = sim.jade < 3 || inBattle;
+  ui.btnJadeRite.disabled = sim.jade < riteCost || inBattle;
+  if (ui.jadeRiteCost) ui.jadeRiteCost.textContent = `${riteCost} Jade`;
   ui.btnJadeRite.title = inBattle
     ? 'Cannot invoke Jade Rite during battle'
-    : 'Spend 3 Jade: heal workers, restore razed plots & make selected piece Free';
+    : `Spend ${riteCost} Jade: heal workers, restore razed plots & make selected piece Free (cost increases with each rite)`;
 
   if (ui.btnSwapTiles) {
     const swapCost = sim.getTileSwapJadeCost();
@@ -671,8 +675,13 @@ function updateHud() {
   if (ui.pillStarIron) ui.pillStarIron.classList.toggle('hidden', !showStar);
   if (ui.resStarIron) ui.resStarIron.textContent = sim.starIron || 0;
   if (ui.btnCelestialForge) {
+    const forgeCost = sim.getCelestialForgeCost();
     ui.btnCelestialForge.classList.toggle('hidden', !showStar);
-    ui.btnCelestialForge.disabled = (sim.starIron || 0) < 3;
+    ui.btnCelestialForge.disabled = (sim.starIron || 0) < forgeCost || inBattle;
+    if (ui.celestialForgeCost) ui.celestialForgeCost.textContent = `${forgeCost} ★`;
+    ui.btnCelestialForge.title = inBattle
+      ? 'Cannot invoke Celestial Forge during battle'
+      : `Spend ${forgeCost} Star-Iron: +1 Max Jade Lancer cap, +2 Hole Patches & temper all Lancers +40 HP (+2 ★ each forge)`;
   }
 
   const hasPatch = sim.patchTokens > 0;

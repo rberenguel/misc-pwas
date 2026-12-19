@@ -273,6 +273,8 @@ export class GuanSim {
     this.patchTokens = 0;
     this.patchMode = false;
     this.tileSwapsUsed = 0;
+    this.jadeRitesUsed = 0;
+    this.celestialForgesUsed = 0;
     this.swapMode = false;
     this.swapFirstKey = null;
     this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Iron Sight, 3 = Star-Iron Sight
@@ -552,6 +554,14 @@ export class GuanSim {
     return 3 + Math.floor((this.tileSwapsUsed || 0) / 3);
   }
 
+  getJadeRiteCost() {
+    return 3 + Math.floor((this.jadeRitesUsed || 0) * 1.5);
+  }
+
+  getCelestialForgeCost() {
+    return 3 + (this.celestialForgesUsed || 0) * 2;
+  }
+
   /**
    * Dynamic Jade Vault Cap: 1.5x the most expensive Jade purchase currently available
    * (Jade Rite, Tile Swap, or next Imperial Jade Lancer) so Jade stays meaningful!
@@ -561,7 +571,7 @@ export class GuanSim {
     const hasStable = this.getStableCount() > 0;
     const nextLancerCost = this.getNextLancerJadeCost()
       ?? Math.max(4, 5 + n * 4 + Math.floor((n * (n - 1)) / 2) - (hasStable ? 1 : 0));
-    const maxBuyable = Math.max(3, this.getTileSwapJadeCost(), nextLancerCost);
+    const maxBuyable = Math.max(3, this.getJadeRiteCost(), this.getTileSwapJadeCost(), nextLancerCost);
     return Math.ceil(maxBuyable * 1.5);
   }
 
@@ -857,8 +867,13 @@ export class GuanSim {
   }
 
   invokeCelestialForge() {
-    if (this.starIron < 3) return { ok: false, reason: 'Need 3 Star-Iron' };
-    this.starIron -= 3;
+    if (this.waveActive || this.raiders.length > 0) {
+      return { ok: false, reason: 'Cannot invoke Celestial Forge during battle' };
+    }
+    const cost = this.getCelestialForgeCost();
+    if ((this.starIron || 0) < cost) return { ok: false, reason: `Need ${cost} Star-Iron` };
+    this.starIron -= cost;
+    this.celestialForgesUsed = (this.celestialForgesUsed || 0) + 1;
     this.extraLancerCap = (this.extraLancerCap || 0) + 1;
     this.patchTokens += 2;
     for (const v of this.villagers) v.hp = v.maxHp;
@@ -871,6 +886,7 @@ export class GuanSim {
       t.rebuildPaid = false;
       t.hp = t.maxHp;
     }
+    this.lastWallBreach = null;
     this.recomputeWorld(false);
     this.pushFx('callout', { x: 0, z: 0, text: '★ Celestial Forge: +1 Lancer Cap, +2 Hole Patches & Pass Tempered!', color: '#2d4c96' });
     this.emit('stele_completed');
@@ -1003,8 +1019,10 @@ export class GuanSim {
     if (this.waveActive || this.raiders.length > 0) {
       return { ok: false, reason: 'Cannot invoke Jade Rite during battle' };
     }
-    if (this.jade < 3) return { ok: false, reason: 'Need 3 Jade' };
-    this.jade -= 3;
+    const cost = this.getJadeRiteCost();
+    if (this.jade < cost) return { ok: false, reason: `Need ${cost} Jade` };
+    this.jade -= cost;
+    this.jadeRitesUsed = (this.jadeRitesUsed || 0) + 1;
     for (const v of this.villagers) v.hp = v.maxHp;
     for (const t of this.tiles.values()) {
       t.destroyed = false;
@@ -4334,6 +4352,8 @@ export class GuanSim {
       patchTokens: this.patchTokens,
       patchMode: this.patchMode,
       tileSwapsUsed: this.tileSwapsUsed || 0,
+      jadeRitesUsed: this.jadeRitesUsed || 0,
+      celestialForgesUsed: this.celestialForgesUsed || 0,
       veinSight: this.veinSight,
       pendingRelicChoiceId: this.pendingRelicChoice ? this.pendingRelicChoice.id : null,
       collectedSeals: this.collectedSeals.map((s) => ({ ...s })),
@@ -4428,6 +4448,8 @@ export class GuanSim {
     this.patchTokens = data.patchTokens ?? 0;
     this.patchMode = Boolean(data.patchMode && this.patchTokens > 0);
     this.tileSwapsUsed = data.tileSwapsUsed ?? 0;
+    this.jadeRitesUsed = data.jadeRitesUsed ?? 0;
+    this.celestialForgesUsed = data.celestialForgesUsed ?? (this.extraLancerCap || 0);
     this.swapMode = false;
     this.swapFirstKey = null;
     this.veinSight = data.veinSight ?? 0;
