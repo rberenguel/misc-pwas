@@ -644,10 +644,17 @@ export class GuanSim {
     return stableCount;
   }
 
+  getIronPowerMult() {
+    // Smooth logarithmic diminishing returns so Iron stays valuable without exploding into 7x+ one-shots:
+    // 1 Iron -> +17%, 5 Iron -> +56%, 20 Iron -> +114%, 78 Iron -> +184%
+    return 1 + 0.55 * Math.log1p(Math.max(0, this.cinnabar) * 0.35);
+  }
+
   getMaxLancers() {
-    // Base 2 Lancers + 1 per deliberate Imperial Stable + 1 per Celestial Forge
-    // (bounded naturally by escalating Jade cost & ongoing Grain rations!)
-    return 2 + this.getStableCount() + (this.extraLancerCap || 0);
+    const s = this.getStableCount();
+    // Base 2 + 1 for each of the first 3 Stables (= 5) + 1 per 2 extra Stables beyond 3 + Celestial Forge
+    const stableBonus = Math.min(3, s) + Math.floor(Math.max(0, s - 3) / 2);
+    return 2 + stableBonus + (this.extraLancerCap || 0);
   }
 
   getNextLancerJadeCost() {
@@ -667,10 +674,10 @@ export class GuanSim {
       if (v.role === 'garrison') garrisonCount++;
       else if (v.role === 'scholar') scholarCount++;
     }
-    // 0.25 Grain/Garrison, 0.20 Grain/Scholar, 0.75 Grain/Imperial Lancer every 20s
+    // 0.25 Grain/Garrison, 0.20 Grain/Scholar, 1.40 Grain/Imperial Lancer every 20s
     const garrison = garrisonCount * 0.25;
     const scholars = scholarCount * 0.20;
-    const lancers = this.lancers.length * 0.75;
+    const lancers = this.lancers.length * 1.40;
     return { garrison, scholars, lancers, total: garrison + scholars + lancers };
   }
 
@@ -1240,6 +1247,14 @@ export class GuanSim {
     const main = SECTOR_NAMES[idx] || SECTOR_NAMES[0];
     const effectiveWave = this.waveActive ? this.waveNumber : this.waveNumber + 1;
     const act = this.getFrontierAct().act;
+    const tripleFront = act >= 3 && (effectiveWave >= 10 || this.tiles.size >= 90);
+    if (tripleFront) {
+      return [
+        main,
+        SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length],
+        SECTOR_NAMES[(idx + 4) % SECTOR_NAMES.length],
+      ];
+    }
     const dualFront = act >= 2 || (this.mode === 'fast' && effectiveWave >= 4);
     if (dualFront) {
       const alt = SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length];
@@ -2181,58 +2196,58 @@ export class GuanSim {
     this.waveActive = true;
     const act = this.getFrontierAct().act;
     const excavated = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
-    // Escalation driven primarily by Frontier Act & disturbed Relics, with gentle wave drift!
     const effectiveTier = this.mode === 'fast'
       ? this.waveNumber
-      : Math.min(this.waveNumber, act * 3 + excavated) + Math.floor(this.waveNumber * 0.25);
+      : Math.min(this.waveNumber, act * 3 + excavated) + Math.floor(this.waveNumber * 0.35);
 
-    const baseCount = 3 + Math.round(effectiveTier * 0.95);
-    const lancerCount = (act >= 2 || this.waveNumber >= 3) ? Math.floor(effectiveTier / 2.2) : 0;
+    const empireScale = Math.floor(Math.max(0, this.tiles.size - 40) / 35);
+    const baseCount = 3 + Math.round(effectiveTier * 1.10) + empireScale;
+    const lancerCount = (act >= 2 || this.waveNumber >= 3) ? Math.floor(effectiveTier / 2.0) : 0;
 
     const sectors = this.getIncomingSectors();
 
-    const depthMult = 1 + (act - 1) * 0.14;
+    // True compounding wave escalation (both HP and Damage grow every wave!)
+    const hpWaveMult = Math.pow(1.09, Math.max(0, this.waveNumber - 1)) * (1 + (act - 1) * 0.16);
+    const dmgWaveMult = Math.pow(1.07, Math.max(0, this.waveNumber - 1)) * (1 + (act - 1) * 0.12);
     const bellDebuff = this.boons.bellToll ? 0.8 : 1.0;
     const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
 
-    const total = baseCount + lancerCount;
-    // Act II introduces War-Banner Riders; Act III adds Mist-Weavers & long-range Spectral Siege Carts!
-    const bannerCount = act >= 2 ? 1 + (act >= 3 && this.waveNumber >= 7 ? 1 : 0) : 0;
-    const mistCount = act >= 3 ? 1 : 0;
-    const siegeCount = act >= 3 ? 1 + (this.waveNumber >= 10 ? 1 : 0) : 0;
-    const grandTotal = total + bannerCount + mistCount + siegeCount;
+    // Steppe Adaptation: large Jade Lancer fleets draw out anti-cavalry Dread Lancers!
+    const dreadCount = this.lancers.length >= 3
+      ? Math.max(1, Math.floor(this.lancers.length * 0.65))
+      : 0;
+    const bannerCount = act >= 2 ? 1 + (act >= 3 && this.waveNumber >= 7 ? 1 : 0) + (sectors.length >= 3 ? 1 : 0) : 0;
+    const mistCount = act >= 3 ? 1 + (this.waveNumber >= 12 ? 1 : 0) : 0;
+    const siegeCount = act >= 3 ? 1 + Math.floor(Math.max(0, this.waveNumber - 6) / 4) : 0;
 
-    for (let i = 0; i < grandTotal; i++) {
-      const sector = sectors[i % sectors.length];
-      let kind = 'archer';
-      if (i >= total + bannerCount + mistCount) kind = 'siege';
-      else if (i >= total + bannerCount) kind = 'mist';
-      else if (i >= total) kind = 'banner';
-      else if (i >= baseCount) kind = 'lancer';
-
-      const spread = (Math.random() - 0.5) * 0.65;
-      const angle = sector.angle + spread;
-      const dist = spawnBaseDist + Math.random() * 4.5 + (kind === 'siege' ? 2.0 : 0);
+    const pushRaider = (kind, sector, angleOff, distOff, extra = {}) => {
+      const angle = sector.angle + angleOff;
+      const dist = spawnBaseDist + distOff;
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       const h = worldToHex(x, z);
 
-      let baseHp = 56 + effectiveTier * 7;
+      let baseHp = 56 + effectiveTier * 6;
       let spd = 1.95;
       let dmg = 15;
       let rng = 1.75;
       if (kind === 'lancer') {
-        baseHp = 110 + effectiveTier * 11; spd = 1.55; dmg = 24; rng = 1.45;
+        baseHp = 110 + effectiveTier * 10; spd = 1.62; dmg = 24; rng = 1.45;
       } else if (kind === 'banner') {
-        baseHp = 125 + effectiveTier * 10; spd = 1.65; dmg = 17; rng = 1.70;
+        baseHp = 130 + effectiveTier * 10; spd = 1.68; dmg = 17; rng = 1.70;
       } else if (kind === 'mist') {
-        baseHp = 95 + effectiveTier * 9; spd = 1.75; dmg = 13; rng = 1.90;
+        baseHp = 105 + effectiveTier * 9; spd = 1.78; dmg = 14; rng = 1.90;
       } else if (kind === 'siege') {
-        baseHp = 210 + effectiveTier * 15; spd = 0.78; dmg = 34; rng = 7.8;
+        baseHp = 340 + effectiveTier * 24; spd = 0.88; dmg = 38; rng = 9.2;
       }
-      const hpVal = Math.round(baseHp * depthMult * bellDebuff);
-
-      this.raiders.push({
+      if (extra.isDread) {
+        baseHp *= 1.45;
+        dmg *= 1.35;
+        spd = 2.18;
+        rng = 1.60;
+      }
+      const hpVal = Math.round(baseHp * hpWaveMult * bellDebuff);
+      const r = {
         id: this.nextEntityId++,
         kind,
         x,
@@ -2244,18 +2259,53 @@ export class GuanSim {
         hp: hpVal,
         maxHp: hpVal,
         speed: spd,
-        damage: Math.round(dmg * depthMult),
+        damage: Math.round(dmg * dmgWaveMult),
         range: rng,
         attackCooldown: 0.35 + Math.random() * 0.4,
         hurtFlash: 0,
         gallopPhase: Math.random() * Math.PI * 2,
         dustTimer: 0,
         fireAnim: 0,
-      });
+        isDread: Boolean(extra.isDread),
+        escortOfId: extra.escortOfId || null,
+        escortSide: extra.escortSide || 0,
+      };
+      this.raiders.push(r);
+      return r;
+    };
+
+    let idx = 0;
+    for (let i = 0; i < baseCount; i++) {
+      pushRaider('archer', sectors[idx++ % sectors.length], (Math.random() - 0.5) * 0.65, Math.random() * 4.5);
+    }
+    for (let i = 0; i < lancerCount; i++) {
+      pushRaider('lancer', sectors[idx++ % sectors.length], (Math.random() - 0.5) * 0.60, Math.random() * 4.0);
+    }
+    for (let i = 0; i < dreadCount; i++) {
+      pushRaider('lancer', sectors[idx++ % sectors.length], (Math.random() - 0.5) * 0.55, Math.random() * 3.0, { isDread: true });
+    }
+    for (let i = 0; i < bannerCount; i++) {
+      pushRaider('banner', sectors[i % sectors.length], (Math.random() - 0.5) * 0.35, 1.5 + Math.random() * 2.0);
+    }
+    for (let i = 0; i < mistCount; i++) {
+      pushRaider('mist', sectors[i % sectors.length], (Math.random() - 0.5) * 0.35, 1.0 + Math.random() * 2.0);
+    }
+    // Escorted Spectral Siege Columns: spawn in line with the horde + 2 Heavy Wraith Escorts pacing beside each cart!
+    for (let i = 0; i < siegeCount; i++) {
+      const sec = sectors[i % sectors.length];
+      const angOff = (Math.random() - 0.5) * 0.32;
+      const siege = pushRaider('siege', sec, angOff, 1.2 + Math.random() * 1.5);
+      for (const side of [-1, 1]) {
+        pushRaider('lancer', sec, angOff + side * 0.06, 0.8, {
+          escortOfId: siege.id,
+          escortSide: side,
+          isDread: this.waveNumber >= 12,
+        });
+      }
     }
 
     this.redeployGarrisonToFrontline();
-    this.emit('wave_start', { wave: this.waveNumber, count: grandTotal, sector: this.nextSector });
+    this.emit('wave_start', { wave: this.waveNumber, count: this.raiders.length, sector: this.nextSector });
   }
 
   updateVillagers(dt) {
@@ -2425,7 +2475,7 @@ export class GuanSim {
       v.state = 'fighting';
       if (v.attackCooldown <= 0) {
         v.attackCooldown = 0.90;
-        const cinnMult = 1 + this.cinnabar * 0.08;
+        const cinnMult = this.getIronPowerMult();
         const rationMult = this.lowRations ? 0.70 : 1.0;
         const dmg = Math.round((this.boons.bow ? 22 : 18) * (this.boons.reforgePikes ? 1.35 : 1.0) * cinnMult * rationMult);
         target.hp -= dmg;
@@ -2528,7 +2578,7 @@ export class GuanSim {
       v.state = 'fighting';
       if (v.attackCooldown <= 0) {
         v.attackCooldown = 1.55;
-        const cinnMult = 1 + this.cinnabar * 0.08;
+        const cinnMult = this.getIronPowerMult();
         const rationMult = this.lowRations ? 0.70 : 1.0;
         const dmg = Math.round((this.boons.bow ? 13 : 10) * (this.boons.reforgePikes ? 1.3 : 1.0) * cinnMult * rationMult);
         this.arrows.push({
@@ -2766,7 +2816,7 @@ export class GuanSim {
         return;
       }
       const f = this.features.get(tile.key);
-      let workDuration = 3.8;
+      let workDuration = 5.4;
       if (f?.irrigated) workDuration *= 0.62;
       if (f?.granary) workDuration *= 0.72;
       if (this.boons.sluice) workDuration *= 0.7;
@@ -3080,7 +3130,7 @@ export class GuanSim {
     if (this.raiders.length === 0) return;
 
     const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0) * (1 + (this.starIron || 0) * 0.08);
-    const cinnMult = 1 + this.cinnabar * 0.08;
+    const cinnMult = this.getIronPowerMult();
 
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
@@ -3142,7 +3192,7 @@ export class GuanSim {
     if (this.lancers.length === 0) return;
 
     const waveTier = Math.max(1, this.waveNumber);
-    const cinnMult = 1 + this.cinnabar * 0.08;
+    const cinnMult = this.getIronPowerMult();
     const pikeBonus = this.boons.reforgePikes ? 1.25 : 1.0;
     const rationMult = this.lowRations ? 0.70 : 1.0;
     // Lancer power scales proportionally with wave so they support early waves without solo-wiping them,
@@ -3265,21 +3315,25 @@ export class GuanSim {
           const dirZ = dz / d;
 
           if (d <= 1.35 && l.chargeCooldown <= 0) {
-            // Lance charge + tight trample cleave: disrupts enemy aim without solo-erasing early packs!
+            // Lance charge + tight trample cleave: Siege Carts resist cavalry charges (−45%) and ignore stagger/knockback!
             const killed = [];
             for (const enemy of this.raiders) {
               const ed = Math.hypot(enemy.x - target.x, enemy.z - target.z);
               if (enemy === target || ed <= 1.55) {
-                enemy.hp -= enemy === target ? chargeDmg : cleaveDmg;
+                const rawDmg = enemy === target ? chargeDmg : cleaveDmg;
+                const finalDmg = enemy.kind === 'siege' ? Math.round(rawDmg * 0.55) : rawDmg;
+                enemy.hp -= finalDmg;
                 enemy.hurtFlash = 1;
-                // Brief stagger & knockback so Lancer breaks formations without permanently stun-locking
-                enemy.attackCooldown = Math.max(enemy.attackCooldown, 0.55);
-                const pushD = enemy === target ? 0.80 : 0.55;
-                const kx = enemy.x + dirX * pushD;
-                const kz = enemy.z + dirZ * pushD;
-                if (!this.isWaterAt(kx, kz)) {
-                  enemy.x = kx;
-                  enemy.z = kz;
+                if (enemy.kind !== 'siege') {
+                  // Brief stagger & knockback so Lancer breaks light formations (heavy Siege Carts hold firm!)
+                  enemy.attackCooldown = Math.max(enemy.attackCooldown, 0.55);
+                  const pushD = enemy === target ? 0.80 : 0.55;
+                  const kx = enemy.x + dirX * pushD;
+                  const kz = enemy.z + dirZ * pushD;
+                  if (!this.isWaterAt(kx, kz)) {
+                    enemy.x = kx;
+                    enemy.z = kz;
+                  }
                 }
                 this.pushFx('hit', { x: enemy.x, z: enemy.z, color: 0x26a874 });
                 if (enemy.hp <= 0) killed.push(enemy);
@@ -3395,6 +3449,7 @@ export class GuanSim {
           this.arrows.push({
             fromPlayer: false,
             isBoulder: r.kind === 'siege',
+            isDread: Boolean(r.isDread),
             sx: r.x,
             sy: r.kind === 'siege' ? 0.85 : 0.55,
             sz: r.z,
@@ -3411,30 +3466,73 @@ export class GuanSim {
         continue;
       }
 
-      // Follow the cavalry terrain-funnel flow-field (routes cleanly across unbuilt/razed plots & around Canals!)
-      const nextCell = this.cavalryFlow.next.get(hexKey(r.q, r.r));
+      // Escort Wraith Lancers pace beside their assigned Siege Cart (and intercept nearby Jade Lancers!)
+      // Dread Lancers actively hunt Imperial Jade Lancers within 7.5 units on the open steppe!
       let gx = 0;
       let gz = 0;
-      if (nextCell) {
-        const wp = hexToWorld(nextCell.q, nextCell.r);
-        gx = wp.x;
-        gz = wp.z;
-      } else {
-        // Fallback: steer toward nearest intact built land tile (never blind 0,0 across a river!)
-        let bestT = null;
-        let bestTD = Infinity;
-        for (const t of this.tiles.values()) {
-          if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
-          const wp = hexToWorld(t.q, t.r);
-          const td = Math.hypot(wp.x - r.x, wp.z - r.z);
-          if (td < bestTD) {
-            bestTD = td;
-            bestT = wp;
-          }
+      let steeredCustom = false;
+      if (r.isDread && this.lancers.length > 0) {
+        let bestL = null;
+        let bestLD = 7.5;
+        for (const l of this.lancers) {
+          const ld = Math.hypot(l.x - r.x, l.z - r.z);
+          if (ld < bestLD) { bestLD = ld; bestL = l; }
         }
-        if (bestT) {
-          gx = bestT.x;
-          gz = bestT.z;
+        if (bestL) {
+          gx = bestL.x;
+          gz = bestL.z;
+          steeredCustom = true;
+        }
+      }
+      if (!steeredCustom && r.escortOfId) {
+        const cart = this.raiders.find((c) => c.id === r.escortOfId);
+        if (cart) {
+          // Intercept any Jade Lancer threatening the Siege Cart within 5.5 units
+          let threatL = null;
+          let threatD = 5.5;
+          for (const l of this.lancers) {
+            const ld = Math.hypot(l.x - cart.x, l.z - cart.z);
+            if (ld < threatD) { threatD = ld; threatL = l; }
+          }
+          if (threatL) {
+            gx = threatL.x;
+            gz = threatL.z;
+          } else {
+            const perpX = -(cart.vz || 0) * (r.escortSide || 1) * 1.45;
+            const perpZ = (cart.vx || 1) * (r.escortSide || 1) * 1.45;
+            gx = cart.x + (cart.vx || 0) * 1.1 + perpX;
+            gz = cart.z + (cart.vz || 0) * 1.1 + perpZ;
+          }
+          steeredCustom = true;
+        } else {
+          r.escortOfId = null;
+        }
+      }
+
+      if (!steeredCustom) {
+        // Follow the cavalry terrain-funnel flow-field (routes cleanly across unbuilt/razed plots & around Canals!)
+        const nextCell = this.cavalryFlow.next.get(hexKey(r.q, r.r));
+        if (nextCell) {
+          const wp = hexToWorld(nextCell.q, nextCell.r);
+          gx = wp.x;
+          gz = wp.z;
+        } else {
+          // Fallback: steer toward nearest intact built land tile (never blind 0,0 across a river!)
+          let bestT = null;
+          let bestTD = Infinity;
+          for (const t of this.tiles.values()) {
+            if (!t.built || t.destroyed || t.biome === BIOME.WATER) continue;
+            const wp = hexToWorld(t.q, t.r);
+            const td = Math.hypot(wp.x - r.x, wp.z - r.z);
+            if (td < bestTD) {
+              bestTD = td;
+              bestT = wp;
+            }
+          }
+          if (bestT) {
+            gx = bestT.x;
+            gz = bestT.z;
+          }
         }
       }
       const dx = gx - r.x;
@@ -3615,8 +3713,10 @@ export class GuanSim {
       if (a.targetType === 'lancer') {
         const l = this.lancers.find((x) => x.id === a.targetId);
         if (l) {
-          // Jade-armored Imperial cavalry deflect 45% of incoming arrows at full gallop (25% standing)
-          const dmg = Math.max(1, Math.round(a.damage * (l.state === 'sweep' || l.state === 'charge' ? 0.55 : 0.75)));
+          // Jade-armored Imperial cavalry deflect 45% of normal arrows at gallop (25% standing),
+          // but Dread Lancers punch through Jade armor (85% full damage)!
+          const deflect = a.isDread ? 0.85 : (l.state === 'sweep' || l.state === 'charge' ? 0.55 : 0.75);
+          const dmg = Math.max(1, Math.round(a.damage * deflect));
           l.hp -= dmg;
           this.pushFx('hit', { x: l.x, z: l.z, color: 0xe64848 });
           if (l.hp <= 0) {

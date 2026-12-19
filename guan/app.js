@@ -626,7 +626,7 @@ function updateHud() {
     ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/${maxL})`;
     ui.lancerBtnCost.textContent = lCost === null ? 'MAX' : `${lCost} Jade`;
     ui.btnSummonLancer.disabled = lCost === null || sim.jade < lCost;
-    ui.btnSummonLancer.title = `Imperial Jade Lancer (${sim.lancers.length}/${maxL} cap = 2 base + ${stCount} Stable${stCount === 1 ? '' : 's'}${forgeExtra ? ` + ${forgeExtra} Forge` : ''}) · Eats 0.75 Grain/20s`;
+    ui.btnSummonLancer.title = `Imperial Jade Lancer (${sim.lancers.length}/${maxL} cap = 2 base + ${stCount} Stable${stCount === 1 ? '' : 's'}${forgeExtra ? ` + ${forgeExtra} Forge` : ''}) · Eats 1.4 Grain/20s`;
     if (ui.btnDismissLancer) {
       ui.btnDismissLancer.classList.toggle('hidden', sim.lancers.length === 0);
     }
@@ -650,6 +650,8 @@ function updateHud() {
   const showIron = sim.veinSight >= 2 || sim.cinnabar > 0;
   ui.pillCinnabar.classList.toggle('hidden', !showIron);
   ui.resCinnabar.textContent = sim.cinnabar;
+  const ironPct = Math.round((sim.getIronPowerMult() - 1) * 100);
+  ui.pillCinnabar.title = `Iron ${sim.cinnabar} (+${ironPct}% Watchtower, Pikeman & Lancer damage, diminishing returns)`;
 
   const showStar = sim.veinSight >= 3 || sim.starIron > 0;
   if (ui.pillStarIron) ui.pillStarIron.classList.toggle('hidden', !showStar);
