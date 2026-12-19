@@ -2241,34 +2241,39 @@ export class GuanSim {
           this.grain = 0;
           this.lowRations = true;
 
-          // Demobilize unpaid specialists back to Harvesters (free!) in order: Scholars -> Garrison -> Lancers
+          // Never strip troops off the walls during an active raid or raid warning!
+          const inBattle = this.waveActive || this.warningFired;
           let demobScholars = 0;
           let demobGarrison = 0;
           let demobLancers = 0;
           let rolesChanged = false;
 
-          while (shortfall > 0 && this.roleQuotas.scholar > 0) {
-            this.roleQuotas.scholar--;
-            this.roleQuotas.harvest++;
-            demobScholars++;
-            rolesChanged = true;
-            shortfall -= 0.20;
-          }
-          while (shortfall > 0 && this.roleQuotas.garrison > 0) {
-            this.roleQuotas.garrison--;
-            this.roleQuotas.harvest++;
-            demobGarrison++;
-            rolesChanged = true;
-            shortfall -= 0.25;
-          }
-          if (rolesChanged) {
-            if (this.rallyActive && demobGarrison > 0) this.rallyActive = false;
-            this.rebalanceVillagerRoles();
-            this.emit('role_change');
-          }
-          if (shortfall > 0 && this.lancers.length > 0) {
-            this.dismissJadeLancer();
-            demobLancers++;
+          if (!inBattle) {
+            // Demobilize gradually (max 2 Scholars, max 2 Garrison, max 1 Lancer per 20s cycle)
+            // so a temporary dip never wipes out your entire Garrison in one tick!
+            while (shortfall > 0 && this.roleQuotas.scholar > 0 && demobScholars < 2) {
+              this.roleQuotas.scholar--;
+              this.roleQuotas.harvest++;
+              demobScholars++;
+              rolesChanged = true;
+              shortfall -= 0.20;
+            }
+            while (shortfall > 0 && this.roleQuotas.garrison > 0 && demobGarrison < 2) {
+              this.roleQuotas.garrison--;
+              this.roleQuotas.harvest++;
+              demobGarrison++;
+              rolesChanged = true;
+              shortfall -= 0.25;
+            }
+            if (rolesChanged) {
+              if (this.rallyActive && demobGarrison > 0) this.rallyActive = false;
+              this.rebalanceVillagerRoles();
+              this.emit('role_change');
+            }
+            if (shortfall > 0 && this.lancers.length > 0) {
+              this.dismissJadeLancer();
+              demobLancers++;
+            }
           }
 
           const parts = [];
@@ -2436,8 +2441,18 @@ export class GuanSim {
 
   updatePopulationGrowth() {
     const cap = this.getPopCap();
+    if (this.villagers.length >= cap) return;
     const cost = this.getSpawnGrainCost();
-    if (this.villagers.length < cap && this.grain >= cost) {
+    const rationCycle = this.getRationRatePerCycle();
+    const inThreat = this.waveActive || this.warningFired;
+    // Keep a ration buffer in the granary so automatic births NEVER drop Grain to 0 and starve the Garrison!
+    const desiredReserve = inThreat
+      ? Math.ceil(rationCycle * 2.0) + 6
+      : Math.ceil(rationCycle * 1.5) + 3;
+    const minSafeReserve = Math.ceil(rationCycle);
+    const maxFitsReserve = Math.max(0, this.getGrainCap() - cost);
+    const reserve = Math.max(minSafeReserve, Math.min(desiredReserve, maxFitsReserve));
+    if (this.grain >= cost + reserve) {
       const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
       if (hamlets.length > 0) {
         const h = hamlets[Math.floor(Math.random() * hamlets.length)];
@@ -2445,7 +2460,7 @@ export class GuanSim {
         this.spawnVillager(h.q, h.r);
         this.rebalanceVillagerRoles();
         const wp = hexToWorld(h.q, h.r);
-        this.pushFx('callout', { x: wp.x, z: wp.z, text: '+1 Villager', color: '#f3d08a' });
+        this.pushFx('callout', { x: wp.x, z: wp.z, text: `+1 Villager (−${cost}🌾)`, color: '#f3d08a' });
         this.emit('villager_born');
       }
     }
