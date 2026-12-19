@@ -346,7 +346,7 @@ export class GuanSim {
     this.arrows = [];
     this.fxEvents = [];
 
-    this.raidThreshold = this.mode === 'fast' ? 10 : 14;
+    this.raidThreshold = this.mode === 'fast' ? 14 : 26;
     this.raidsUnlocked = false;
     this.waveNumber = 0;
     this.waveActive = false;
@@ -391,9 +391,9 @@ export class GuanSim {
   addTile(q, r, biome, isStarter = false) {
     const key = hexKey(q, r);
     const maxHp = this.getBaseMaxHp(biome);
-    // Water/Canals appear immediately (so builders never float on water hammering it);
-    // Land plots start as staked blueprints constructed by Builders!
-    const startsBuilt = isStarter || biome === BIOME.WATER;
+    // Only starter tiles begin built; newly staked Water hexes stay pending until connected
+    // to a built, intact tile (so players can't chain blueprints off floating unbuilt water tips)!
+    const startsBuilt = isStarter;
     const tile = {
       q,
       r,
@@ -1567,6 +1567,27 @@ export class GuanSim {
   }
 
   recomputeWorld(isInitial = false) {
+    // Flood any pending Water hexes that are now adjacent to a built, intact tile!
+    // (Keeps Water effortless without letting floating Water tips support build-ahead chaining.)
+    let flooded = true;
+    while (flooded) {
+      flooded = false;
+      for (const t of this.tiles.values()) {
+        if (t.built || t.destroyed || t.biome !== BIOME.WATER) continue;
+        for (const n of hexNeighbors(t.q, t.r)) {
+          const nt = this.tiles.get(hexKey(n.q, n.r));
+          if (nt && nt.built && !nt.destroyed) {
+            t.built = true;
+            t.buildProgress = 100;
+            t.hp = t.maxHp;
+            t.builtAt = this.time;
+            flooded = true;
+            break;
+          }
+        }
+      }
+    }
+
     const hadGreatWall = [...this.features.values()].some((f) => f?.greatWall);
     const hadImperialCity = [...this.features.values()].some((f) => f?.imperialCity);
     const hadTerrace = [...this.features.values()].some((f) => f?.imperialTerrace);
@@ -2347,7 +2368,7 @@ export class GuanSim {
     if (!this.raidsUnlocked) {
       if (this.getRichness() >= this.raidThreshold) {
         this.raidsUnlocked = true;
-        this.waveDuration = this.mode === 'fast' ? 45 : 90 + Math.round(Math.random() * 25);
+        this.waveDuration = this.mode === 'fast' ? 50 : 115 + Math.round(Math.random() * 25);
         this.waveTimer = this.waveDuration;
         this.pushFx('callout', {
           x: 0,
@@ -3265,7 +3286,7 @@ export class GuanSim {
   findNearestBuildOrRepair(q, r, selfVillager = null) {
     const canWorkTile = (t) => {
       if (!t) return false;
-      if (!t.built) return true;
+      if (!t.built) return t.biome !== BIOME.WATER;
       if (t.destroyed) return Boolean(t.rebuildPaid) || this.stone >= 1;
       return t.hp < t.maxHp * 0.92;
     };
@@ -4266,7 +4287,7 @@ export class GuanSim {
     this.priorityRepairKey = data.priorityRepairKey || null;
     this.priorityTowers = new Set(Array.isArray(data.priorityTowers) ? data.priorityTowers : []);
 
-    this.raidThreshold = data.raidThreshold ?? (this.mode === 'fast' ? 10 : 14);
+    this.raidThreshold = data.raidThreshold ?? (this.mode === 'fast' ? 14 : 26);
     this.raidsUnlocked = Boolean(data.raidsUnlocked);
     this.waveNumber = data.waveNumber || 0;
     this.waveActive = Boolean(data.waveActive);
