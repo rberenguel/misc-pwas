@@ -31,13 +31,15 @@
       <div class="stele-strip" id="stele-strip" title="Decipher all 4 Frontier Steles & excavate Antiquities"></div>
 
       <div class="top-right">
-        <div class="res-pill" id="pill-grain" title="Grain / Storage Cap — Granaries (+10) & Hamlets (+4/+6) store Grain to breed workers">
+        <div class="res-pill" id="pill-grain" title="Grain / Storage Cap — Granaries (+6) & Hamlets (+2/+3) store Grain to breed workers & pay rations">
           <span class="dot grain"></span><b id="res-grain">6</b>
           <span class="sub" id="res-grain-cap">/10</span>
+          <span class="rate" id="rate-grain"></span>
         </div>
-        <div class="res-pill" id="pill-stone" title="Stone / Storage Cap — Watchtowers (+6/+10) & Hamlets (+4/+6) store Stone for staking & rebuilding (1 Stone)">
+        <div class="res-pill" id="pill-stone" title="Stone / Storage Cap — Watchtowers (+3/+5) & Hamlets (+1/+2) store Stone for staking, rebuilding & tower upkeep">
           <span class="dot stone"></span><b id="res-stone">8</b>
           <span class="sub" id="res-stone-cap">/14</span>
+          <span class="rate" id="rate-stone"></span>
         </div>
         <div class="res-pill hidden" id="pill-jade" title="Jade — extracted from hidden Jade Veins for Jade Rites">
           <span class="dot jade"></span><b id="res-jade">0</b>
@@ -91,10 +93,13 @@
         <span>★ Celestial Forge</span>
         <span>3 ★</span>
       </button>
-      <button id="btn-summon-lancer" class="lancer-btn hidden" title="Muster an elite Imperial Jade Lancer (rides off-map, hit-and-run lance charges)">
-        <span id="lancer-btn-label">🐎 Jade Lancer (0/3)</span>
-        <span id="lancer-btn-cost">4 Jade</span>
-      </button>
+      <div class="lancer-row hidden" id="lancer-row">
+        <button id="btn-summon-lancer" class="lancer-btn" title="Muster an elite Imperial Jade Lancer (rides off-map, hit-and-run lance charges)">
+          <span id="lancer-btn-label">🐎 Jade Lancer (0/2)</span>
+          <span id="lancer-btn-cost">5 Jade</span>
+        </button>
+        <button id="btn-dismiss-lancer" class="lancer-dismiss-btn hidden" title="Dismiss 1 Imperial Jade Lancer (+2 Jade refund, frees 0.75 Grain/20s upkeep)">−</button>
+      </div>
       <button id="btn-lancer-banner" class="lancer-banner-btn hidden" title="Plant a Jade Rally Pennant anywhere on the scroll/steppe to direct your Lancers">
         <span id="lancer-banner-label">⚑ Direct Lancers</span>
         <span id="lancer-banner-sub">Click steppe</span>
@@ -130,9 +135,10 @@
       <div class="legend-row"><span class="sw hamlet"></span><div><b>Scholar Pavilion (Shūyuàn)</b> Hamlet touching <b>Canal + Ridge</b> → +35% Scholar excavation &amp; study speed</div></div>
       <div class="legend-row"><span class="sw ridge"></span><div><b>Beacon Relay Chain</b> Two <b>Watchtowers within 6 hexes</b> → +15% range &amp; +8s earlier raid warnings</div></div>
 
-      <div class="legend-subhead">RATIONS, MINERALS &amp; ACTS</div>
+      <div class="legend-subhead">UPKEEP, MINERALS &amp; ACTS</div>
       <div class="legend-foot">
-        <b>Rations:</b> Standing Garrison (0.25🌾), Scholars (0.20🌾), and Jade Lancers (0.75🌾) consume <b>Grain</b> every 20s. Running dry puts them on <b>Low Rations</b> (−30% combat &amp; study speed, slower towers) — balance Harvesters or use <b>Call to Arms</b> during raids!<br />
+        <b>Grain Rations (every 20s):</b> Garrison (0.25🌾), Scholars (0.20🌾) &amp; Lancers (0.75🌾). If Grain hits 0, unpaid specialists return to <b>Harvesters</b> automatically: <b>Scholars → Garrison → Lancers</b> (or dismiss Lancers manually with <b>−</b>).<br />
+        <b>Tower Stone Upkeep:</b> Each Watchtower consumes <b>0.15 Stone/20s</b> (0.25 if Fortified); running out cuts tower damage by −25%.<br />
         Excavate <b>Buried Ruins</b> &amp; <b>Antiquities</b> with <b>SCHOLARS</b> to unlock <b>Jade</b> → <b>Iron</b> (+8% tower/unit power) → <b>Star-Iron</b> (+10% range &amp; Celestial Forge). Expanding deeper awakens Act II <b>War-Banner Riders</b> and Act III <b>Mist-Weavers</b> &amp; <b>Siege Carts</b>.
       </div>
     </div>

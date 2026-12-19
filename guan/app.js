@@ -28,9 +28,11 @@ const ui = {
   pillGrain: document.getElementById('pill-grain'),
   resGrain: document.getElementById('res-grain'),
   resGrainCap: document.getElementById('res-grain-cap'),
+  rateGrain: document.getElementById('rate-grain'),
   pillStone: document.getElementById('pill-stone'),
   resStone: document.getElementById('res-stone'),
   resStoneCap: document.getElementById('res-stone-cap'),
+  rateStone: document.getElementById('rate-stone'),
   pillJade: document.getElementById('pill-jade'),
   resJade: document.getElementById('res-jade'),
   pillCinnabar: document.getElementById('pill-cinnabar'),
@@ -46,7 +48,9 @@ const ui = {
   draftCards: document.getElementById('draft-cards'),
   rerollCost: document.getElementById('reroll-cost'),
   btnJadeRite: document.getElementById('btn-jade-rite'),
+  lancerRow: document.getElementById('lancer-row'),
   btnSummonLancer: document.getElementById('btn-summon-lancer'),
+  btnDismissLancer: document.getElementById('btn-dismiss-lancer'),
   lancerBtnLabel: document.getElementById('lancer-btn-label'),
   lancerBtnCost: document.getElementById('lancer-btn-cost'),
   btnLancerBanner: document.getElementById('btn-lancer-banner'),
@@ -546,22 +550,39 @@ function updateHud() {
   const stoneCap = sim.getStoneCap();
   const spawnCost = sim.getSpawnGrainCost();
 
+  const flow = sim.getResourceFlowRates();
+  const formatRate = (net) => {
+    const rounded = Math.round(net * 10) / 10;
+    if (Math.abs(rounded) < 0.05) return { text: '±0', cls: 'flat' };
+    const absTxt = Number.isInteger(Math.abs(rounded)) ? `${Math.abs(rounded)}` : Math.abs(rounded).toFixed(1);
+    return rounded > 0 ? { text: `+${absTxt}`, cls: 'pos' } : { text: `−${absTxt}`, cls: 'neg' };
+  };
+
   ui.resGrain.textContent = sim.grain;
   ui.resGrainCap.textContent = `/${grainCap}`;
+  if (ui.rateGrain) {
+    const r = formatRate(flow.grainNet);
+    ui.rateGrain.textContent = r.text;
+    ui.rateGrain.className = `rate ${r.cls}`;
+  }
   if (ui.pillGrain) {
     ui.pillGrain.classList.toggle('full', sim.grain >= grainCap);
     ui.pillGrain.classList.toggle('low-rations', Boolean(sim.lowRations));
-    const rationRate = sim.getRationRatePerCycle();
-    const rationNote = rationRate > 0 ? ` · Rations upkeep: −${rationRate.toFixed(1)}/20s` : '';
     const needGranary = spawnCost > grainCap ? ' · Build a Granary to store enough for next worker!' : '';
-    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} (Next worker: ${spawnCost} Grain${needGranary})${rationNote}${sim.lowRations ? ' · LOW RATIONS (−30% army & scholars!)' : ''}`;
+    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} · Income +${flow.grainIn.toFixed(1)}/20s · Rations −${flow.grainOut.toFixed(1)}/20s · Net ${flow.grainNet >= 0 ? '+' : ''}${flow.grainNet.toFixed(1)}/20s (Next worker: ${spawnCost}${needGranary})`;
   }
 
   ui.resStone.textContent = sim.stone;
   ui.resStoneCap.textContent = `/${stoneCap}`;
+  if (ui.rateStone) {
+    const r = formatRate(flow.stoneNet);
+    ui.rateStone.textContent = r.text;
+    ui.rateStone.className = `rate ${r.cls}`;
+  }
   if (ui.pillStone) {
     ui.pillStone.classList.toggle('full', sim.stone >= stoneCap);
-    ui.pillStone.title = `Stone ${sim.stone}/${stoneCap} — Watchtowers (+3/+5) & Hamlets (+1/+2) store Stone · Rebuilding razed tiles costs 1 Stone`;
+    ui.pillStone.classList.toggle('low-rations', Boolean(sim.lowStoneUpkeep));
+    ui.pillStone.title = `Stone ${sim.stone}/${stoneCap} · Income +${flow.stoneIn.toFixed(1)}/20s · Tower upkeep −${flow.stoneOut.toFixed(1)}/20s · Net ${flow.stoneNet >= 0 ? '+' : ''}${flow.stoneNet.toFixed(1)}/20s${sim.lowStoneUpkeep ? ' · LOW STONE (Towers −25% dmg!)' : ''}`;
   }
 
   ui.resPop.textContent = sim.villagers.length;
@@ -574,8 +595,8 @@ function updateHud() {
   ui.btnJadeRite.disabled = sim.jade < 3;
 
   // Imperial Jade Lancers (unlocked with Jade Sight)
-  if (ui.btnSummonLancer) {
-    ui.btnSummonLancer.classList.toggle('hidden', !showJade);
+  if (ui.lancerRow && ui.btnSummonLancer) {
+    ui.lancerRow.classList.toggle('hidden', !showJade);
     const lCost = sim.getNextLancerJadeCost();
     const maxL = sim.getMaxLancers();
     const stCount = sim.getStableCount();
@@ -584,6 +605,9 @@ function updateHud() {
     ui.lancerBtnCost.textContent = lCost === null ? 'MAX' : `${lCost} Jade`;
     ui.btnSummonLancer.disabled = lCost === null || sim.jade < lCost;
     ui.btnSummonLancer.title = `Imperial Jade Lancer (${sim.lancers.length}/${maxL} cap = 2 base + ${stCount} Stable${stCount === 1 ? '' : 's'}${forgeExtra ? ` + ${forgeExtra} Forge` : ''}) · Eats 0.75 Grain/20s`;
+    if (ui.btnDismissLancer) {
+      ui.btnDismissLancer.classList.toggle('hidden', sim.lancers.length === 0);
+    }
   }
   if (ui.btnLancerBanner) {
     const hasLancers = sim.lancers.length > 0;
@@ -1062,6 +1086,16 @@ ui.btnSummonLancer.addEventListener('click', () => {
   if (!res.ok) audio.playError();
   else saveNow();
 });
+
+if (ui.btnDismissLancer) {
+  ui.btnDismissLancer.addEventListener('click', () => {
+    audio.unlock();
+    if (sim.dismissJadeLancer()) {
+      audio.playSelect();
+      saveNow();
+    }
+  });
+}
 
 ui.btnLancerBanner.addEventListener('click', () => {
   audio.unlock();

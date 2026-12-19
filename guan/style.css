@@ -297,6 +297,16 @@ html, body, #app {
   color: var(--vermilion);
 }
 
+.res-pill .rate {
+  font-size: 9.5px;
+  font-weight: 800;
+  margin-left: 2px;
+  letter-spacing: 0.01em;
+}
+.res-pill .rate.pos { color: #1b6e52; }
+.res-pill .rate.neg { color: var(--vermilion); }
+.res-pill .rate.flat { color: var(--muted); }
+
 .dot {
   width: 8px;
   height: 8px;
@@ -540,6 +550,33 @@ html, body, #app {
   color: #1c3470;
 }
 .star-btn:hover { background: rgba(45, 76, 150, 0.24); }
+
+.lancer-row {
+  display: flex;
+  gap: 5px;
+  align-items: stretch;
+}
+
+.lancer-row .lancer-btn {
+  flex: 1;
+}
+
+.lancer-dismiss-btn {
+  width: 28px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1.5px solid rgba(168, 38, 30, 0.42);
+  background: rgba(168, 38, 30, 0.09);
+  color: var(--vermilion);
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.lancer-dismiss-btn:hover {
+  background: rgba(168, 38, 30, 0.20);
+}
 
 .lancer-btn {
   border-color: rgba(24, 118, 84, 0.62);

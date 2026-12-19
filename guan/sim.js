@@ -263,6 +263,11 @@ export class GuanSim {
     this.rationTimer = 0;
     this.rationCarry = 0;
     this.lowRations = false;
+    this.stoneUpkeepCarry = 0;
+    this.lowStoneUpkeep = false;
+    this.grainEarnedLog = [];
+    this.stoneEarnedLog = [];
+    this.flowSampleAge = 0;
     this.patchTokens = 0;
     this.patchMode = false;
     this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Iron Sight, 3 = Star-Iron Sight
@@ -523,6 +528,112 @@ export class GuanSim {
 
   getRationRatePerCycle() {
     return this.getRationBreakdown().total;
+  }
+
+  getTowerStoneUpkeepPerCycle() {
+    if (this.zenMode) return 0;
+    let total = 0;
+    for (const [k, t] of this.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const f = this.features.get(k);
+      if (f?.watchtower) {
+        total += f.fortified ? 0.25 : 0.15;
+      }
+    }
+    return total;
+  }
+
+  recordResourceEarned(kind, amount) {
+    if (amount <= 0) return;
+    const log = kind === 'grain' ? this.grainEarnedLog : this.stoneEarnedLog;
+    if (!log) return;
+    log.push({ t: this.time, amt: amount });
+  }
+
+  getResourceFlowRates() {
+    const windowSec = 40;
+    const cutoff = this.time - windowSec;
+    if (this.grainEarnedLog) {
+      while (this.grainEarnedLog.length > 0 && this.grainEarnedLog[0].t < cutoff) {
+        this.grainEarnedLog.shift();
+      }
+    }
+    if (this.stoneEarnedLog) {
+      while (this.stoneEarnedLog.length > 0 && this.stoneEarnedLog[0].t < cutoff) {
+        this.stoneEarnedLog.shift();
+      }
+    }
+
+    const sampleSpan = Math.min(windowSec, Math.max(8, this.flowSampleAge || 0));
+    const measuredGrain = (this.grainEarnedLog || []).reduce((s, e) => s + e.amt, 0) * (20 / sampleSpan);
+    const measuredStone = (this.stoneEarnedLog || []).reduce((s, e) => s + e.amt, 0) * (20 / sampleSpan);
+
+    // Smooth analytical baseline for immediate accuracy on boot/load, blending into 100% measured flow
+    let harvesters = 0;
+    for (const v of this.villagers) {
+      if (v.role === 'harvest') harvesters++;
+    }
+    let pastures = 0;
+    let irrigated = 0;
+    let quarries = 0;
+    for (const [k, t] of this.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      const f = this.features.get(k);
+      if (t.biome === BIOME.PASTURE) {
+        pastures++;
+        if (f?.irrigated || f?.granary) irrigated++;
+      } else if (t.biome === BIOME.RIDGE && (f?.quarry || !f?.watchtower)) {
+        quarries++;
+      }
+    }
+    const boatBonus = this.boats.length * (this.boons.grandBarges ? 1.4 : 0.7);
+    const grainShare = quarries > 0 ? 0.62 : 1.0;
+    const stoneShare = pastures > 0 ? 0.38 : 1.0;
+    const irrRatio = pastures > 0 ? irrigated / pastures : 0;
+    const estGrain = (pastures > 0 ? harvesters * grainShare * (1.8 + irrRatio * 1.1) : 0) + boatBonus;
+    const estStone = (quarries > 0 ? harvesters * stoneShare * 1.55 : 0) + boatBonus;
+
+    const w = Math.min(1, (this.flowSampleAge || 0) / 30);
+    const grainIn = estGrain * (1 - w) + measuredGrain * w;
+    const stoneIn = estStone * (1 - w) + measuredStone * w;
+    const grainOut = this.getRationRatePerCycle();
+    const stoneOut = this.getTowerStoneUpkeepPerCycle();
+
+    return {
+      grainIn,
+      grainOut,
+      grainNet: grainIn - grainOut,
+      stoneIn,
+      stoneOut,
+      stoneNet: stoneIn - stoneOut,
+    };
+  }
+
+  dismissJadeLancer() {
+    if (this.lancers.length === 0) return false;
+    // Dismiss the most wounded Lancer first (or newest if equal)
+    let idx = this.lancers.length - 1;
+    let lowestHp = this.lancers[idx].hp;
+    for (let i = 0; i < this.lancers.length; i++) {
+      if (this.lancers[i].hp < lowestHp) {
+        lowestHp = this.lancers[i].hp;
+        idx = i;
+      }
+    }
+    const [removed] = this.lancers.splice(idx, 1);
+    this.jade += 2;
+    if (this.lancers.length === 0) {
+      this.lancerBanner = null;
+      this.lancerBannerMode = false;
+    }
+    this.pushFx('callout', {
+      x: removed.x,
+      z: removed.z,
+      text: '🐎 Lancer Dismissed (+2 Jade)',
+      color: '#5c4d3e',
+    });
+    this.emit('select');
+    return true;
   }
 
   invokeCelestialForge() {
@@ -1591,59 +1702,132 @@ export class GuanSim {
   }
 
   /**
-   * Standing Army Grain Rations (Option 3A):
-   * Keeping a huge permanent Garrison & Cavalry force drains Grain every 20s,
-   * encouraging lean peacetime Harvesters/Builders/Scholars and using Call to Arms during raids!
+   * Standing Army, Scholar & Watchtower Logistics Upkeep (every 20s):
+   * - Grain Rations: Garrison (0.25), Scholars (0.20), Imperial Lancers (0.75).
+   *   If Grain would go negative, unpaid specialists auto-demobilize back to Harvesters
+   *   in strict priority order: Scholars first -> Garrison next -> Lancers last!
+   * - Watchtower Stone Upkeep: 0.15 Stone/20s per Watchtower (0.25 if Fortified).
    */
   updateArmyRations(dt) {
+    this.flowSampleAge = (this.flowSampleAge || 0) + dt;
     if (this.zenMode) {
       this.lowRations = false;
-      return;
-    }
-    const rate = this.getRationRatePerCycle();
-    if (rate <= 0) {
-      this.lowRations = false;
-      this.rationTimer = 0;
+      this.lowStoneUpkeep = false;
       return;
     }
 
-    // Smooth recovery if player harvests enough Grain or stands down Garrison
-    if (this.lowRations && this.grain >= Math.max(2, Math.ceil(rate))) {
+    const grainRate = this.getRationRatePerCycle();
+    const stoneRate = this.getTowerStoneUpkeepPerCycle();
+
+    // Smooth recovery if player harvests enough Grain/Stone or stands down troops
+    if (this.lowRations && (grainRate <= 0 || this.grain >= Math.max(2, Math.ceil(grainRate)))) {
       this.lowRations = false;
+    }
+    if (this.lowStoneUpkeep && (stoneRate <= 0 || this.stone >= Math.max(2, Math.ceil(stoneRate)))) {
+      this.lowStoneUpkeep = false;
+    }
+
+    if (grainRate <= 0 && stoneRate <= 0) {
+      this.rationTimer = 0;
+      return;
     }
 
     this.rationTimer += dt;
     if (this.rationTimer < 20) return;
     this.rationTimer -= 20;
 
-    this.rationCarry = (this.rationCarry || 0) + rate;
-    const due = Math.floor(this.rationCarry);
-    if (due <= 0) return;
-    this.rationCarry -= due;
-
     const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
     const home = hamlets[0] ? hexToWorld(hamlets[0].q, hamlets[0].r) : { x: 0, z: 0 };
 
-    if (this.grain >= due) {
-      this.grain -= due;
-      this.lowRations = false;
-      if (due >= 2) {
-        this.pushFx('callout', {
-          x: home.x,
-          z: home.z,
-          text: `−${due} Grain (Rations)`,
-          color: '#8c6522',
-        });
+    // 1. Grain Rations + Auto-Demobilization if Grain would go negative!
+    if (grainRate > 0) {
+      this.rationCarry = (this.rationCarry || 0) + grainRate;
+      const due = Math.floor(this.rationCarry);
+      if (due > 0) {
+        this.rationCarry -= due;
+        if (this.grain >= due) {
+          this.grain -= due;
+          this.lowRations = false;
+          if (due >= 2) {
+            this.pushFx('callout', {
+              x: home.x,
+              z: home.z,
+              text: `−${due} Grain (Rations)`,
+              color: '#8c6522',
+            });
+          }
+        } else {
+          let shortfall = due - this.grain;
+          this.grain = 0;
+          this.lowRations = true;
+
+          // Demobilize unpaid specialists back to Harvesters (free!) in order: Scholars -> Garrison -> Lancers
+          let demobScholars = 0;
+          let demobGarrison = 0;
+          let demobLancers = 0;
+          let rolesChanged = false;
+
+          while (shortfall > 0 && this.roleQuotas.scholar > 0) {
+            this.roleQuotas.scholar--;
+            this.roleQuotas.harvest++;
+            demobScholars++;
+            rolesChanged = true;
+            shortfall -= 0.20;
+          }
+          while (shortfall > 0 && this.roleQuotas.garrison > 0) {
+            this.roleQuotas.garrison--;
+            this.roleQuotas.harvest++;
+            demobGarrison++;
+            rolesChanged = true;
+            shortfall -= 0.25;
+          }
+          if (rolesChanged) {
+            if (this.rallyActive && demobGarrison > 0) this.rallyActive = false;
+            this.rebalanceVillagerRoles();
+            this.emit('role_change');
+          }
+          if (shortfall > 0 && this.lancers.length > 0) {
+            this.dismissJadeLancer();
+            demobLancers++;
+          }
+
+          const parts = [];
+          if (demobScholars > 0) parts.push(`${demobScholars} Scholar${demobScholars > 1 ? 's' : ''}`);
+          if (demobGarrison > 0) parts.push(`${demobGarrison} Garrison`);
+          if (demobLancers > 0) parts.push(`${demobLancers} Lancer`);
+          const msg = parts.length > 0
+            ? `🌾 Out of Grain: ${parts.join(' + ')} → Harvesters!`
+            : '⚠ Low Rations! (−30% Army & Scholars)';
+          this.pushFx('callout', {
+            x: home.x,
+            z: home.z,
+            text: msg,
+            color: '#a8261e',
+          });
+        }
       }
-    } else {
-      this.grain = 0;
-      this.lowRations = true;
-      this.pushFx('callout', {
-        x: home.x,
-        z: home.z,
-        text: '⚠ Low Rations! (−30% Army & Scholars)',
-        color: '#a8261e',
-      });
+    }
+
+    // 2. Watchtower Stone Upkeep (keeps Stone Quarries relevant late-game!)
+    if (stoneRate > 0) {
+      this.stoneUpkeepCarry = (this.stoneUpkeepCarry || 0) + stoneRate;
+      const stoneDue = Math.floor(this.stoneUpkeepCarry);
+      if (stoneDue > 0) {
+        this.stoneUpkeepCarry -= stoneDue;
+        if (this.stone >= stoneDue) {
+          this.stone -= stoneDue;
+          this.lowStoneUpkeep = false;
+        } else {
+          this.stone = 0;
+          this.lowStoneUpkeep = true;
+          this.pushFx('callout', {
+            x: home.x,
+            z: home.z + 0.45,
+            text: '⚠ Low Stone: Towers −25% dmg!',
+            color: '#6b4226',
+          });
+        }
+      }
     }
   }
 
@@ -1690,6 +1874,7 @@ export class GuanSim {
       const cap = this.getGrainCap();
       const added = Math.max(0, Math.min(amt, cap - this.grain));
       this.grain += added;
+      this.recordResourceEarned('grain', amt);
       this.pushFx('callout', {
         x, z,
         text: added > 0 ? `⛵ +${added} Grain` : '⛵ Grain Full!',
@@ -1700,6 +1885,7 @@ export class GuanSim {
       const cap = this.getStoneCap();
       const added = Math.max(0, Math.min(amt, cap - this.stone));
       this.stone += added;
+      this.recordResourceEarned('stone', amt);
       this.pushFx('callout', {
         x, z,
         text: added > 0 ? `⛵ +${added} Stone` : '⛵ Stone Full!',
@@ -2272,6 +2458,7 @@ export class GuanSim {
         const cap = this.getGrainCap();
         const added = Math.max(0, Math.min(v.carryAmount, cap - this.grain));
         this.grain += added;
+        this.recordResourceEarned('grain', v.carryAmount);
         this.pushFx('callout', {
           x: v.x, z: v.z,
           text: added > 0 ? `+${added} Grain` : 'Grain Full',
@@ -2281,6 +2468,7 @@ export class GuanSim {
         const cap = this.getStoneCap();
         const added = Math.max(0, Math.min(v.carryAmount, cap - this.stone));
         this.stone += added;
+        this.recordResourceEarned('stone', v.carryAmount);
         this.pushFx('callout', {
           x: v.x, z: v.z,
           text: added > 0 ? `+${added} Stone` : 'Stone Full',
@@ -2721,7 +2909,8 @@ export class GuanSim {
       }
 
       if (target) {
-        const dmg = Math.round((f.fortified ? 22 : 16) * (this.boons.bow ? 1.35 : 1.0) * cinnMult);
+        const stoneMult = this.lowStoneUpkeep ? 0.75 : 1.0;
+        const dmg = Math.round((f.fortified ? 22 : 16) * (this.boons.bow ? 1.35 : 1.0) * cinnMult * stoneMult);
         const rationSlow = this.lowRations ? 1.55 : 1.0;
         t.fireCooldown = ((f.fortified ? 0.95 : 1.15) / Math.pow(archers, 0.72)) * rationSlow;
         this.arrows.push({
@@ -3328,6 +3517,8 @@ export class GuanSim {
       rationTimer: this.rationTimer || 0,
       rationCarry: this.rationCarry || 0,
       lowRations: Boolean(this.lowRations),
+      stoneUpkeepCarry: this.stoneUpkeepCarry || 0,
+      lowStoneUpkeep: Boolean(this.lowStoneUpkeep),
       patchTokens: this.patchTokens,
       patchMode: this.patchMode,
       veinSight: this.veinSight,
@@ -3415,6 +3606,11 @@ export class GuanSim {
     this.rationTimer = data.rationTimer ?? 0;
     this.rationCarry = data.rationCarry ?? 0;
     this.lowRations = Boolean(data.lowRations);
+    this.stoneUpkeepCarry = data.stoneUpkeepCarry ?? 0;
+    this.lowStoneUpkeep = Boolean(data.lowStoneUpkeep);
+    this.grainEarnedLog = [];
+    this.stoneEarnedLog = [];
+    this.flowSampleAge = 0;
     this.patchTokens = data.patchTokens ?? 0;
     this.patchMode = Boolean(data.patchMode && this.patchTokens > 0);
     this.veinSight = data.veinSight ?? 0;
