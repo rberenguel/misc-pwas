@@ -352,6 +352,8 @@ export function computeTileFeatures(tileMap) {
       quarry: false,
       courtyard: false,
       bridge: false,
+      greatWall: false,
+      wallSize: 0,
       clusterSize: 1,
       clusterId: 0,
     });
@@ -430,6 +432,10 @@ export function computeTileFeatures(tileMap) {
             if (size >= 3) f.fortified = true;
           } else {
             f.quarry = true;
+          }
+          if (size >= 9) {
+            f.greatWall = true;
+            f.wallSize = size;
           }
         });
       }
@@ -733,6 +739,9 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
     if (nf.beaconRelay && (!of || !of.beaconRelay)) {
       effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'tower', label: '✦ BEACON RELAY (+15%)' });
     }
+    if (nf.greatWall && (!of || !of.greatWall)) {
+      effects.push({ q: tile.q, r: tile.r, key: k, isNeighbor, kind: 'fortified_tower', label: '長城 THE GREAT WALL' });
+    }
   }
 
   const steleLinks = [];
@@ -782,6 +791,7 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
   if (newGranaries > 0) tags.push(`+${newGranaries} Granary`);
   if (newIrrigated > 0) tags.push(`+${newIrrigated} Irrigated (2×)`);
   if (newCourtyards > 0) tags.push('+Courtyard');
+  if (effects.some((e) => e.label.includes('THE GREAT WALL'))) tags.unshift('長城 THE GREAT WALL!');
   if (effects.some((e) => e.label.includes('SCHOLAR PAVILION'))) tags.push('★ Scholar Pavilion (+35%)');
   if (effects.some((e) => e.label.includes('IMPERIAL STABLE'))) tags.push('🐎 Imperial Stable');
   if (effects.some((e) => e.label.includes('BEACON RELAY'))) tags.push('✦ Beacon Relay');
@@ -797,7 +807,7 @@ export function previewPlacementSynergies(cells, tileMap, _currentFeatures, stel
  * - RIDGES are heavy barriers (cost = 18.0), strongly funneling cavalry around walls!
  * - Open steppe & Roads: cost 1.0.
  */
-export function buildCavalryFlowField(tileMap, arenaRadius = 23) {
+export function buildCavalryFlowField(tileMap, arenaRadius = 23, features = null) {
   const dist = new Map();
   const next = new Map();
   const pq = [];
@@ -828,7 +838,7 @@ export function buildCavalryFlowField(tileMap, arenaRadius = 23) {
     if (!t || !t.built || t.destroyed) return 1.0;
     switch (t.biome) {
       case BIOME.WATER: return Infinity; // Hard barrier: steppe cavalry CANNOT cross rivers!
-      case BIOME.RIDGE: return 18.0;     // Strong wall funnel
+      case BIOME.RIDGE: return features?.get(hexKey(q, r))?.greatWall ? 34.0 : 18.0; // Great Wall funnels hordes dramatically!
       case BIOME.ROAD: return 0.9;
       case BIOME.PASTURE: return 1.3;
       case BIOME.HAMLET: return 1.3;
@@ -935,7 +945,10 @@ export function findVillagerPath(startQ, startR, goalQ, goalR, tileMap, steleKey
           // Cross bridged canals reasonably; strongly avoid unbridged open water so workers don't walk on water
           const hasBridge = features?.get(nk)?.bridge;
           moveCost = hasBridge ? 1.8 : 14.0;
-        } else if (tile.biome === BIOME.RIDGE) moveCost = 1.25;
+        } else if (tile.biome === BIOME.RIDGE) {
+          // Great Wall battlement walkways let workers & Pikemen stride at near-Road speed!
+          moveCost = features?.get(nk)?.greatWall ? 0.70 : 1.25;
+        }
       }
 
       const ng = curr.g + moveCost;

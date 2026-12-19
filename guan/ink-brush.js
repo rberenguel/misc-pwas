@@ -714,9 +714,15 @@ export function paintHexIllustration(ctx, tile, f, tileMap, centerX, centerY, sc
   }
 
   if (tile.biome === BIOME.RIDGE) {
-    // Paint illustrated shan-shui mountain rock silhouette behind either Watchtower or Quarry!
-    paintShanShuiRidge(ctx, sx, sy, s, inkFrac, looseness, seed);
-    if (f?.watchtower) {
+    // Paint illustrated shan-shui mountain rock silhouette behind Watchtower, Great Wall, or Quarry!
+    paintShanShuiRidge(ctx, sx, sy, s, f?.greatWall ? inkFrac * 0.78 : inkFrac, looseness, seed);
+    if (f?.greatWall) {
+      if (f.watchtower) {
+        paintGreatWallBastion(ctx, sx, sy - 3 * s, s, manned, inkFrac, looseness, time, seed);
+      } else {
+        paintGreatWallTurret(ctx, sx, sy + 1 * s, s, inkFrac, looseness, seed);
+      }
+    } else if (f?.watchtower) {
       paintBeaconWatchtower(ctx, sx, sy - 4 * s, s, Boolean(f.fortified), manned, inkFrac, looseness, time, seed);
     } else {
       // Unobtrusive small dark-ink slate rocks nestled cleanly in the foreground foothills below the ridge
@@ -1289,6 +1295,274 @@ function paintBeaconWatchtower(ctx, sx, sy, s, fortified, manned, inkFrac, loose
     ctx.arc(sx, flameY - 0.6 * s, 1.5 * s, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+}
+
+/**
+ * Paint a continuous crenellated Great Wall (長城) stone rampart segment draping
+ * across two connected Great Wall Ridge hexes like a Song/Ming ink scroll!
+ */
+export function paintGreatWallSegment(ctx, tileA, tileB, centerX, centerY, scale, {
+  looseness = 0.15,
+  seed = 707,
+} = {}) {
+  const s = scale / 44;
+  const pA = hexToIso(tileA.q, tileA.r, scale);
+  const pB = hexToIso(tileB.q, tileB.r, scale);
+  const ax = centerX + pA.x;
+  const ay = centerY + pA.y + 3 * s;
+  const bx = centerX + pB.x;
+  const by = centerY + pB.y + 3 * s;
+
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy);
+  if (len < 4) return;
+
+  // Gentle upward mountain-saddle arch along the rampart
+  const mx = (ax + bx) * 0.5;
+  const my = (ay + by) * 0.5 - 5.0 * s;
+  const wallH = 7.8 * s;
+
+  const evalCurve = (u) => {
+    const inv = 1 - u;
+    return {
+      x: inv * inv * ax + 2 * inv * u * mx + u * u * bx,
+      y: inv * inv * ay + 2 * inv * u * my + u * u * by,
+    };
+  };
+
+  const steps = 8;
+  const botPts = [];
+  const topPts = [];
+  for (let i = 0; i <= steps; i++) {
+    const pt = evalCurve(i / steps);
+    botPts.push(pt);
+    topPts.push({ x: pt.x, y: pt.y - wallH });
+  }
+
+  // 1. Soft ink grounding shadow under the stone rampart base
+  ctx.save();
+  ctx.strokeStyle = 'rgba(34, 28, 24, 0.22)';
+  ctx.lineWidth = 5.5 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(ax, ay + 1.8 * s);
+  ctx.quadraticCurveTo(mx, my + 1.8 * s, bx, by + 1.8 * s);
+  ctx.stroke();
+
+  // 2. Warm weathered limestone & ash-ochre masonry body
+  ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.20], ['paynes_grey', 0.22]], 0.96);
+  ctx.beginPath();
+  ctx.moveTo(botPts[0].x, botPts[0].y);
+  for (let i = 1; i <= steps; i++) ctx.lineTo(botPts[i].x, botPts[i].y);
+  for (let i = steps; i >= 0; i--) ctx.lineTo(topPts[i].x, topPts[i].y);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle shaded lower masonry course for dimensional solidity
+  ctx.fillStyle = 'rgba(42, 36, 32, 0.16)';
+  ctx.beginPath();
+  ctx.moveTo(botPts[0].x, botPts[0].y);
+  for (let i = 1; i <= steps; i++) ctx.lineTo(botPts[i].x, botPts[i].y);
+  for (let i = steps; i >= 0; i--) ctx.lineTo(botPts[i].x, botPts[i].y - wallH * 0.42);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Crenellated battlements (merlons) along the top parapet crest!
+  const merlonCount = Math.max(4, Math.floor(len / (6.8 * s)));
+  const mw = Math.max(2.4 * s, (len / merlonCount) * 0.46);
+  const mh = 2.8 * s;
+  ctx.fillStyle = '#e8dec8';
+  ctx.strokeStyle = 'rgba(28, 22, 18, 0.88)';
+  ctx.lineWidth = 1.05 * s;
+  for (let i = 0; i < merlonCount; i++) {
+    const u = (i + 0.5) / merlonCount;
+    const pt = evalCurve(u);
+    ctx.fillRect(pt.x - mw * 0.5, pt.y - wallH - mh, mw, mh);
+    ctx.strokeRect(pt.x - mw * 0.5, pt.y - wallH - mh, mw, mh);
+  }
+
+  // Subtle vertical masonry ashlar seam ticks along the wall face
+  ctx.strokeStyle = 'rgba(48, 40, 32, 0.34)';
+  ctx.lineWidth = 0.8 * s;
+  for (let i = 1; i < merlonCount; i++) {
+    const pt = evalCurve(i / merlonCount);
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y - wallH * 0.85);
+    ctx.lineTo(pt.x, pt.y - wallH * 0.15);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 4. Crisp hand-brushed calligraphic parapet rim & foundation outline
+  paintBrushStroke(ctx, topPts, {
+    width: 1.5 * s,
+    color: 'rgba(24, 20, 18, 0.90)',
+    looseness: looseness * 0.35,
+    seed: seed + 1,
+  });
+  paintBrushStroke(ctx, botPts, {
+    width: 1.65 * s,
+    color: 'rgba(26, 22, 18, 0.86)',
+    looseness: looseness * 0.4,
+    seed: seed + 2,
+  });
+}
+
+/**
+ * Compact square crenellated parapet turret capping non-watchtower Great Wall bends & ridges.
+ */
+function paintGreatWallTurret(ctx, sx, sy, s, inkFrac, looseness, seed) {
+  if (inkFrac <= 0.18) return;
+  const w = 13.5 * s;
+  const h = 11.0 * s;
+  const baseY = sy + 4.5 * s;
+
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (inkFrac - 0.15) / 0.5);
+  ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.22], ['paynes_grey', 0.24]], 0.96);
+  ctx.fillRect(sx - w * 0.5, baseY - h, w, h);
+  ctx.fillStyle = 'rgba(42, 36, 32, 0.18)';
+  ctx.fillRect(sx - w * 0.5, baseY - h * 0.38, w, h * 0.38);
+
+  // Three crisp merlons crowning the turret
+  const mw = 3.0 * s;
+  const mh = 2.6 * s;
+  ctx.fillStyle = '#ece2cc';
+  ctx.strokeStyle = 'rgba(26, 20, 16, 0.88)';
+  ctx.lineWidth = 1.0 * s;
+  for (let i = -1; i <= 1; i++) {
+    const mx = sx + i * 4.4 * s - mw * 0.5;
+    ctx.fillRect(mx, baseY - h - mh, mw, mh);
+    ctx.strokeRect(mx, baseY - h - mh, mw, mh);
+  }
+  ctx.restore();
+
+  paintBrushStroke(ctx, [
+    { x: sx - w * 0.5, y: baseY },
+    { x: sx - w * 0.5, y: baseY - h },
+    { x: sx + w * 0.5, y: baseY - h },
+    { x: sx + w * 0.5, y: baseY },
+  ], { width: 1.45 * s, color: 'rgba(26, 22, 18, 0.90)', drawFrac: inkFrac, looseness: looseness * 0.35, seed: seed + 11 });
+}
+
+/**
+ * Grand Gatehouse Bastion (關樓 Guānlóu): Watchtower embedded in The Great Wall!
+ * Wider stepped stone masonry bastion, arched frontier gate, vermilion-trimmed twin eaves,
+ * and twin signal braziers when manned.
+ */
+function paintGreatWallBastion(ctx, sx, sy, s, manned, inkFrac, looseness, time, seed) {
+  const baseY = sy + 9 * s;
+  const botW = 24 * s;
+  const midW = 19 * s;
+  const h1 = 16 * s;
+  const h2 = 11 * s;
+
+  // 1. Broad tapered Great Wall gatehouse masonry plinth + dark arched pass gate
+  if (inkFrac > 0.18) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.22], ['paynes_grey', 0.26]], 0.96);
+    ctx.beginPath();
+    ctx.moveTo(sx - botW * 0.5, baseY);
+    ctx.lineTo(sx - midW * 0.5, baseY - h1);
+    ctx.lineTo(sx + midW * 0.5, baseY - h1);
+    ctx.lineTo(sx + botW * 0.5, baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dark arched stone pass tunnel
+    ctx.fillStyle = '#241c1a';
+    ctx.beginPath();
+    ctx.arc(sx, baseY - 3.8 * s, 3.6 * s, Math.PI, 0);
+    ctx.lineTo(sx + 3.6 * s, baseY);
+    ctx.lineTo(sx - 3.6 * s, baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crenellated stone gallery merlons at deck height
+    const deckY = baseY - h1;
+    ctx.fillStyle = '#eee5d0';
+    ctx.strokeStyle = 'rgba(26, 20, 16, 0.86)';
+    ctx.lineWidth = 0.95 * s;
+    for (let i = -2; i <= 2; i++) {
+      ctx.fillRect(sx + i * 4.2 * s - 1.5 * s, deckY - 2.6 * s, 3.0 * s, 2.6 * s);
+      ctx.strokeRect(sx + i * 4.2 * s - 1.5 * s, deckY - 2.6 * s, 3.0 * s, 2.6 * s);
+    }
+
+    // Upper vermilion-pillared watch pavilion atop the bastion
+    const pavY = deckY - 2.5 * s;
+    ctx.fillStyle = '#a42a1e';
+    ctx.fillRect(sx - 7.0 * s, pavY - h2, 14.0 * s, h2);
+    ctx.fillStyle = '#f5ecd9';
+    ctx.fillRect(sx - 4.8 * s, pavY - h2 * 0.85, 9.6 * s, h2 * 0.65);
+    ctx.restore();
+  }
+
+  paintBrushStroke(ctx, [
+    { x: sx - botW * 0.5, y: baseY },
+    { x: sx - midW * 0.5, y: baseY - h1 },
+    { x: sx + midW * 0.5, y: baseY - h1 },
+    { x: sx + botW * 0.5, y: baseY },
+  ], { width: 1.6 * s, color: 'rgba(24, 20, 18, 0.92)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 50 });
+
+  // 2. Sweeping imperial dark-slate & vermilion curved gatehouse roof
+  const ry = baseY - h1 - 2.5 * s - h2;
+  const tipY = ry - 8.5 * s;
+  if (inkFrac > 0.35) {
+    ctx.save();
+    ctx.fillStyle = kmRgbCss([['paynes_grey', 0.65], ['alizarin_crimson', 0.16]], 0.95);
+    ctx.beginPath();
+    ctx.moveTo(sx - 13.5 * s, ry + 2.0 * s);
+    ctx.quadraticCurveTo(sx - 5.5 * s, ry - 3.5 * s, sx - 3.2 * s, tipY);
+    ctx.lineTo(sx + 3.2 * s, tipY);
+    ctx.quadraticCurveTo(sx + 5.5 * s, ry - 3.5 * s, sx + 13.5 * s, ry + 2.0 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  paintBrushStroke(ctx, [
+    { x: sx - 14.8 * s, y: ry - 0.5 * s },
+    { x: sx - 12.8 * s, y: ry + 2.0 * s },
+    { x: sx - 3.2 * s, y: tipY },
+    { x: sx + 3.2 * s, y: tipY },
+    { x: sx + 12.8 * s, y: ry + 2.0 * s },
+    { x: sx + 14.8 * s, y: ry - 0.5 * s },
+  ], { width: 1.85 * s, color: 'rgba(22, 18, 16, 0.94)', drawFrac: inkFrac, looseness: looseness * 0.4, seed: seed + 54 });
+
+  // 3. Twin flaming signal braziers + wolf-smoke when manned!
+  if (manned && inkFrac > 0.7) {
+    const flameY = baseY - h1 - 4.5 * s;
+    for (const side of [-1, 1]) {
+      const fx = sx + side * 10.5 * s;
+      const flick = Math.sin(time * 7.5 + seed + side) * 1.1 * s;
+      const smokePts = [];
+      for (let i = 0; i <= 4; i++) {
+        const u = i / 4;
+        smokePts.push({
+          x: fx + Math.sin(time * 2.4 + u * 4 + seed + side) * (2 + u * 3.5) * s + u * 5 * s,
+          y: flameY - 3 * s - u * 15 * s,
+        });
+      }
+      paintBrushStroke(ctx, smokePts, {
+        width: 2.0 * s,
+        color: 'rgba(64, 58, 54, 0.28)',
+        taperStart: 0.35,
+        taperEnd: 0.9,
+        looseness: 0.4,
+        seed: seed + 62 + side,
+      });
+      ctx.save();
+      ctx.fillStyle = '#d9481e';
+      ctx.beginPath();
+      ctx.arc(fx, flameY, 2.7 * s + flick * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f6c84c';
+      ctx.beginPath();
+      ctx.arc(fx, flameY - 0.5 * s, 1.3 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
   }
 }
 

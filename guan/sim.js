@@ -537,7 +537,9 @@ export class GuanSim {
       if (!t.built || t.destroyed) continue;
       const f = this.features.get(k);
       if (f?.watchtower) {
-        total += f.fortified ? 0.25 : 0.15;
+        const base = f.fortified ? 0.25 : 0.15;
+        // Watchtowers integrated into The Great Wall cost −40% Stone upkeep!
+        total += f.greatWall ? base * 0.60 : base;
       }
     }
     return total;
@@ -1288,11 +1290,40 @@ export class GuanSim {
   }
 
   recomputeWorld(isInitial = false) {
+    const hadGreatWall = [...this.features.values()].some((f) => f?.greatWall);
     const activeMap = new Map();
     for (const [k, t] of this.tiles.entries()) {
       if (t.built && !t.destroyed) activeMap.set(k, t);
     }
     this.features = computeTileFeatures(activeMap);
+
+    // Great Wall durability bonus (+60% max HP) & triumphant milestone callout!
+    let hasGreatWall = false;
+    let wallBannerPos = null;
+    for (const [k, t] of activeMap.entries()) {
+      const f = this.features.get(k);
+      if (t.biome === BIOME.RIDGE) {
+        const targetMax = Math.round(this.getBaseMaxHp(BIOME.RIDGE) * (f?.greatWall ? 1.6 : 1.0));
+        if (t.maxHp !== targetMax) {
+          const frac = t.maxHp > 0 ? Math.min(1, t.hp / t.maxHp) : 1;
+          t.maxHp = targetMax;
+          t.hp = Math.round(targetMax * frac);
+        }
+      }
+      if (f?.greatWall) {
+        hasGreatWall = true;
+        if (!wallBannerPos) wallBannerPos = hexToWorld(t.q, t.r);
+      }
+    }
+    if (!isInitial && !hadGreatWall && hasGreatWall && wallBannerPos) {
+      this.pushFx('callout', {
+        x: wallBannerPos.x,
+        z: wallBannerPos.z,
+        text: '長城 THE GREAT WALL RISES!',
+        color: '#a8261e',
+      });
+      this.emit('stele_completed');
+    }
 
     // Check Stele connections
     for (const stele of this.steles) {
@@ -1372,7 +1403,7 @@ export class GuanSim {
     this.ensureProceduralOuterRings();
 
     // Rebuild cavalry flow-field dynamically around current frontier extent
-    this.cavalryFlow = buildCavalryFlowField(this.tiles, Math.min(48, Math.max(20, maxD + 10)));
+    this.cavalryFlow = buildCavalryFlowField(this.tiles, Math.min(48, Math.max(20, maxD + 10)), this.features);
     // Clamp Grain & Stone cleanly to physical storage capacity (e.g. if a Granary or Watchtower is razed)
     if (this.tiles.size > 0) {
       this.grain = Math.min(this.grain, this.getGrainCap());
@@ -2128,9 +2159,10 @@ export class GuanSim {
         const d = Math.hypot(dx, dz);
 
         const tileHere = this.tiles.get(hexKey(v.q, v.r));
+        const featHere = tileHere ? this.features.get(tileHere.key) : null;
         const isMilitaryMarch = v.role === 'garrison' && (v.taskType === 'garrison' || this.warningFired || this.waveActive);
         let tileSpeed = isMilitaryMarch ? 1.22 : 0.58;
-        if (tileHere?.biome === BIOME.ROAD) tileSpeed = isMilitaryMarch ? 1.65 : 0.84;
+        if (tileHere?.biome === BIOME.ROAD || featHere?.greatWall) tileSpeed = isMilitaryMarch ? 1.65 : 0.84;
         else if (tileHere?.biome === BIOME.WATER) tileSpeed = isMilitaryMarch ? 0.65 : 0.36;
         const stepDist = tileSpeed * speedMult * dt;
 
@@ -2286,8 +2318,9 @@ export class GuanSim {
       const mdz = dest.z - v.z;
       const md = Math.hypot(mdx, mdz);
       const tileHere = this.tiles.get(hexKey(v.q, v.r));
-      // Brisk military march speed so Pikemen arrive at the threatened border in time!
-      const baseSpd = tileHere?.biome === BIOME.ROAD ? 1.55 : 1.15;
+      const featHere = tileHere ? this.features.get(tileHere.key) : null;
+      // Brisk military march speed on Roads & Great Wall battlement walkways!
+      const baseSpd = (tileHere?.biome === BIOME.ROAD || featHere?.greatWall) ? 1.55 : 1.15;
       const step = baseSpd * speedMult * dt;
       if (md > 0.01) v.facing = Math.atan2(mdx, mdz);
 
@@ -2910,7 +2943,8 @@ export class GuanSim {
 
       if (target) {
         const stoneMult = this.lowStoneUpkeep ? 0.75 : 1.0;
-        const dmg = Math.round((f.fortified ? 22 : 16) * (this.boons.bow ? 1.35 : 1.0) * cinnMult * stoneMult);
+        const wallDmgMult = f.greatWall ? 1.20 : 1.0;
+        const dmg = Math.round((f.fortified ? 22 : 16) * (this.boons.bow ? 1.35 : 1.0) * cinnMult * stoneMult * wallDmgMult);
         const rationSlow = this.lowRations ? 1.55 : 1.0;
         t.fireCooldown = ((f.fortified ? 0.95 : 1.15) / Math.pow(archers, 0.72)) * rationSlow;
         this.arrows.push({
@@ -3427,12 +3461,14 @@ export class GuanSim {
       } else if (a.targetType === 'villager') {
         const v = this.villagers.find((x) => x.id === a.targetId);
         if (v && v.state !== 'garrisoned') {
-          // Border Pikemen brace lightly against arrows (-28% on flat land, -45% on Ridge crags)
-          // so unsupported frontline infantry take real casualties in heavy raids!
+          // Border Pikemen brace against arrows (−28% flat, −45% Ridge, −55% on The Great Wall!)
           let incoming = a.damage;
           if (v.isPikeman) {
-            const tileUnder = this.tiles.get(hexKey(v.q, v.r));
-            incoming = Math.max(1, Math.round(incoming * (tileUnder?.biome === BIOME.RIDGE ? 0.55 : 0.72)));
+            const kUnder = hexKey(v.q, v.r);
+            const tileUnder = this.tiles.get(kUnder);
+            const featUnder = this.features.get(kUnder);
+            const mult = featUnder?.greatWall ? 0.45 : tileUnder?.biome === BIOME.RIDGE ? 0.55 : 0.72;
+            incoming = Math.max(1, Math.round(incoming * mult));
           }
           v.hp -= incoming;
           v.hurtFlash = 1;

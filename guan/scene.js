@@ -11,6 +11,7 @@ import {
   BIOME_INFO,
   hexDist,
   hexKey,
+  hexNeighbors,
   hexToWorld,
   worldToHex,
 } from './hex.js';
@@ -20,6 +21,7 @@ import {
   ISO_Y_SQUASH,
   kmRgbCss,
   paintBrushStroke,
+  paintGreatWallSegment,
   paintHexBlueprint,
   paintHexIllustration,
   paintJadeVeinMarker,
@@ -1056,6 +1058,32 @@ export class GuanScene {
 
     // PASS 2: Depth-Sorted Illustrated Buildings, Landmarks, Boats, Workers, Pikemen, Wraiths & Deaths
     const drawables = [];
+
+    // Continuous Great Wall (長城) rampart segments bridging every connected Great Wall Ridge pair!
+    for (const item of visibleTiles) {
+      const { key, tile, wp } = item;
+      const st = tilePaintState.get(key);
+      if (st.destroyed || st.inkFrac <= 0.35) continue;
+      const f = sim.features.get(key);
+      if (!f?.greatWall) continue;
+      for (const n of hexNeighbors(tile.q, tile.r)) {
+        const nk = hexKey(n.q, n.r);
+        if (nk <= key) continue; // Draw each connected wall edge once
+        const nt = sim.tiles.get(nk);
+        const nf = sim.features.get(nk);
+        if (!nt || !nt.built || nt.destroyed || !nf?.greatWall) continue;
+        const nwp = hexToWorld(nt.q, nt.r, 1);
+        drawables.push({
+          z: (wp.z + nwp.z) * 0.5 - 0.025,
+          draw: () => {
+            paintGreatWallSegment(ctx, tile, nt, cx, cy, scale, {
+              looseness: this.looseness,
+              seed: Math.abs((tile.q * 31 + tile.r * 17) ^ (nt.q * 53 + nt.r * 29)) + 700,
+            });
+          },
+        });
+      }
+    }
 
     for (const item of visibleTiles) {
       const { key, tile, wp, sx, sy } = item;

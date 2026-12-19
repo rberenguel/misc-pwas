@@ -808,14 +808,19 @@ function describeExistingHex(hex) {
         const stoneCapAdd = f.fortified ? 5 : 3;
         const prio = sim.priorityTowers.has(key) ? '★ PRIORITY ' : '';
         const relayTag = f.beaconRelay ? ' · ✦ Beacon Relay (+15% range)' : '';
-        return `🗼 ${prio}${f.fortified ? 'Fortified ' : ''}Watchtower (${t.occupants.length}/${cap} archers · +${stoneCapAdd} Stone cap${relayTag}) — Click to toggle Priority Garrison${veinTag}`;
+        const wallTag = f.greatWall ? ' · 長城 Great Wall (+20% dmg, −40% Stone upkeep)' : '';
+        const label = f.greatWall ? 'Gatehouse Bastion' : `${f.fortified ? 'Fortified ' : ''}Watchtower`;
+        return `🗼 ${prio}${label} (${t.occupants.length}/${cap} archers · +${stoneCapAdd} Stone cap${relayTag}${wallTag}) — Click to toggle Priority Garrison${veinTag}`;
       }
-      return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower (+3 Stone cap)${veinTag}`;
+      if (f.greatWall) {
+        return `長城 Great Wall Rampart (+60% HP · Road-speed parapet walkway · −55% Pikeman arrow dmg)${veinTag}`;
+      }
+      return `⛏ Stone Quarry & Wall — HARVEST mines Stone · 2+ Ridges → Watchtower · 9+ → Great Wall${veinTag}`;
     case BIOME.PASTURE:
       if (f.granary) return `🏛 Granary (+6 Grain cap${f.irrigated ? ' · Irrigated 2×' : ''}) — Grain storehouse · Link via Canal → Trade Boat${veinTag}`;
       if (f.stable) return `🐎 Imperial Stable (+1 Lancer cap, −1 Jade cost, 2× Lancer heal${f.irrigated ? ' · Irrigated 2×' : ''})${veinTag}`;
-      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary · +2 Roads → Stable${veinTag}`;
-      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary · +2 Roads → Imperial Stable${veinTag}`;
+      if (f.irrigated) return `✦ Irrigated Pasture (2× Grain) — Boosted by Canal · 3+ → Granary · 3+ Roads (or 2+Hamlet) → Stable${veinTag}`;
+      return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary · 3+ Roads (or 2+Hamlet) → Stable${veinTag}`;
     case BIOME.WATER:
       return '🌊 Canal — Blocks spectral horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
     case BIOME.HAMLET:
