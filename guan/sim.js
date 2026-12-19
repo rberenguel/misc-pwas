@@ -268,6 +268,7 @@ export class GuanSim {
     this.grainEarnedLog = [];
     this.stoneEarnedLog = [];
     this.flowSampleAge = 0;
+    this.lastFullCalloutAt = { grain: -99, stone: -99, jade: -99 };
     this.patchTokens = 0;
     this.patchMode = false;
     this.tileSwapsUsed = 0;
@@ -2048,6 +2049,14 @@ export class GuanSim {
     }
   }
 
+  maybePushFullCallout(kind, x, z, text, color) {
+    if (!this.lastFullCalloutAt) this.lastFullCalloutAt = { grain: -99, stone: -99, jade: -99 };
+    const last = this.lastFullCalloutAt[kind] ?? -99;
+    if (this.time - last < 12) return;
+    this.lastFullCalloutAt[kind] = this.time;
+    this.pushFx('callout', { x, z, text, color });
+  }
+
   deliverBoatCargo(boat, x, z) {
     const amt = this.boons.grandBarges ? 2 : 1;
     if (boat.cargo === 'grain') {
@@ -2055,31 +2064,31 @@ export class GuanSim {
       const added = Math.max(0, Math.min(amt, cap - this.grain));
       this.grain += added;
       this.recordResourceEarned('grain', amt);
-      this.pushFx('callout', {
-        x, z,
-        text: added > 0 ? `⛵ +${added} Grain` : '⛵ Grain Full!',
-        color: added > 0 ? '#8f6514' : '#9c6820',
-      });
+      if (added > 0) {
+        this.pushFx('callout', { x, z, text: `⛵ +${added} Grain`, color: '#8f6514' });
+      } else {
+        this.maybePushFullCallout('grain', x, z, '⛵ Grain Full', '#9c6820');
+      }
       boat.cargo = 'stone';
     } else {
       const cap = this.getStoneCap();
       const added = Math.max(0, Math.min(amt, cap - this.stone));
       this.stone += added;
       this.recordResourceEarned('stone', amt);
-      this.pushFx('callout', {
-        x, z,
-        text: added > 0 ? `⛵ +${added} Stone` : '⛵ Stone Full!',
-        color: added > 0 ? '#454e59' : '#6c6252',
-      });
+      if (added > 0) {
+        this.pushFx('callout', { x, z, text: `⛵ +${added} Stone`, color: '#454e59' });
+      } else {
+        this.maybePushFullCallout('stone', x, z, '⛵ Stone Full', '#6c6252');
+      }
       boat.cargo = 'grain';
     }
     if (this.boons.jadeBarges) {
       const addedJ = this.addJade(1);
-      this.pushFx('callout', {
-        x: x + 0.3, z: z - 0.3,
-        text: addedJ > 0 ? '◆ +1 Jade' : '◆ Jade Full!',
-        color: addedJ > 0 ? '#1b6e52' : '#5c6b63',
-      });
+      if (addedJ > 0) {
+        this.pushFx('callout', { x: x + 0.3, z: z - 0.3, text: '◆ +1 Jade', color: '#1b6e52' });
+      } else {
+        this.maybePushFullCallout('jade', x + 0.3, z - 0.3, '◆ Jade Full', '#5c6b63');
+      }
     }
   }
 
@@ -2645,28 +2654,28 @@ export class GuanSim {
         const added = Math.max(0, Math.min(v.carryAmount, cap - this.grain));
         this.grain += added;
         this.recordResourceEarned('grain', v.carryAmount);
-        this.pushFx('callout', {
-          x: v.x, z: v.z,
-          text: added > 0 ? `+${added} Grain` : 'Grain Full',
-          color: added > 0 ? '#8a6212' : '#9c6820',
-        });
+        if (added > 0) {
+          this.pushFx('callout', { x: v.x, z: v.z, text: `+${added} Grain`, color: '#8a6212' });
+        } else {
+          this.maybePushFullCallout('grain', v.x, v.z, 'Grain Full', '#9c6820');
+        }
       } else if (v.carry === 'stone') {
         const cap = this.getStoneCap();
         const added = Math.max(0, Math.min(v.carryAmount, cap - this.stone));
         this.stone += added;
         this.recordResourceEarned('stone', v.carryAmount);
-        this.pushFx('callout', {
-          x: v.x, z: v.z,
-          text: added > 0 ? `+${added} Stone` : 'Stone Full',
-          color: added > 0 ? '#454e59' : '#6c6252',
-        });
+        if (added > 0) {
+          this.pushFx('callout', { x: v.x, z: v.z, text: `+${added} Stone`, color: '#454e59' });
+        } else {
+          this.maybePushFullCallout('stone', v.x, v.z, 'Stone Full', '#6c6252');
+        }
       } else if (v.carry === 'jade') {
         const added = this.addJade(v.carryAmount);
-        this.pushFx('callout', {
-          x: v.x, z: v.z,
-          text: added > 0 ? `◆ +${added} Jade` : '◆ Jade Full',
-          color: added > 0 ? '#1b6e52' : '#5c6b63',
-        });
+        if (added > 0) {
+          this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${added} Jade`, color: '#1b6e52' });
+        } else {
+          this.maybePushFullCallout('jade', v.x, v.z, '◆ Jade Full', '#5c6b63');
+        }
       } else if (v.carry === 'iron' || v.carry === 'cinnabar') {
         this.cinnabar += v.carryAmount;
         this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Iron`, color: '#7c5330' });

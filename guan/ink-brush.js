@@ -1319,7 +1319,106 @@ export function paintGreatWallSegment(ctx, tileA, tileB, centerX, centerY, scale
   const len = Math.hypot(dx, dy);
   if (len < 4) return;
 
-  // Gentle upward mountain-saddle arch along the rampart
+  // Detect steep/vertical (North-South) hex-to-hex segments where pure vertical extrusion collapses to a line!
+  const isVertical = Math.abs(dx) < Math.abs(dy) * 0.42;
+  if (isVertical) {
+    // Draw a broad, substantial isometric N-S crenellated stone causeway with shaded east wall face!
+    const topY = Math.min(ay, by) - 2.5 * s;
+    const botY = Math.max(ay, by) - 2.5 * s;
+    const topX = ay < by ? ax : bx;
+    const botX = ay < by ? bx : ax;
+    const halfW = 4.2 * s;
+    const steps = 6;
+    const leftPts = [];
+    const rightPts = [];
+    const midPts = [];
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      // Gentle S-curve hugging the mountain spine
+      const sway = Math.sin(u * Math.PI) * 1.6 * s;
+      const cx = topX + (botX - topX) * u + sway;
+      const cy = topY + (botY - topY) * u;
+      midPts.push({ x: cx, y: cy });
+      leftPts.push({ x: cx - halfW, y: cy });
+      rightPts.push({ x: cx + halfW, y: cy });
+    }
+
+    ctx.save();
+    // Soft ink grounding shadow along the east (right) slope
+    ctx.strokeStyle = 'rgba(34, 28, 24, 0.22)';
+    ctx.lineWidth = 4.0 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(rightPts[0].x + 1.8 * s, rightPts[0].y + 1.0 * s);
+    for (let i = 1; i <= steps; i++) ctx.lineTo(rightPts[i].x + 1.8 * s, rightPts[i].y + 1.0 * s);
+    ctx.stroke();
+
+    // Main sunlit stone parapet walkway (left to right)
+    ctx.fillStyle = kmRgbCss([['yellow_ochre', 0.20], ['paynes_grey', 0.20]], 0.96);
+    ctx.beginPath();
+    ctx.moveTo(leftPts[0].x, leftPts[0].y);
+    for (let i = 1; i <= steps; i++) ctx.lineTo(leftPts[i].x, leftPts[i].y);
+    for (let i = steps; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Shaded eastern masonry batter wall along the right strip
+    ctx.fillStyle = 'rgba(42, 36, 32, 0.20)';
+    ctx.beginPath();
+    ctx.moveTo(midPts[0].x + 0.6 * s, midPts[0].y);
+    for (let i = 1; i <= steps; i++) ctx.lineTo(midPts[i].x + 0.6 * s, midPts[i].y);
+    for (let i = steps; i >= 0; i--) ctx.lineTo(rightPts[i].x, rightPts[i].y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle transverse stone flagstone steps & side merlon notches (no ladder bars!)
+    const segSpan = botY - topY;
+    const notchCount = Math.max(3, Math.floor(segSpan / (7.5 * s)));
+    ctx.strokeStyle = 'rgba(48, 40, 32, 0.34)';
+    ctx.lineWidth = 0.85 * s;
+    for (let i = 1; i < notchCount; i++) {
+      const u = i / notchCount;
+      const sway = Math.sin(u * Math.PI) * 1.6 * s;
+      const cx = topX + (botX - topX) * u + sway;
+      const cy = topY + segSpan * u;
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW + 1.2 * s, cy);
+      ctx.lineTo(cx + halfW - 1.2 * s, cy);
+      ctx.stroke();
+    }
+
+    // Crisp outer battlement merlon nubs along both stone rims
+    ctx.fillStyle = '#ece2cc';
+    ctx.strokeStyle = 'rgba(26, 20, 16, 0.88)';
+    ctx.lineWidth = 0.95 * s;
+    for (let i = 0; i < notchCount; i++) {
+      const u = (i + 0.5) / notchCount;
+      const sway = Math.sin(u * Math.PI) * 1.6 * s;
+      const cx = topX + (botX - topX) * u + sway;
+      const cy = topY + segSpan * u;
+      ctx.fillRect(cx - halfW - 0.9 * s, cy - 1.6 * s, 2.0 * s, 3.2 * s);
+      ctx.strokeRect(cx - halfW - 0.9 * s, cy - 1.6 * s, 2.0 * s, 3.2 * s);
+      ctx.fillRect(cx + halfW - 1.1 * s, cy - 1.6 * s, 2.0 * s, 3.2 * s);
+      ctx.strokeRect(cx + halfW - 1.1 * s, cy - 1.6 * s, 2.0 * s, 3.2 * s);
+    }
+    ctx.restore();
+
+    paintBrushStroke(ctx, leftPts, {
+      width: 1.55 * s,
+      color: 'rgba(24, 20, 18, 0.90)',
+      looseness: looseness * 0.35,
+      seed: seed + 1,
+    });
+    paintBrushStroke(ctx, rightPts, {
+      width: 1.65 * s,
+      color: 'rgba(24, 20, 18, 0.88)',
+      looseness: looseness * 0.35,
+      seed: seed + 2,
+    });
+    return;
+  }
+
+  // Gentle upward mountain-saddle arch along horizontal & diagonal ramparts
   const mx = (ax + bx) * 0.5;
   const my = (ay + by) * 0.5 - 5.0 * s;
   const wallH = 7.8 * s;
