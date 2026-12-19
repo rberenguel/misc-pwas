@@ -608,7 +608,9 @@ function bfsWaterPath(startKey, goalKey, waterComp) {
 }
 
 export function validatePlacement(cells, tileMap, landmarkKeys, maxRadius = Infinity) {
-  let touchesSettlement = false;
+  let touchesBuilt = false;
+  let touchesUnbuilt = false;
+  let touchesRazed = false;
   for (const c of cells) {
     if (Number.isFinite(maxRadius) && hexDist(0, 0, c.q, c.r) > maxRadius) {
       return { valid: false, reason: 'Outside frontier bounds' };
@@ -620,17 +622,23 @@ export function validatePlacement(cells, tileMap, landmarkKeys, maxRadius = Infi
     if (landmarkKeys.has(k)) {
       return { valid: false, reason: 'Cannot build on top of a Landmark' };
     }
-    if (!touchesSettlement) {
+    if (!touchesBuilt) {
       for (const n of hexNeighbors(c.q, c.r)) {
-        if (tileMap.has(hexKey(n.q, n.r))) {
-          touchesSettlement = true;
+        const nt = tileMap.get(hexKey(n.q, n.r));
+        if (!nt) continue;
+        if (nt.built && !nt.destroyed) {
+          touchesBuilt = true;
           break;
         }
+        if (!nt.built) touchesUnbuilt = true;
+        else if (nt.destroyed) touchesRazed = true;
       }
     }
   }
-  if (!touchesSettlement) {
-    return { valid: false, reason: 'Must connect to settlement' };
+  if (!touchesBuilt) {
+    if (touchesUnbuilt) return { valid: false, reason: 'Wait for adjacent tile to finish building' };
+    if (touchesRazed) return { valid: false, reason: 'Rebuild adjacent razed tile first' };
+    return { valid: false, reason: 'Must connect to built settlement' };
   }
   return { valid: true, reason: '' };
 }
