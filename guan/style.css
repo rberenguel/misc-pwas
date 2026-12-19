@@ -505,6 +505,7 @@ html, body, #app {
 
 .reroll-bar-btn,
 .jade-rite-btn,
+.swap-btn,
 .star-btn,
 .lancer-btn,
 .lancer-banner-btn,
@@ -537,7 +538,24 @@ html, body, #app {
   background: rgba(30, 140, 102, 0.25);
 }
 
+.swap-btn {
+  border-color: rgba(27, 110, 82, 0.50);
+  background: rgba(27, 110, 82, 0.10);
+  color: #14543e;
+}
+
+.swap-btn:hover:not(:disabled) {
+  background: rgba(27, 110, 82, 0.22);
+}
+
+.swap-btn.active {
+  border-color: #1b6e52;
+  background: #1b6e52;
+  color: #faf3e4;
+}
+
 .jade-rite-btn:disabled,
+.swap-btn:disabled,
 .star-btn:disabled,
 .lancer-btn:disabled {
   opacity: 0.45;

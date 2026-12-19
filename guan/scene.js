@@ -1056,6 +1056,24 @@ export class GuanScene {
     // 4. Placement Preview Wash & Synergy Rings (underneath buildings/units or subtly over paper)
     this.paintPlacementPreview(ctx, preview, sim, cx, cy, scale);
 
+    // Highlight selected tile when in Jade Tile Swap mode!
+    if (sim.swapMode && sim.swapFirstKey) {
+      const sel = sim.tiles.get(sim.swapFirstKey);
+      if (sel) {
+        const iso = worldToIso(hexToWorld(sel.q, sel.r, 1).x, hexToWorld(sel.q, sel.r, 1).z, 0, scale);
+        const pulse = 0.72 + 0.28 * Math.sin(this.animClock * 5.2);
+        ctx.save();
+        ctx.strokeStyle = `rgba(27, 110, 82, ${(0.92 * pulse).toFixed(2)})`;
+        ctx.fillStyle = `rgba(38, 168, 116, ${(0.18 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 2.6 * s;
+        ctx.beginPath();
+        ctx.ellipse(cx + iso.x, cy + iso.y + 1 * s, scale * 0.86, scale * ISO_Y_SQUASH * 0.86, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // PASS 2: Depth-Sorted Illustrated Buildings, Landmarks, Boats, Workers, Pikemen, Wraiths & Deaths
     const drawables = [];
 

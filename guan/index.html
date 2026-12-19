@@ -41,8 +41,9 @@
           <span class="sub" id="res-stone-cap">/14</span>
           <span class="rate" id="rate-stone"></span>
         </div>
-        <div class="res-pill hidden" id="pill-jade" title="Jade — extracted from hidden Jade Veins for Jade Rites">
+        <div class="res-pill hidden" id="pill-jade" title="Jade / Vault Cap (1.5× most expensive Jade action) — extracted from Jade Veins for Rites, Tile Swaps & Lancers">
           <span class="dot jade"></span><b id="res-jade">0</b>
+          <span class="sub" id="res-jade-cap">/8</span>
         </div>
         <div class="res-pill hidden" id="pill-cinnabar" title="Iron — each Iron mined adds +8% Watchtower, Pikeman & Lancer power">
           <span class="dot iron"></span><b id="res-cinnabar">0</b>
@@ -88,6 +89,10 @@
       <button id="btn-jade-rite" class="jade-rite-btn hidden" title="Spend 3 Jade: heal workers, restore razed plots & make selected piece Free">
         <span>◆ Jade Rite</span>
         <span>3 Jade</span>
+      </button>
+      <button id="btn-swap-tiles" class="swap-btn hidden" title="Spend Jade to swap the biomes of any 2 built tiles (cost increases +1 Jade per swap)">
+        <span id="swap-btn-label">⇄ Swap Tiles</span>
+        <span id="swap-btn-cost">3 Jade</span>
       </button>
       <button id="btn-celestial-forge" class="star-btn hidden" title="Spend 3 Star-Iron: +1 Max Jade Lancer cap, +2 Hole Patches & temper all Lancers +40 HP">
         <span>★ Celestial Forge</span>
@@ -139,7 +144,8 @@
       <div class="legend-subhead">UPKEEP, MINERALS &amp; ACTS</div>
       <div class="legend-foot">
         <b>Grain Rations (every 20s):</b> Garrison (0.25🌾), Scholars (0.20🌾) &amp; Lancers (0.75🌾). If Grain hits 0, unpaid specialists return to <b>Harvesters</b> automatically: <b>Scholars → Garrison → Lancers</b> (or dismiss Lancers manually with <b>−</b>).<br />
-        <b>Tower Stone Upkeep:</b> Each Watchtower consumes <b>0.15 Stone/20s</b> (0.25 if Fortified); running out cuts tower damage by −25%.<br />
+        <b>Tower Stone Upkeep:</b> Each Watchtower consumes <b>0.15 Stone/20s</b> (0.25 if Fortified, −40% on Great Wall); running out cuts tower damage by −25%.<br />
+        <b>Jade Vault &amp; Tile Swap:</b> Jade storage scales to <b>1.5×</b> your priciest Jade action. Use <b>⇄ Swap Tiles</b> (escalating Jade cost) to reshape built hexes into better rivers, Granaries, Stables, or Great Walls.<br />
         Excavate <b>Buried Ruins</b> &amp; <b>Antiquities</b> with <b>SCHOLARS</b> to unlock <b>Jade</b> → <b>Iron</b> (+8% tower/unit power) → <b>Star-Iron</b> (+10% range &amp; Celestial Forge). Expanding deeper awakens Act II <b>War-Banner Riders</b> and Act III <b>Mist-Weavers</b> &amp; <b>Siege Carts</b>.
       </div>
     </div>

@@ -270,6 +270,9 @@ export class GuanSim {
     this.flowSampleAge = 0;
     this.patchTokens = 0;
     this.patchMode = false;
+    this.tileSwapsUsed = 0;
+    this.swapMode = false;
+    this.swapFirstKey = null;
     this.veinSight = 0; // 0 = hidden, 1 = Jade Sight, 2 = Iron Sight, 3 = Star-Iron Sight
     this.pendingRelicChoice = null;
     this.collectedSeals = [];
@@ -483,9 +486,153 @@ export class GuanSim {
       return false;
     }
     this.lancerBannerMode = false;
+    this.swapMode = false;
+    this.swapFirstKey = null;
     this.patchMode = force === null ? !this.patchMode : Boolean(force);
     this.emit('select');
     return this.patchMode;
+  }
+
+  getTileSwapJadeCost() {
+    return 3 + (this.tileSwapsUsed || 0);
+  }
+
+  /**
+   * Dynamic Jade Vault Cap: 1.5x the most expensive Jade purchase currently available
+   * (Jade Rite, Tile Swap, or next Imperial Jade Lancer) so Jade stays meaningful!
+   */
+  getJadeCap() {
+    const n = this.lancers.length;
+    const hasStable = this.getStableCount() > 0;
+    const nextLancerCost = this.getNextLancerJadeCost()
+      ?? Math.max(4, 5 + n * 4 + Math.floor((n * (n - 1)) / 2) - (hasStable ? 1 : 0));
+    const maxBuyable = Math.max(3, this.getTileSwapJadeCost(), nextLancerCost);
+    return Math.ceil(maxBuyable * 1.5);
+  }
+
+  addJade(amount) {
+    if (amount <= 0) return 0;
+    const cap = this.getJadeCap();
+    const added = Math.max(0, Math.min(amount, Math.max(0, cap - this.jade)));
+    this.jade += added;
+    return added;
+  }
+
+  toggleSwapMode(force = null) {
+    const next = force === null ? !this.swapMode : Boolean(force);
+    if (next && this.jade < this.getTileSwapJadeCost()) {
+      this.swapMode = false;
+      this.swapFirstKey = null;
+      return false;
+    }
+    this.patchMode = false;
+    this.lancerBannerMode = false;
+    this.swapMode = next;
+    this.swapFirstKey = null;
+    this.emit('select');
+    return this.swapMode;
+  }
+
+  handleSwapClick(q, r) {
+    const key = hexKey(q, r);
+    const tile = this.tiles.get(key);
+    if (!tile || !tile.built || tile.destroyed) {
+      return { ok: false, reason: 'Select a built, intact tile to swap' };
+    }
+    if (!this.swapFirstKey) {
+      this.swapFirstKey = key;
+      this.emit('select');
+      return { ok: true, step: 1, tile };
+    }
+    if (this.swapFirstKey === key) {
+      this.swapFirstKey = null;
+      this.emit('select');
+      return { ok: true, step: 0 };
+    }
+    return this.swapTiles(this.swapFirstKey, key);
+  }
+
+  swapTiles(keyA, keyB) {
+    const tA = this.tiles.get(keyA);
+    const tB = this.tiles.get(keyB);
+    if (!tA || !tB || !tA.built || !tB.built || tA.destroyed || tB.destroyed) {
+      return { ok: false, reason: 'Both tiles must be built and intact' };
+    }
+    if (tA.biome === tB.biome) {
+      return { ok: false, reason: 'Pick two different biomes to swap' };
+    }
+    const cost = this.getTileSwapJadeCost();
+    if (this.jade < cost) {
+      return { ok: false, reason: `Need ${cost} Jade` };
+    }
+    this.jade -= cost;
+    this.tileSwapsUsed = (this.tileSwapsUsed || 0) + 1;
+    this.swapMode = false;
+    this.swapFirstKey = null;
+
+    // Release any garrisoned archers perched on either tile so they reassign cleanly
+    for (const t of [tA, tB]) {
+      for (const vid of [...(t.occupants || [])]) {
+        const v = this.villagers.find((x) => x.id === vid);
+        if (v) {
+          v.garrisonKey = null;
+          v.state = 'idle';
+        }
+      }
+      t.occupants = [];
+    }
+
+    const oldA = tA.biome;
+    const oldB = tB.biome;
+    tA.biome = oldB;
+    tB.biome = oldA;
+
+    for (const t of [tA, tB]) {
+      const frac = t.maxHp > 0 ? Math.min(1, t.hp / t.maxHp) : 1;
+      t.maxHp = this.getBaseMaxHp(t.biome);
+      t.hp = Math.max(10, Math.round(t.maxHp * frac));
+      t.builtAt = this.time;
+    }
+
+    // Gently step any villager off a tile that just turned into Water onto adjacent land!
+    for (const v of this.villagers) {
+      const vk = hexKey(v.q, v.r);
+      const under = this.tiles.get(vk);
+      if (under && under.biome === BIOME.WATER && (vk === keyA || vk === keyB)) {
+        const other = vk === keyA ? tB : tA;
+        let safe = other.biome !== BIOME.WATER ? other : null;
+        if (!safe) {
+          for (const n of hexNeighbors(under.q, under.r)) {
+            const nt = this.tiles.get(hexKey(n.q, n.r));
+            if (nt && nt.built && !nt.destroyed && nt.biome !== BIOME.WATER) {
+              safe = nt;
+              break;
+            }
+          }
+        }
+        if (safe) {
+          const wp = hexToWorld(safe.q, safe.r);
+          v.q = safe.q;
+          v.r = safe.r;
+          v.x = wp.x + (v.jitterX || 0);
+          v.z = wp.z + (v.jitterZ || 0);
+          v.path = [];
+          v.state = 'idle';
+        }
+      }
+    }
+
+    this.recomputeWorld(false);
+    const wpA = hexToWorld(tA.q, tA.r);
+    const wpB = hexToWorld(tB.q, tB.r);
+    this.pushFx('callout', {
+      x: (wpA.x + wpB.x) * 0.5,
+      z: (wpA.z + wpB.z) * 0.5,
+      text: `⇄ Swapped ${BIOME_INFO[oldA].name} ↔ ${BIOME_INFO[oldB].name} (−${cost} Jade)`,
+      color: '#1b6e52',
+    });
+    this.emit('stele_completed');
+    return { ok: true, step: 2, cost };
   }
 
   getStableCount() {
@@ -702,6 +849,8 @@ export class GuanSim {
       return false;
     }
     this.patchMode = false;
+    this.swapMode = false;
+    this.swapFirstKey = null;
     this.lancerBannerMode = force === null ? !this.lancerBannerMode : Boolean(force);
     this.emit('select');
     return this.lancerBannerMode;
@@ -1925,8 +2074,12 @@ export class GuanSim {
       boat.cargo = 'grain';
     }
     if (this.boons.jadeBarges) {
-      this.jade += 1;
-      this.pushFx('callout', { x: x + 0.3, z: z - 0.3, text: '◆ +1 Jade', color: '#1b6e52' });
+      const addedJ = this.addJade(1);
+      this.pushFx('callout', {
+        x: x + 0.3, z: z - 0.3,
+        text: addedJ > 0 ? '◆ +1 Jade' : '◆ Jade Full!',
+        color: addedJ > 0 ? '#1b6e52' : '#5c6b63',
+      });
     }
   }
 
@@ -2508,8 +2661,12 @@ export class GuanSim {
           color: added > 0 ? '#454e59' : '#6c6252',
         });
       } else if (v.carry === 'jade') {
-        this.jade += v.carryAmount;
-        this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Jade`, color: '#1b6e52' });
+        const added = this.addJade(v.carryAmount);
+        this.pushFx('callout', {
+          x: v.x, z: v.z,
+          text: added > 0 ? `◆ +${added} Jade` : '◆ Jade Full',
+          color: added > 0 ? '#1b6e52' : '#5c6b63',
+        });
       } else if (v.carry === 'iron' || v.carry === 'cinnabar') {
         this.cinnabar += v.carryAmount;
         this.pushFx('callout', { x: v.x, z: v.z, text: `◆ +${v.carryAmount} Iron`, color: '#7c5330' });
@@ -2847,6 +3004,7 @@ export class GuanSim {
   findBestGatherSite(q, r) {
     const grainFull = this.grain >= this.getGrainCap();
     const stoneFull = this.stone >= this.getStoneCap();
+    const jadeFull = this.jade >= this.getJadeCap();
     const preferStone = !stoneFull && (grainFull || this.stone < this.grain * 0.9 || this.stone < 5);
     const pastures = [];
     const quarries = [];
@@ -2855,7 +3013,7 @@ export class GuanSim {
       if (!t.built || t.destroyed) continue;
       if (this.veinSight >= 1 && t.biome !== BIOME.WATER) {
         const vein = this.getVein(t.q, t.r);
-        if (vein && vein.tier <= this.veinSight) veinSites.push(t);
+        if (vein && vein.tier <= this.veinSight && !(vein.kind === 'jade' && jadeFull)) veinSites.push(t);
       }
       if (!grainFull && t.biome === BIOME.PASTURE) pastures.push(t);
       else if (!stoneFull && t.biome === BIOME.RIDGE) {
@@ -3557,6 +3715,7 @@ export class GuanSim {
       lowStoneUpkeep: Boolean(this.lowStoneUpkeep),
       patchTokens: this.patchTokens,
       patchMode: this.patchMode,
+      tileSwapsUsed: this.tileSwapsUsed || 0,
       veinSight: this.veinSight,
       pendingRelicChoiceId: this.pendingRelicChoice ? this.pendingRelicChoice.id : null,
       collectedSeals: this.collectedSeals.map((s) => ({ ...s })),
@@ -3649,6 +3808,9 @@ export class GuanSim {
     this.flowSampleAge = 0;
     this.patchTokens = data.patchTokens ?? 0;
     this.patchMode = Boolean(data.patchMode && this.patchTokens > 0);
+    this.tileSwapsUsed = data.tileSwapsUsed ?? 0;
+    this.swapMode = false;
+    this.swapFirstKey = null;
     this.veinSight = data.veinSight ?? 0;
     this.collectedSeals = Array.isArray(data.collectedSeals) ? data.collectedSeals.map((s) => ({ ...s })) : [];
     this.totalPiecesPlaced = data.totalPiecesPlaced || 0;

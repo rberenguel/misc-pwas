@@ -35,6 +35,7 @@ const ui = {
   rateStone: document.getElementById('rate-stone'),
   pillJade: document.getElementById('pill-jade'),
   resJade: document.getElementById('res-jade'),
+  resJadeCap: document.getElementById('res-jade-cap'),
   pillCinnabar: document.getElementById('pill-cinnabar'),
   resCinnabar: document.getElementById('res-cinnabar'),
   pillStarIron: document.getElementById('pill-star-iron'),
@@ -48,6 +49,9 @@ const ui = {
   draftCards: document.getElementById('draft-cards'),
   rerollCost: document.getElementById('reroll-cost'),
   btnJadeRite: document.getElementById('btn-jade-rite'),
+  btnSwapTiles: document.getElementById('btn-swap-tiles'),
+  swapBtnLabel: document.getElementById('swap-btn-label'),
+  swapBtnCost: document.getElementById('swap-btn-cost'),
   lancerRow: document.getElementById('lancer-row'),
   btnSummonLancer: document.getElementById('btn-summon-lancer'),
   btnDismissLancer: document.getElementById('btn-dismiss-lancer'),
@@ -589,10 +593,28 @@ function updateHud() {
   ui.resPopCap.textContent = `/${sim.getPopCap()}`;
 
   const showJade = sim.veinSight >= 1 || sim.jade > 0 || sim.lancers.length > 0;
+  const jadeCap = sim.getJadeCap();
   ui.pillJade.classList.toggle('hidden', !showJade);
+  ui.pillJade.classList.toggle('full', sim.jade >= jadeCap);
   ui.resJade.textContent = sim.jade;
+  if (ui.resJadeCap) ui.resJadeCap.textContent = `/${jadeCap}`;
+  ui.pillJade.title = `Jade ${sim.jade}/${jadeCap} (Vault cap = 1.5× most expensive Jade purchase) — Rites, Tile Swaps & Lancers`;
   ui.btnJadeRite.classList.toggle('hidden', !showJade);
   ui.btnJadeRite.disabled = sim.jade < 3;
+
+  if (ui.btnSwapTiles) {
+    const swapCost = sim.getTileSwapJadeCost();
+    ui.btnSwapTiles.classList.toggle('hidden', !showJade);
+    ui.btnSwapTiles.classList.toggle('active', Boolean(sim.swapMode));
+    ui.btnSwapTiles.disabled = !sim.swapMode && sim.jade < swapCost;
+    if (sim.swapMode) {
+      ui.swapBtnLabel.textContent = sim.swapFirstKey ? '⇄ Pick 2nd tile…' : '⇄ Pick 1st tile…';
+      ui.swapBtnCost.textContent = 'Esc cancel';
+    } else {
+      ui.swapBtnLabel.textContent = '⇄ Swap Tiles';
+      ui.swapBtnCost.textContent = `${swapCost} Jade`;
+    }
+  }
 
   // Imperial Jade Lancers (unlocked with Jade Sight)
   if (ui.lancerRow && ui.btnSummonLancer) {
@@ -842,6 +864,17 @@ function updatePreviewUi(preview, activeHex) {
     return;
   }
 
+  if (sim.swapMode) {
+    const cost = sim.getTileSwapJadeCost();
+    const first = sim.swapFirstKey ? sim.tiles.get(sim.swapFirstKey) : null;
+    ui.previewPill.classList.remove('hidden', 'invalid');
+    ui.touchConfirm.classList.add('hidden');
+    ui.previewPill.textContent = first
+      ? `⇄ Selected ${BIOME_INFO[first.biome].name} — click a 2nd built tile to swap (${cost} Jade · Esc cancel)`
+      : `⇄ Swap Mode — click 1st built tile to reorder (${cost} Jade · Esc cancel)`;
+    return;
+  }
+
   if (activeHex) {
     const info = describeExistingHex(activeHex);
     if (info) {
@@ -1076,6 +1109,16 @@ ui.btnJadeRite.addEventListener('click', () => {
   if (!res.ok) audio.playError();
 });
 
+if (ui.btnSwapTiles) {
+  ui.btnSwapTiles.addEventListener('click', () => {
+    audio.unlock();
+    const ok = sim.toggleSwapMode();
+    if (!ok && !sim.swapMode) audio.playError();
+    else audio.playSelect();
+    renderDraftTray();
+  });
+}
+
 if (ui.btnCelestialForge) {
   ui.btnCelestialForge.addEventListener('click', () => {
     audio.unlock();
@@ -1242,6 +1285,30 @@ canvas.addEventListener('pointerup', (e) => {
       renderDraftTray();
       return;
     }
+    // Jade Tile Swap mode: click 1st built tile, then 2nd built tile to exchange biomes!
+    if (sim.swapMode) {
+      if (dragButton === 2) {
+        sim.toggleSwapMode(false);
+        renderDraftTray();
+        return;
+      }
+      const hex = scene.screenToHex(e.clientX, e.clientY);
+      if (hex) {
+        const res = sim.handleSwapClick(hex.q, hex.r);
+        if (res.ok) {
+          if (res.step === 2) {
+            audio.playStele();
+            saveNow();
+          } else {
+            audio.playSelect();
+          }
+          renderDraftTray();
+        } else {
+          audio.playError();
+        }
+      }
+      return;
+    }
     if (e.pointerType === 'touch') {
       const h = scene.screenToHex(e.clientX, e.clientY);
       if (!h) return;
@@ -1341,6 +1408,10 @@ window.addEventListener('keydown', (e) => {
       sim.toggleLancerBannerMode(false);
       renderDraftTray();
     }
+    if (sim.swapMode) {
+      sim.toggleSwapMode(false);
+      renderDraftTray();
+    }
   }
 });
 
@@ -1388,7 +1459,7 @@ function frame(now) {
       sim.steleKeys.has(hexKey(activeHex.q, activeHex.r)) ||
       sim.relics.some((r) => r.discovered && r.key === hexKey(activeHex.q, activeHex.r))
     : false;
-  const preview = started && activeHex && !hoveringOccupied && !sim.pendingRelicChoice && !sim.lancerBannerMode
+  const preview = started && activeHex && !hoveringOccupied && !sim.pendingRelicChoice && !sim.lancerBannerMode && !sim.swapMode
     ? sim.previewPiece(activeHex.q, activeHex.r)
     : null;
 
