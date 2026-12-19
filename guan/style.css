@@ -826,6 +826,11 @@ html, body, #app {
   background: rgba(255, 254, 249, 0.96);
 }
 
+.role-card.idle-notice {
+  border-color: rgba(168, 108, 22, 0.62);
+  background: rgba(212, 154, 34, 0.12);
+}
+
 .role-top {
   display: flex;
   align-items: center;

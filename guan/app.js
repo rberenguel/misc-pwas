@@ -773,10 +773,18 @@ function updateHud() {
   }
 
   const scholarSub = document.getElementById('sub-scholar');
+  const scholarCard = document.querySelector('.role-card[data-role="scholar"]');
+  const scholarsIdle = sim.roleQuotas.scholar > 0 && !sim.hasActiveScholarWork();
+  if (scholarCard) scholarCard.classList.toggle('idle-notice', scholarsIdle);
   if (scholarSub) {
     if (sim.lowRations) {
       scholarSub.textContent = '⚠ LOW RATIONS (−30% spd)';
       scholarSub.style.color = '#a8261e';
+    } else if (scholarsIdle) {
+      scholarSub.textContent = rations.scholars >= 0.2
+        ? `Idle (no sites) · −${fmtRation(rations.scholars)}🌾/20s`
+        : 'Idle · expand to Ruin/Stele';
+      scholarSub.style.color = '#9a5812';
     } else if (rations.scholars >= 0.4) {
       scholarSub.textContent = `Ruins & Steles · −${fmtRation(rations.scholars)}🌾/20s`;
       scholarSub.style.color = rations.scholars >= 1.6 ? '#8c5316' : '';

@@ -1197,6 +1197,12 @@ export class GuanSim {
    * Act 2: Jade Steppe (dual-front raids + War-Banner Riders)
    * Act 3: Deep Frontier (Mist-Weavers, Siege Carts & deep outer Antiquities)
    */
+  hasActiveScholarWork() {
+    if (this.relics.some((r) => r.discovered && r.connected && !r.excavated)) return true;
+    if (this.steles.some((s) => s.connected && !s.completed)) return true;
+    return false;
+  }
+
   getScholarSpeedMult() {
     let pavilions = 0;
     for (const [k, t] of this.tiles.entries()) {
