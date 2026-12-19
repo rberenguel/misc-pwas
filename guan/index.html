@@ -59,6 +59,7 @@
           <button id="btn-center" class="icon-btn" title="Center Scroll Camera (C)">◎</button>
           <button id="btn-pause" class="icon-btn" title="Pause / Resume (Space)">⏸</button>
           <button id="btn-speed" class="icon-btn" title="Toggle 1× / 2× Speed">1×</button>
+          <button id="btn-save-io" class="icon-btn" title="Export / Import Playthrough Save">⇅</button>
           <button id="btn-help" class="icon-btn" title="Scroll Guide (?)">?</button>
           <button id="btn-mute" class="icon-btn" title="Toggle Audio (M)">🔊</button>
         </div>
@@ -195,7 +196,7 @@
         <h1>GUĀN</h1>
         <p class="modal-sub">
           Chart an unbounded frontier pass across aged Xuan paper out of <b>4-hex biome pieces</b>.
-          Excavate <b>Buried Ruins</b> to uncover hidden <b>Jade &amp; Cinnabar veins</b> beneath your earth,
+          Excavate <b>Buried Ruins</b> to uncover hidden <b>Jade, Iron &amp; Star-Iron veins</b> beneath your earth,
           float canal trade boats, and hold the border against spectral horsemen.
         </p>
         <p class="modal-credit">
@@ -212,6 +213,7 @@
           <button id="btn-start-long" class="primary-btn">THE LONG FRONTIER</button>
           <button id="btn-start-fast" class="secondary-btn" title="Faster Rymdkapsel-style wave run">FAST FRONTIER</button>
           <button id="btn-zen" class="secondary-btn" title="Unbounded peaceful builder with relics & zero raids">ZEN MODE</button>
+          <button id="btn-import-title" class="secondary-btn" title="Load a .guan.json save file or pasted save code">IMPORT SAVE</button>
         </div>
       </div>
     </div>
@@ -237,6 +239,39 @@
           <button id="btn-endless" class="secondary-btn hidden">CONTINUE ENDLESS</button>
           <button id="btn-restart" class="primary-btn">NEW FRONTIER</button>
         </div>
+      </div>
+    </div>
+
+    <!-- Chronicle Export / Import Modal -->
+    <div id="io-overlay" class="modal hidden">
+      <div class="modal-card io-card">
+        <div id="io-seal-slot" class="modal-seal-slot"></div>
+        <div class="relic-eyebrow">FRONTIER CHRONICLE</div>
+        <h2>EXPORT &amp; IMPORT SAVE</h2>
+        <p class="modal-sub" id="io-summary">Back up your frontier as a .guan.json file or transfer it across devices.</p>
+
+        <div class="io-section" id="io-export-section">
+          <div class="io-label">EXPORT CURRENT PLAYTHROUGH</div>
+          <div class="io-btn-row">
+            <button id="btn-export-file" class="primary-btn">⬇ DOWNLOAD .GUAN.JSON</button>
+            <button id="btn-copy-save" class="secondary-btn">📋 COPY SAVE CODE</button>
+          </div>
+        </div>
+
+        <div class="io-section">
+          <div class="io-label">IMPORT PLAYTHROUGH</div>
+          <div class="io-btn-row">
+            <button id="btn-import-file" class="secondary-btn">⬆ LOAD .GUAN.JSON FILE</button>
+            <input type="file" id="io-file-input" accept=".json,.guan,.txt,application/json" class="hidden" />
+          </div>
+          <textarea id="io-textarea" class="io-textarea" rows="3" placeholder="Or paste a GUAN1: save code or JSON here..."></textarea>
+          <div class="io-btn-row">
+            <button id="btn-import-text" class="primary-btn">LOAD PASTED SAVE</button>
+            <button id="btn-io-close" class="secondary-btn">CLOSE</button>
+          </div>
+        </div>
+
+        <div id="io-status" class="io-status hidden"></div>
       </div>
     </div>
   </div>

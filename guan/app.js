@@ -63,6 +63,7 @@ const ui = {
   btnPause: document.getElementById('btn-pause'),
   btnSpeed: document.getElementById('btn-speed'),
   btnCenter: document.getElementById('btn-center'),
+  btnSaveIo: document.getElementById('btn-save-io'),
   btnHelp: document.getElementById('btn-help'),
   btnMute: document.getElementById('btn-mute'),
   btnRotate: document.getElementById('btn-rotate'),
@@ -74,6 +75,7 @@ const ui = {
   btnStartLong: document.getElementById('btn-start-long'),
   btnStartFast: document.getElementById('btn-start-fast'),
   btnZen: document.getElementById('btn-zen'),
+  btnImportTitle: document.getElementById('btn-import-title'),
   relicOverlay: document.getElementById('relic-overlay'),
   relicEyebrow: document.getElementById('relic-eyebrow'),
   relicTitle: document.getElementById('relic-title'),
@@ -84,11 +86,24 @@ const ui = {
   endStats: document.getElementById('end-stats'),
   btnEndless: document.getElementById('btn-endless'),
   btnRestart: document.getElementById('btn-restart'),
+  ioOverlay: document.getElementById('io-overlay'),
+  ioSealSlot: document.getElementById('io-seal-slot'),
+  ioSummary: document.getElementById('io-summary'),
+  ioExportSection: document.getElementById('io-export-section'),
+  btnExportFile: document.getElementById('btn-export-file'),
+  btnCopySave: document.getElementById('btn-copy-save'),
+  btnImportFile: document.getElementById('btn-import-file'),
+  ioFileInput: document.getElementById('io-file-input'),
+  ioTextarea: document.getElementById('io-textarea'),
+  btnImportText: document.getElementById('btn-import-text'),
+  btnIoClose: document.getElementById('btn-io-close'),
+  ioStatus: document.getElementById('io-status'),
 };
 
 // Stamp real hand-carved tsuba vermilion hanko seals into the HUD & splash!
 ui.brandSealSlot.appendChild(renderHankoSealCanvas('關', { size: 28, seed: 12 }));
 ui.modalSealSlot.appendChild(renderHankoSealCanvas('關', { size: 58, seed: 24 }));
+ui.ioSealSlot.appendChild(renderHankoSealCanvas('書', { size: 52, color: '#2b5478', inverted: true, seed: 41 }));
 
 const audio = new GuanAudio();
 const scene = new GuanScene(canvas, calloutLayer);
@@ -174,9 +189,127 @@ let autoSaveAccum = 0;
 
 function buildSavePayload() {
   return {
+    app: 'guan',
+    formatVersion: 1,
+    exportedAt: new Date().toISOString(),
     sim: sim.exportState(),
     cam: { x: scene.camGoalX, z: scene.camGoalZ, zoom: scene.zoomGoal },
   };
+}
+
+function encodeSaveCode(payload) {
+  const json = JSON.stringify(payload);
+  const bytes = new TextEncoder().encode(json);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return 'GUAN1:' + btoa(bin);
+}
+
+function parseSaveText(rawText) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) throw new Error('No save data provided.');
+  let jsonStr = trimmed;
+  if (trimmed.startsWith('GUAN1:')) {
+    const b64 = trimmed.slice(6).replace(/\s+/g, '');
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    jsonStr = new TextDecoder().decode(bytes);
+  }
+  const parsed = JSON.parse(jsonStr);
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Save file is not a valid JSON object.');
+  }
+  // Accept either full envelope { sim, cam } or a bare sim export object
+  const simState = parsed.sim && Array.isArray(parsed.sim.tiles)
+    ? parsed.sim
+    : Array.isArray(parsed.tiles)
+      ? parsed
+      : null;
+  if (!simState || simState.tiles.length === 0) {
+    throw new Error('Not a valid GUĀN frontier save.');
+  }
+  return { sim: simState, cam: parsed.cam || null };
+}
+
+let ioWasPaused = false;
+function isIoModalOpen() {
+  return ui.ioOverlay && !ui.ioOverlay.classList.contains('hidden');
+}
+
+function setIoStatus(msg, isError = false) {
+  if (!ui.ioStatus) return;
+  if (!msg) {
+    ui.ioStatus.classList.add('hidden');
+    ui.ioStatus.textContent = '';
+    return;
+  }
+  ui.ioStatus.textContent = msg;
+  ui.ioStatus.className = `io-status ${isError ? 'err' : 'ok'}`;
+}
+
+function openIoModal() {
+  ioWasPaused = sim.paused;
+  if (started) sim.paused = true;
+  setIoStatus('');
+  ui.ioTextarea.value = '';
+  const canExport = started || hasSavedGame;
+  ui.ioExportSection.classList.toggle('hidden', !canExport);
+  if (canExport) {
+    const act = sim.getFrontierAct().label;
+    ui.ioSummary.textContent = `${act} · ${sim.tiles.size} hexes · Wave ${sim.waveNumber} · ${sim.villagers.length} workers · ${sim.lancers.length} Lancers`;
+  } else {
+    ui.ioSummary.textContent = 'Load a previously exported .guan.json file or paste a GUAN1: save code below.';
+  }
+  ui.ioOverlay.classList.remove('hidden');
+}
+
+function closeIoModal() {
+  ui.ioOverlay.classList.add('hidden');
+  if (started && !sim.pendingRelicChoice) {
+    sim.paused = ioWasPaused;
+  }
+}
+
+function applyImportedPlaythrough(rawText) {
+  const { sim: simState, cam } = parseSaveText(rawText);
+  if (!sim.importState(simState)) {
+    throw new Error('Save version or structure could not be loaded.');
+  }
+  audio.unlock();
+  started = true;
+  hasSavedGame = true;
+  if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
+    scene.camX = scene.camGoalX = cam.x;
+    scene.camZ = scene.camGoalZ = cam.z;
+    scene.zoom = scene.zoomGoal = Number.isFinite(cam.zoom) ? cam.zoom : 1.02;
+  } else {
+    scene.centerCamera();
+  }
+  scene.lastMapVersion = -1;
+  scene.lastVeinSig = '';
+  scene.deathAnims = [];
+  scene.hitSparks = [];
+  scene.raiderPrev.clear();
+  scene.villagerPrev.clear();
+
+  ui.titleOverlay.classList.add('hidden');
+  ui.endOverlay.classList.add('hidden');
+  ui.ioOverlay.classList.add('hidden');
+  if (sim.pendingRelicChoice) {
+    sim.paused = true;
+    showRelicModal(sim.pendingRelicChoice);
+  } else {
+    ui.relicOverlay.classList.add('hidden');
+    sim.paused = false;
+  }
+  renderDraftTray();
+  renderSteleAndSealsStrip();
+  updateHud();
+  saveNow();
+  audio.playStele();
 }
 
 function saveNow() {
@@ -753,6 +886,78 @@ ui.btnResume.addEventListener('click', () => resumeSavedGame());
 ui.btnStartLong.addEventListener('click', () => startMode('long'));
 ui.btnStartFast.addEventListener('click', () => startMode('fast'));
 ui.btnZen.addEventListener('click', () => startMode('zen'));
+ui.btnImportTitle.addEventListener('click', () => openIoModal());
+ui.btnSaveIo.addEventListener('click', () => openIoModal());
+ui.btnIoClose.addEventListener('click', () => closeIoModal());
+
+ui.ioOverlay.addEventListener('click', (e) => {
+  if (e.target === ui.ioOverlay) closeIoModal();
+});
+
+ui.btnExportFile.addEventListener('click', () => {
+  try {
+    const payload = buildSavePayload();
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const modeTag = sim.mode || 'long';
+    const filename = `guan-${modeTag}-w${sim.waveNumber}-${sim.tiles.size}hex.guan.json`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setIoStatus(`Downloaded ${filename}`);
+    audio.playSelect();
+  } catch (err) {
+    setIoStatus(`Export failed: ${err.message}`, true);
+  }
+});
+
+ui.btnCopySave.addEventListener('click', async () => {
+  try {
+    const code = encodeSaveCode(buildSavePayload());
+    ui.ioTextarea.value = code;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(code);
+      setIoStatus(`Copied save code (${code.length.toLocaleString()} chars) to clipboard!`);
+    } else {
+      ui.ioTextarea.select();
+      setIoStatus('Save code placed in box — press Ctrl/Cmd+C to copy.');
+    }
+    audio.playSelect();
+  } catch (err) {
+    setIoStatus(`Copy failed: ${err.message}`, true);
+  }
+});
+
+ui.btnImportFile.addEventListener('click', () => {
+  ui.ioFileInput.value = '';
+  ui.ioFileInput.click();
+});
+
+ui.ioFileInput.addEventListener('change', async () => {
+  const file = ui.ioFileInput.files && ui.ioFileInput.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    applyImportedPlaythrough(text);
+  } catch (err) {
+    setIoStatus(`Import failed: ${err.message}`, true);
+    audio.playError();
+  }
+});
+
+ui.btnImportText.addEventListener('click', () => {
+  try {
+    applyImportedPlaythrough(ui.ioTextarea.value);
+  } catch (err) {
+    setIoStatus(`Import failed: ${err.message}`, true);
+    audio.playError();
+  }
+});
 
 ui.btnRestart.addEventListener('click', () => startMode(sim.mode));
 
@@ -1014,6 +1219,10 @@ canvas.addEventListener('wheel', (e) => {
 
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
+  if (isIoModalOpen()) {
+    if (k === 'escape') closeIoModal();
+    return;
+  }
   keysHeld.add(k);
 
   if (!started) {
