@@ -717,12 +717,31 @@ function updateHud() {
     const countEl = document.getElementById(`count-${role}`);
     const pipsEl = document.getElementById(`pips-${role}`);
     if (countEl) countEl.textContent = count;
-    if (pipsEl && pipsEl.children.length !== count) {
+    if (pipsEl && pipsEl.dataset.count !== String(count)) {
+      pipsEl.dataset.count = String(count);
       pipsEl.innerHTML = '';
-      for (let i = 0; i < count; i++) {
-        const pip = document.createElement('span');
-        pip.className = 'worker-pip';
-        pipsEl.appendChild(pip);
+      const tens = Math.floor(count / 10);
+      const fives = Math.floor((count % 10) / 5);
+      const ones = count % 5;
+      for (let i = 0; i < tens; i++) {
+        const el = document.createElement('span');
+        el.className = 'worker-pip ten';
+        el.textContent = '十';
+        el.title = '10 workers';
+        pipsEl.appendChild(el);
+      }
+      for (let i = 0; i < fives; i++) {
+        const el = document.createElement('span');
+        el.className = 'worker-pip five';
+        el.textContent = '正';
+        el.title = '5 workers';
+        pipsEl.appendChild(el);
+      }
+      for (let i = 0; i < ones; i++) {
+        const el = document.createElement('span');
+        el.className = 'worker-pip one';
+        el.title = '1 worker';
+        pipsEl.appendChild(el);
       }
     }
   }

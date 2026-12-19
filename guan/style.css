@@ -873,16 +873,49 @@ html, body, #app {
 
 .role-pips {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 3px;
-  min-height: 11px;
+  min-height: 15px;
+  overflow: hidden;
 }
 
 .worker-pip {
-  width: 6px;
-  height: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Songti SC", serif;
+  line-height: 1;
+}
+
+.worker-pip.one {
+  width: 4px;
+  height: 11px;
   border-radius: 1px;
   background: #2b2218;
+}
+
+.worker-pip.five {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid rgba(43, 34, 24, 0.42);
+  background: rgba(43, 34, 24, 0.09);
+  color: #261d14;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.worker-pip.ten {
+  width: 15px;
+  height: 14px;
+  border-radius: 2px;
+  border: 1px solid rgba(168, 38, 30, 0.55);
+  background: rgba(168, 38, 30, 0.14);
+  color: var(--vermilion);
+  font-size: 11px;
+  font-weight: 900;
 }
 
 .role-sub {
