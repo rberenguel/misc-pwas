@@ -3673,7 +3673,8 @@ export class GuanSim {
     const targetMaxHp = 135 + waveTier * 26 + (this.extraLancerCap || 0) * 40;
 
     const stepHorse = (l, dirX, dirZ, speed) => {
-      const step = speed * dt;
+      const inWater = this.isUnbridgedWaterAt(l.x, l.z);
+      const step = speed * (inWater ? 0.58 : 1.0) * dt;
       const candidates = [
         [dirX, dirZ],
         [dirX * 0.766 - dirZ * 0.643, dirX * 0.643 + dirZ * 0.766],
@@ -3687,7 +3688,7 @@ export class GuanSim {
       for (const [cx, cz] of candidates) {
         const tx = l.x + cx * step;
         const tz = l.z + cz * step;
-        if (!this.isWaterAt(tx, tz)) {
+        if (!this.isUnbridgedWaterAt(tx, tz)) {
           l.x = tx;
           l.z = tz;
           chosenX = cx;
@@ -3696,6 +3697,16 @@ export class GuanSim {
           break;
         }
       }
+      // Never let a friendly Imperial Lancer freeze inside water or a narrow canal pocket:
+      // if already wading or completely hemmed in, ford steadily toward the steer target!
+      if (!moved) {
+        const fordStep = speed * 0.55 * dt;
+        l.x += dirX * fordStep;
+        l.z += dirZ * fordStep;
+        chosenX = dirX;
+        chosenZ = dirZ;
+        moved = true;
+      }
       const blend = Math.min(1, dt * (moved ? 8.0 : 2.5));
       l.vx += (chosenX - l.vx) * blend;
       l.vz += (chosenZ - l.vz) * blend;
@@ -3703,7 +3714,15 @@ export class GuanSim {
       l.vx /= vl;
       l.vz /= vl;
       l.isMoving = moved;
-      if (moved) l.gallopPhase += dt * 12.5;
+      if (moved) l.gallopPhase += dt * (inWater ? 8.5 : 12.5);
+    };
+
+    const steerHorseToward = (l, gx, gz, speed) => {
+      const wp = this.findLancerSteerTarget(l, gx, gz, dt);
+      const sx = wp.x - l.x;
+      const sz = wp.z - l.z;
+      const sd = Math.hypot(sx, sz) || 1;
+      stepHorse(l, sx / sd, sz / sd, speed);
     };
 
     for (let li = 0; li < this.lancers.length; li++) {
@@ -3740,7 +3759,7 @@ export class GuanSim {
         const dz = home.z - l.z;
         const d = Math.hypot(dx, dz);
         if (d > 1.2) {
-          stepHorse(l, dx / d, dz / d, l.speed * 1.05);
+          steerHorseToward(l, home.x, home.z, l.speed * 1.05);
         } else {
           const baseHeal = stables.length > 0 ? 54 : 28;
           const healRate = baseHeal * (this.lowRations ? 0.5 : 1.0);
@@ -3829,7 +3848,7 @@ export class GuanSim {
             l.sweepAngle = Math.atan2(dirZ, dirX) + (li % 2 === 0 ? 0.48 : -0.48);
             stepHorse(l, Math.cos(l.sweepAngle), Math.sin(l.sweepAngle), l.speed * 1.12);
           } else {
-            stepHorse(l, dirX, dirZ, l.speed);
+            steerHorseToward(l, target.x, target.z, l.speed);
           }
           continue;
         }
@@ -3868,7 +3887,7 @@ export class GuanSim {
       const dz = goalZ - l.z;
       const d = Math.hypot(dx, dz);
       if (d > 0.35) {
-        stepHorse(l, dx / d, dz / d, l.speed * (this.warningFired ? 0.92 : 0.52));
+        steerHorseToward(l, goalX, goalZ, l.speed * (this.warningFired ? 0.92 : 0.52));
       } else {
         // Stand at rest (gentle breathing + occasional front-hoof paw), facing outward toward the incoming raid!
         l.isMoving = false;
@@ -3890,6 +3909,125 @@ export class GuanSim {
     const h = worldToHex(x, z);
     const t = this.tiles.get(hexKey(h.q, h.r));
     return Boolean(t && !t.destroyed && t.biome === BIOME.WATER);
+  }
+
+  /** Friendly Imperial Lancers can ride freely over our own wooden Canal Bridges! */
+  isUnbridgedWaterAt(x, z) {
+    const h = worldToHex(x, z);
+    const k = hexKey(h.q, h.r);
+    const t = this.tiles.get(k);
+    if (!t || t.destroyed || t.biome !== BIOME.WATER) return false;
+    return !this.features.get(k)?.bridge;
+  }
+
+  /**
+   * Fast bounded hex A* detour for Imperial Lancers when unbridged canals lie between them and their goal.
+   * Dry land & friendly Bridges cost 1.0; unbridged Water costs 9.0 (fordable if completely enclosed, never trapped!).
+   */
+  findLancerSteerTarget(l, goalX, goalZ, dt) {
+    const segLen = Math.hypot(goalX - l.x, goalZ - l.z);
+    if (segLen < 1.2) {
+      l.navPath = null;
+      return { x: goalX, z: goalZ };
+    }
+
+    // Fast straight-line check: skip pathfinding completely if no unbridged water blocks the path!
+    let blocked = this.isUnbridgedWaterAt(l.x, l.z);
+    if (!blocked) {
+      const samples = Math.min(8, Math.max(2, Math.ceil(segLen / 1.1)));
+      for (let i = 1; i <= samples; i++) {
+        const u = i / (samples + 1);
+        if (this.isUnbridgedWaterAt(l.x + (goalX - l.x) * u, l.z + (goalZ - l.z) * u)) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (!blocked) {
+      l.navPath = null;
+      return { x: goalX, z: goalZ };
+    }
+
+    const startH = worldToHex(l.x, l.z);
+    const goalH = worldToHex(goalX, goalZ);
+    const startKey = hexKey(startH.q, startH.r);
+    const goalKey = hexKey(goalH.q, goalH.r);
+    if (startKey === goalKey) return { x: goalX, z: goalZ };
+
+    l.navTimer = Math.max(0, (l.navTimer || 0) - dt);
+    if (!l.navPath || l.navPath.length === 0 || l.navGoalKey !== goalKey || l.navTimer <= 0) {
+      const boundR = Math.max(this.maxTileHexDist + 9, hexDist(0, 0, startH.q, startH.r) + 4, hexDist(0, 0, goalH.q, goalH.r) + 4);
+      const open = [{ q: startH.q, r: startH.r, g: 0, f: hexDist(startH.q, startH.r, goalH.q, goalH.r) }];
+      const gScore = new Map([[startKey, 0]]);
+      const cameFrom = new Map();
+      let foundKey = null;
+      let closestKey = startKey;
+      let closestH = hexDist(startH.q, startH.r, goalH.q, goalH.r);
+      let iters = 0;
+
+      while (open.length > 0 && iters < 220) {
+        iters++;
+        let bestIdx = 0;
+        for (let i = 1; i < open.length; i++) {
+          if (open[i].f < open[bestIdx].f) bestIdx = i;
+        }
+        const curr = open.splice(bestIdx, 1)[0];
+        const ck = hexKey(curr.q, curr.r);
+        if (ck === goalKey) {
+          foundKey = ck;
+          break;
+        }
+        const hGoal = hexDist(curr.q, curr.r, goalH.q, goalH.r);
+        if (hGoal < closestH) {
+          closestH = hGoal;
+          closestKey = ck;
+        }
+
+        for (const n of hexNeighbors(curr.q, curr.r)) {
+          if (hexDist(0, 0, n.q, n.r) > boundR) continue;
+          const nk = hexKey(n.q, n.r);
+          const nt = this.tiles.get(nk);
+          let stepCost = 1.0;
+          if (nt && !nt.destroyed && nt.biome === BIOME.WATER) {
+            stepCost = this.features.get(nk)?.bridge ? 1.05 : 9.0;
+          }
+          const ng = curr.g + stepCost;
+          if (ng < (gScore.get(nk) ?? Infinity)) {
+            gScore.set(nk, ng);
+            cameFrom.set(nk, ck);
+            open.push({
+              q: n.q,
+              r: n.r,
+              g: ng,
+              f: ng + hexDist(n.q, n.r, goalH.q, goalH.r),
+            });
+          }
+        }
+      }
+
+      const endKey = foundKey || closestKey;
+      const path = [];
+      let cur = endKey;
+      while (cur && cur !== startKey) {
+        const [pq, pr] = cur.split(',').map(Number);
+        path.push(hexToWorld(pq, pr));
+        cur = cameFrom.get(cur);
+      }
+      path.reverse();
+      l.navPath = path;
+      l.navGoalKey = goalKey;
+      l.navTimer = 0.55;
+    }
+
+    while (l.navPath && l.navPath.length > 0) {
+      const wp = l.navPath[0];
+      if (Math.hypot(wp.x - l.x, wp.z - l.z) < 0.95) {
+        l.navPath.shift();
+      } else {
+        return wp;
+      }
+    }
+    return { x: goalX, z: goalZ };
   }
 
   updateRaiders(dt) {
@@ -4423,7 +4561,7 @@ export class GuanSim {
         path: (v.path || []).map((n) => ({ q: n.q, r: n.r })),
       })),
       raiders: this.raiders.map((r) => ({ ...r })),
-      lancers: this.lancers.map((l) => ({ ...l })),
+      lancers: this.lancers.map(({ navPath, navGoalKey, navTimer, ...l }) => ({ ...l })),
       lancerBanner: this.lancerBanner ? { ...this.lancerBanner } : null,
       boats: this.boats.map((b) => ({
         ...b,
