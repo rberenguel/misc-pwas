@@ -527,6 +527,11 @@ function renderDraftTray() {
       </div>
     `;
 
+    const hotkey = document.createElement('span');
+    hotkey.className = 'draft-hotkey';
+    hotkey.textContent = String(idx + 1);
+
+    card.appendChild(hotkey);
     card.appendChild(mini);
     card.appendChild(meta);
     card.addEventListener('pointerdown', (e) => {
@@ -1821,19 +1826,37 @@ window.addEventListener('keydown', (e) => {
   }
   if (sim.pendingRelicChoice) return;
 
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+
   if (k === 'r') {
-    if (!e.repeat) sim.rotateSelectedPiece(1);
-  } else if (k === '1') {
-    sim.selectDraft(0);
-  } else if (k === '2') {
-    sim.selectDraft(1);
-  } else if (k === '3') {
-    sim.selectDraft(2);
+    if (!e.repeat && sim.selectedDraftIdx >= 0) {
+      audio.unlock();
+      sim.rotateSelectedPiece(1);
+      updateHud();
+    }
+  } else if (k === '1' || k === '2' || k === '3') {
+    if (e.repeat) return;
+    audio.unlock();
+    const idx = Number(k) - 1;
+    // Pressing the already-selected number key puts the piece back down; otherwise selects it!
+    if (sim.selectedDraftIdx === idx && !sim.patchMode && !sim.swapMode && !sim.lancerBannerMode) {
+      sim.selectDraft(-1);
+      touchPreviewHex = null;
+    } else {
+      sim.selectDraft(idx);
+    }
+    renderDraftTray();
+    updateHud();
   } else if (k === ' ') {
     e.preventDefault();
     sim.paused = !sim.paused;
+    updateHud();
   } else if (k === 'g') {
-    if (!sim.zenMode) sim.toggleRallyHorn();
+    if (!sim.zenMode) {
+      audio.unlock();
+      sim.toggleRallyHorn();
+      updateHud();
+    }
   } else if (k === 'c') {
     scene.centerCamera();
   } else if (k === 'm') {
@@ -1859,6 +1882,7 @@ window.addEventListener('keydown', (e) => {
       sim.toggleSwapMode(false);
       renderDraftTray();
     }
+    updateHud();
   }
 });
 

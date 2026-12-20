@@ -437,6 +437,7 @@ html, body, #app {
 }
 
 .draft-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -446,6 +447,30 @@ html, body, #app {
   background: rgba(255, 252, 245, 0.65);
   cursor: pointer;
   transition: border-color 0.14s, background 0.14s;
+}
+
+.draft-hotkey {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid rgba(72, 54, 34, 0.22);
+  background: rgba(246, 239, 224, 0.85);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 13px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.draft-card.selected .draft-hotkey {
+  border-color: rgba(168, 38, 30, 0.45);
+  background: var(--vermilion);
+  color: #faf3e4;
 }
 
 .draft-card:hover {
@@ -1671,6 +1696,7 @@ html, body, #app {
   }
   #draft-tray .draft-title,
   #draft-tray .draft-tag,
+  #draft-tray .draft-hotkey,
   #draft-tray .draft-cost .cost-unit {
     display: none;
   }
@@ -2007,6 +2033,7 @@ html, body, #app {
   }
   #draft-tray .draft-title,
   #draft-tray .draft-tag,
+  #draft-tray .draft-hotkey,
   #draft-tray .draft-cost .cost-unit { display: none; }
   #draft-tray .draft-cost {
     margin: 0;
