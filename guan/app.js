@@ -416,12 +416,20 @@ let hoverHex = null;
 let touchPreviewHex = null;
 const activePointers = new Map();
 let isDragging = false;
+let isDraggingPiece = false;
+let cardDragState = null;
 let dragMoved = false;
 let dragButton = 0;
 let lastPtrX = 0;
 let lastPtrY = 0;
 let lastPinchDist = null;
+let lastPinchMid = null;
+const TOUCH_DRAG_LIFT_PX = 52;
 const keysHeld = new Set();
+
+function hasPlacementSelected() {
+  return (sim.selectedDraftIdx >= 0 && Boolean(sim.draft[sim.selectedDraftIdx])) || Boolean(sim.patchMode);
+}
 
 function drawMiniPiece(canvasEl, piece) {
   const ctx = canvasEl.getContext('2d');
@@ -519,13 +527,17 @@ function renderDraftTray() {
 
     card.appendChild(mini);
     card.appendChild(meta);
-    card.addEventListener('click', () => {
+    card.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType !== 'touch') return;
       audio.unlock();
-      if (sim.selectedDraftIdx === idx) {
-        sim.rotateSelectedPiece(1);
-      } else {
-        sim.selectDraft(idx);
-      }
+      cardDragState = {
+        pointerId: e.pointerId,
+        idx,
+        startX: e.clientX,
+        startY: e.clientY,
+        startedDrag: false,
+        pointerType: e.pointerType,
+      };
     });
     ui.draftCards.appendChild(card);
   });
@@ -533,7 +545,14 @@ function renderDraftTray() {
   const selPiece = sim.draft[sim.selectedDraftIdx];
   if (selPiece) {
     ui.btnRotate.textContent = `↻ 60° (${selPiece.rotation + 1}/6)`;
+    ui.btnRotate.disabled = false;
+    if (ui.btnRotateMobile) ui.btnRotateMobile.disabled = false;
     if (ui.rotBadgeMobile) ui.rotBadgeMobile.textContent = `${selPiece.rotation + 1}/6`;
+  } else {
+    ui.btnRotate.textContent = '↻ 60°';
+    ui.btnRotate.disabled = true;
+    if (ui.btnRotateMobile) ui.btnRotateMobile.disabled = true;
+    if (ui.rotBadgeMobile) ui.rotBadgeMobile.textContent = '—';
   }
 
   const anyAffordable = sim.draft.some((p) => p.stoneCost <= sim.stone);
@@ -964,6 +983,16 @@ function updatePreviewUi(preview, activeHex) {
   }
 
   if (!preview) {
+    if (started && hasPlacementSelected() && scene.isMobile && !sim.pendingRelicChoice) {
+      const selP = sim.draft[sim.selectedDraftIdx];
+      ui.previewPill.classList.remove('hidden', 'invalid');
+      ui.previewPill.textContent = sim.patchMode
+        ? '❖ Drag on map to place Hole Patch · ✕ cancel'
+        : `✋ Drag on map to position ${selP?.title || 'piece'} · ↻ rotate · ✕ cancel`;
+      ui.touchConfirm.classList.remove('hidden');
+      ui.btnTouchStake.disabled = true;
+      return;
+    }
     ui.previewPill.classList.add('hidden');
     ui.touchConfirm.classList.add('hidden');
     return;
@@ -1454,6 +1483,11 @@ ui.btnTouchRotate.addEventListener('click', () => {
 
 ui.btnTouchCancel.addEventListener('click', () => {
   touchPreviewHex = null;
+  isDraggingPiece = false;
+  if (sim.patchMode) sim.togglePatchMode(false);
+  if (sim.selectedDraftIdx >= 0) sim.selectDraft(-1);
+  renderDraftTray();
+  updateHud();
 });
 
 document.querySelectorAll('.step-btn').forEach((btn) => {
@@ -1479,6 +1513,62 @@ document.querySelectorAll('.role-card').forEach((card) => {
   });
 });
 
+// Global drag-from-piece-card handler: tap card to select/rotate, or press & drag straight onto the map!
+window.addEventListener('pointermove', (e) => {
+  if (!cardDragState || e.pointerId !== cardDragState.pointerId) return;
+  const dist = Math.hypot(e.clientX - cardDragState.startX, e.clientY - cardDragState.startY);
+  if (!cardDragState.startedDrag && dist > 10) {
+    cardDragState.startedDrag = true;
+    sim.selectDraft(cardDragState.idx);
+    setTrayExpanded(false);
+    isDraggingPiece = true;
+    renderDraftTray();
+    updateHud();
+  }
+  if (cardDragState.startedDrag) {
+    const liftY = cardDragState.pointerType === 'touch' ? TOUCH_DRAG_LIFT_PX : 0;
+    const h = scene.screenToHex(e.clientX, e.clientY - liftY);
+    if (h) touchPreviewHex = h;
+  }
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (!cardDragState || e.pointerId !== cardDragState.pointerId) return;
+  const st = cardDragState;
+  cardDragState = null;
+
+  if (st.startedDrag) {
+    isDraggingPiece = false;
+    // Dropping back onto the bottom dock / tray cancels cleanly
+    const trayRect = ui.draftTray ? ui.draftTray.getBoundingClientRect() : null;
+    const droppedOnTray = trayRect && e.clientY >= trayRect.top - 4;
+    if (droppedOnTray) {
+      touchPreviewHex = null;
+      sim.selectDraft(-1);
+      renderDraftTray();
+    } else if (touchPreviewHex) {
+      audio.playSelect();
+    }
+    updateHud();
+  } else {
+    // Clean tap on piece card: select it (or rotate 60° if already selected!)
+    if (sim.selectedDraftIdx === st.idx) {
+      sim.rotateSelectedPiece(1);
+    } else {
+      sim.selectDraft(st.idx);
+    }
+    renderDraftTray();
+    updateHud();
+  }
+});
+
+window.addEventListener('pointercancel', (e) => {
+  if (cardDragState && e.pointerId === cardDragState.pointerId) {
+    cardDragState = null;
+    isDraggingPiece = false;
+  }
+});
+
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -1493,10 +1583,33 @@ canvas.addEventListener('pointerdown', (e) => {
   if (activePointers.size === 2) {
     const [p1, p2] = [...activePointers.values()];
     lastPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    lastPinchMid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+    isDraggingPiece = false;
+    isDragging = false;
     dragMoved = true;
     return;
   }
 
+  // On touch, when a piece (or Hole Patch) is selected, 1-finger drag smoothly positions the piece finely!
+  if (
+    e.pointerType === 'touch' &&
+    started &&
+    !sim.pendingRelicChoice &&
+    !sim.lancerBannerMode &&
+    !sim.swapMode &&
+    hasPlacementSelected()
+  ) {
+    isDraggingPiece = true;
+    isDragging = false;
+    dragMoved = false;
+    const h = scene.screenToHex(e.clientX, e.clientY - TOUCH_DRAG_LIFT_PX);
+    if (h) touchPreviewHex = h;
+    lastPtrX = e.clientX;
+    lastPtrY = e.clientY;
+    return;
+  }
+
+  isDraggingPiece = false;
   isDragging = true;
   dragMoved = false;
   dragButton = e.button;
@@ -1512,9 +1625,21 @@ canvas.addEventListener('pointermove', (e) => {
   if (activePointers.size === 2) {
     const [p1, p2] = [...activePointers.values()];
     const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const mid = { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
     if (lastPinchDist && dist > 10) scene.zoomBy(lastPinchDist / dist);
+    if (lastPinchMid) scene.panByScreenDelta(mid.x - lastPinchMid.x, mid.y - lastPinchMid.y);
     lastPinchDist = dist;
+    lastPinchMid = mid;
     dragMoved = true;
+    return;
+  }
+
+  if (isDraggingPiece) {
+    if (Math.hypot(e.clientX - lastPtrX, e.clientY - lastPtrY) > 4) {
+      dragMoved = true;
+    }
+    const h = scene.screenToHex(e.clientX, e.clientY - TOUCH_DRAG_LIFT_PX);
+    if (h) touchPreviewHex = h;
     return;
   }
 
@@ -1539,6 +1664,13 @@ canvas.addEventListener('pointerup', (e) => {
   activePointers.delete(e.pointerId);
   if (activePointers.size < 2) {
     lastPinchDist = null;
+    lastPinchMid = null;
+  }
+  if (isDraggingPiece) {
+    if (activePointers.size === 0) isDraggingPiece = false;
+    if (touchPreviewHex) audio.playSelect();
+    updateHud();
+    return;
   }
   if (!isDragging) return;
   if (activePointers.size === 0) isDragging = false;
@@ -1551,11 +1683,13 @@ canvas.addEventListener('pointerup', (e) => {
       audio.playSelect();
       renderDraftTray();
       scheduleSave();
+      updateHud();
       return;
     }
     if (sim.lancerBannerMode && dragButton === 2) {
       sim.clearLancerBanner();
       renderDraftTray();
+      updateHud();
       return;
     }
     // Jade Tile Swap mode: click 1st built tile, then 2nd built tile to exchange biomes!
@@ -1563,6 +1697,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (dragButton === 2) {
         sim.toggleSwapMode(false);
         renderDraftTray();
+        updateHud();
         return;
       }
       const hex = scene.screenToHex(e.clientX, e.clientY);
@@ -1579,6 +1714,7 @@ canvas.addEventListener('pointerup', (e) => {
         } else {
           audio.playError();
         }
+        updateHud();
       }
       return;
     }
@@ -1588,30 +1724,27 @@ canvas.addEventListener('pointerup', (e) => {
       if (sim.interactExistingTileAt(h.q, h.r)) {
         touchPreviewHex = null;
         audio.playSelect();
-        return;
-      }
-      if (touchPreviewHex && touchPreviewHex.q === h.q && touchPreviewHex.r === h.r) {
-        const res = sim.placeSelectedPiece(h.q, h.r);
-        if (res.ok) touchPreviewHex = null;
-        else audio.playError();
-      } else {
-        touchPreviewHex = h;
-        audio.playSelect();
+        updateHud();
       }
     } else if (dragButton === 2) {
-      sim.rotateSelectedPiece(1);
+      if (sim.selectedDraftIdx >= 0) sim.rotateSelectedPiece(1);
     } else if (dragButton === 0) {
       const h = scene.screenToHex(e.clientX, e.clientY);
       if (h) {
         if (sim.interactExistingTileAt(h.q, h.r)) {
           audio.playSelect();
+          updateHud();
           return;
         }
-        const res = sim.placeSelectedPiece(h.q, h.r);
-        if (res.ok) {
-          hoverHex = null;
-        } else {
-          audio.playError();
+        if (hasPlacementSelected()) {
+          const res = sim.placeSelectedPiece(h.q, h.r);
+          if (res.ok) {
+            hoverHex = null;
+            touchPreviewHex = null;
+          } else {
+            audio.playError();
+          }
+          updateHud();
         }
       }
     }
@@ -1621,7 +1754,9 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('pointercancel', (e) => {
   activePointers.delete(e.pointerId);
   isDragging = false;
+  isDraggingPiece = false;
   lastPinchDist = null;
+  lastPinchMid = null;
 });
 
 canvas.addEventListener('pointerleave', () => {
@@ -1673,6 +1808,11 @@ window.addEventListener('keydown', (e) => {
     ui.btnHelp.click();
   } else if (k === 'escape') {
     touchPreviewHex = null;
+    isDraggingPiece = false;
+    if (sim.selectedDraftIdx >= 0) {
+      sim.selectDraft(-1);
+      renderDraftTray();
+    }
     if (sim.patchMode) {
       sim.togglePatchMode(false);
       renderDraftTray();
@@ -1710,7 +1850,7 @@ function frame(now) {
   requestAnimationFrame(frame);
 
   // Adaptive frame pacing: prevents 120Hz ProMotion & mobile thermal throttling while preserving silky pan/fireworks!
-  const interacting = isDragging || activePointers.size > 0 || keysHeld.size > 0;
+  const interacting = isDragging || isDraggingPiece || Boolean(cardDragState) || activePointers.size > 0 || keysHeld.size > 0;
   const celebrating = Boolean(scene.fireworks && scene.fireworks.active);
   let targetMs;
   if (scene.isMobile) {

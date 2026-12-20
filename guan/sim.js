@@ -360,7 +360,7 @@ export class GuanSim {
     this.warningFired = false;
 
     this.draft = [];
-    this.selectedDraftIdx = 0;
+    this.selectedDraftIdx = -1;
 
     this.initStartingSettlement();
     this.refillDraft();
@@ -516,7 +516,7 @@ export class GuanSim {
     }
     this.draft = [];
     this.refillDraft();
-    this.selectedDraftIdx = 0;
+    this.selectedDraftIdx = -1;
     this.emit('reroll');
     return { ok: true };
   }
@@ -529,9 +529,16 @@ export class GuanSim {
   }
 
   selectDraft(idx) {
+    if (idx === -1 || idx === null) {
+      this.selectedDraftIdx = -1;
+      this.emit('select');
+      return;
+    }
     if (idx >= 0 && idx < this.draft.length) {
       this.patchMode = false;
       this.lancerBannerMode = false;
+      this.swapMode = false;
+      this.swapFirstKey = null;
       this.selectedDraftIdx = idx;
       this.emit('select');
     }
@@ -1030,7 +1037,8 @@ export class GuanSim {
       t.hp = t.maxHp;
     }
     this.lastWallBreach = null;
-    const p = this.draft[this.selectedDraftIdx];
+    const p = this.draft[this.selectedDraftIdx]
+      || this.draft.reduce((best, cur) => (!best || cur.stoneCost > best.stoneCost ? cur : best), null);
     if (p) p.stoneCost = 0;
     this.recomputeWorld(false);
     this.pushFx('callout', { x: 0, z: 0, text: '◆ Jade Rite: Pass Restored & Piece Blessed!', color: '#1b6e52' });
@@ -1211,6 +1219,7 @@ export class GuanSim {
     else if (!hasAnyRidge && Math.random() < 0.65) opts.forceCategory = 'defense';
 
     this.draft[this.selectedDraftIdx] = generateDraftPiece(Math.random, opts);
+    this.selectedDraftIdx = -1;
 
     this.recomputeWorld(false);
 
@@ -4561,7 +4570,7 @@ export class GuanSim {
       ? data.draft.map((p) => ({ ...p, cells: p.cells.map((c) => ({ ...c })) }))
       : [];
     if (this.draft.length === 0) this.refillDraft();
-    this.selectedDraftIdx = Math.min(this.draft.length - 1, Math.max(0, data.selectedDraftIdx || 0));
+    this.selectedDraftIdx = Math.min(this.draft.length - 1, Math.max(-1, data.selectedDraftIdx ?? -1));
 
     // Restore live units, boats & projectiles
     this.villagers = (data.villagers || []).map((v) => ({
