@@ -18,6 +18,7 @@ const canvas = document.getElementById('gl-canvas');
 const calloutLayer = document.getElementById('callout-layer');
 
 const ui = {
+  btnBrand: document.getElementById('btn-brand'),
   brandSealSlot: document.getElementById('brand-seal-slot'),
   modalSealSlot: document.getElementById('modal-seal-slot'),
   relicSealSlot: document.getElementById('relic-seal-slot'),
@@ -305,6 +306,10 @@ function isIoModalOpen() {
   return ui.ioOverlay && !ui.ioOverlay.classList.contains('hidden');
 }
 
+function isTitleModalOpen() {
+  return ui.titleOverlay && !ui.titleOverlay.classList.contains('hidden');
+}
+
 function setIoStatus(msg, isError = false) {
   if (!ui.ioStatus) return;
   if (!msg) {
@@ -334,7 +339,7 @@ function openIoModal() {
 
 function closeIoModal() {
   ui.ioOverlay.classList.add('hidden');
-  if (started && !sim.pendingRelicChoice) {
+  if (started && !sim.pendingRelicChoice && !isTitleModalOpen()) {
     sim.paused = ioWasPaused;
   }
 }
@@ -429,6 +434,33 @@ async function loadSavedGameOnBoot() {
   } catch {
     // Ignore IndexedDB unavailability
   }
+}
+
+function openTitleMenu() {
+  if (ui.audioPopover && !ui.audioPopover.classList.contains('hidden')) {
+    ui.audioPopover.classList.add('hidden');
+    ui.btnMute.classList.remove('active');
+  }
+  if (ui.ledgerPopover && !ui.ledgerPopover.classList.contains('hidden')) {
+    setLedgerOpen(false);
+  }
+  if (started && !sim.gameOver) {
+    sim.paused = true;
+    hasSavedGame = true;
+    saveNow();
+    const modeName = sim.mode === 'zen' ? 'ZEN' : sim.mode === 'fast' ? 'FAST' : 'LONG FRONTIER';
+    ui.btnResume.textContent = `RESUME ${modeName} · ${sim.tiles.size} HEXES`;
+    ui.btnResume.classList.remove('hidden');
+    ui.btnStartLong.classList.remove('primary-btn');
+    ui.btnStartLong.classList.add('secondary-btn');
+  } else if (sim.gameOver) {
+    ui.btnResume.classList.add('hidden');
+    ui.btnStartLong.classList.add('primary-btn');
+    ui.btnStartLong.classList.remove('secondary-btn');
+  }
+  ui.titleOverlay.classList.remove('hidden');
+  updateHud();
+  audio.playSelect();
 }
 
 function resumeSavedGame() {
@@ -1375,6 +1407,12 @@ function startMode(mode) {
   saveNow();
 }
 
+ui.btnBrand?.addEventListener('click', () => openTitleMenu());
+ui.titleOverlay.addEventListener('click', (e) => {
+  if (e.target === ui.titleOverlay && started && !sim.gameOver) {
+    resumeSavedGame();
+  }
+});
 ui.btnResume.addEventListener('click', () => resumeSavedGame());
 ui.btnStartLong.addEventListener('click', () => startMode('long'));
 ui.btnStartFast.addEventListener('click', () => startMode('fast'));
@@ -2110,6 +2148,15 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (isIoModalOpen()) {
     if (k === 'escape') closeIoModal();
+    return;
+  }
+  if (isTitleModalOpen()) {
+    if (k === 'escape' && started && !sim.gameOver) {
+      resumeSavedGame();
+    } else if (!started && (k === 'enter' || k === ' ')) {
+      if (hasSavedGame) ui.btnResume.click();
+      else ui.btnStartLong.click();
+    }
     return;
   }
   keysHeld.add(k);
