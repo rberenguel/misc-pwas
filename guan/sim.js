@@ -110,7 +110,7 @@ const RELIC_DEFS = [
       {
         id: 'reforge_pikes',
         title: 'Reforge the Bronze Halberds',
-        desc: 'Pikemen deal +40% damage against spectral horsemen (+2 Jade).',
+        desc: 'Pikemen deal +40% damage against steppe horsemen (+2 Jade).',
       },
       {
         id: 'raise_banner',
@@ -174,7 +174,7 @@ const RELIC_DEFS = [
       {
         id: 'bell_toll',
         title: 'Toll Against the Dark',
-        desc: '+4 Jade & spectral wraith horsemen suffer -20% HP permanently.',
+        desc: '+4 Jade & steppe horsemen suffer -20% HP permanently.',
       },
     ],
   },

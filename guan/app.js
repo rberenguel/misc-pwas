@@ -793,7 +793,7 @@ function updateHud() {
     ui.waveLabel.textContent = `WAVE ${sim.waveNumber} · ${sim.raiders.length} WRAITHS`;
     ui.waveFill.style.width = '100%';
     ui.raidBanner.classList.remove('hidden');
-    ui.raidBannerText.textContent = `SPECTRAL HORDE RAIDING (${sim.raiders.length} RIDERS)`;
+    ui.raidBannerText.textContent = `STEPPE HORDE RAIDING (${sim.raiders.length} RIDERS)`;
   } else {
     const secs = Math.max(0, Math.ceil(sim.waveTimer));
     const pct = Math.min(100, Math.max(0, (1 - sim.waveTimer / sim.waveDuration) * 100));
@@ -809,7 +809,7 @@ function updateHud() {
       ui.raidBanner.classList.remove('hidden');
       ui.raidBannerText.textContent = hasBreach
         ? `WALL BREACH! HORDE PRESSING THE ${sectorNames} (${secs}s)`
-        : `SPECTRAL HOOFBEATS FROM THE ${sectorNames} (${secs}s)`;
+        : `HOOFBEATS FROM THE ${sectorNames} (${secs}s)`;
     } else {
       ui.waveBox.className = 'wave-box';
       ui.waveLabel.textContent = `${actInfo.label} · NEXT RAID ~${secs}s`;
@@ -989,7 +989,7 @@ function describeExistingHex(hex) {
       return `🌾 Pasture — HARVEST gathers Grain · +Canal = 2× · 3+ → Granary · 6+ → Imperial Terraces${veinTag}`;
     }
     case BIOME.WATER:
-      return '🌊 Canal — Blocks spectral horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
+      return '🌊 Canal — Blocks steppe horsemen · Doubles adjacent Pastures · Link 2 Hamlets/Granaries → Trade Boat';
     case BIOME.HAMLET:
       if (f.cityCenter) return `京城 Imperial City Hall (${f.citySize} hexes · +4 Pop/+4 Grain/+3 Stone · −25% Rations, −20% Birth, +25% Build, +15% Scholar)${veinTag}`;
       if (f.pavilion) return `★ Scholar Pavilion (+35% Scholar speed · +${f.imperialCity ? 4 : f.courtyard ? 3 : 2} Pop cap${f.imperialCity ? ' · 京城 Imperial City' : ''})${veinTag}`;
