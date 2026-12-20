@@ -26,12 +26,24 @@ import { generateOuterFrontierRing } from './relics.js';
 
 export const ROLES = ['harvest', 'build', 'garrison', 'scholar'];
 
-const STELE_DEFS = [
-  { id: 'bow',     q: 6,  r: -7, name: 'Stele of the Hornbow',  boon: '+35% Watchtower range & arrow damage', color: 0xb88424 },
-  { id: 'earth',   q: -7, r: 1,  name: 'Stele of Rammed Earth', boon: '+50% wall durability & rebuild speed', color: 0xa44e32 },
-  { id: 'sluice',  q: 7,  r: -1, name: 'Stele of Canal Locks',  boon: '+50% Pasture yield & faster births',   color: 0x2c7a7e },
-  { id: 'courier', q: -5, r: 8,  name: 'Stele of Swift Riders', boon: '+35% villager & pikeman speed',        color: 0x4b7f3e },
+const STELE_DEFS_FAST = [
+  { id: 'bow',     q: 6,   r: -7,  name: 'Stele of the Hornbow',  boon: '+35% Watchtower range & arrow damage', color: 0xb88424 },
+  { id: 'earth',   q: -7,  r: 1,   name: 'Stele of Rammed Earth', boon: '+50% wall durability & rebuild speed', color: 0xa44e32 },
+  { id: 'sluice',  q: 7,   r: -1,  name: 'Stele of Canal Locks',  boon: '+50% Pasture yield & faster births',   color: 0x2c7a7e },
+  { id: 'courier', q: -5,  r: 8,   name: 'Stele of Swift Riders', boon: '+35% villager & pikeman speed',        color: 0x4b7f3e },
 ];
+
+// Long Frontier & Zen staggered expedition: 2 Mid-Frontier steles (r 9-10) + 2 Deep Frontier steles (r 14)
+const STELE_DEFS_LONG = [
+  { id: 'bow',     q: 8,   r: -14, name: 'Stele of the Hornbow',  boon: '+35% Watchtower range & arrow damage', color: 0xb88424 },
+  { id: 'earth',   q: -10, r: 2,   name: 'Stele of Rammed Earth', boon: '+50% wall durability & rebuild speed', color: 0xa44e32 },
+  { id: 'sluice',  q: 9,   r: -1,  name: 'Stele of Canal Locks',  boon: '+50% Pasture yield & faster births',   color: 0x2c7a7e },
+  { id: 'courier', q: 5,   r: 9,   name: 'Stele of Swift Riders', boon: '+35% villager & pikeman speed',        color: 0x4b7f3e },
+];
+
+function getSteleDefsForMode(mode) {
+  return mode === 'fast' ? STELE_DEFS_FAST : STELE_DEFS_LONG;
+}
 
 // Stellaris-style Buried Relics & Chain-Revealed Antiquities of the World!
 const RELIC_DEFS = [
@@ -296,7 +308,7 @@ export class GuanSim {
     this.maxTileHexDist = 4;
     this.mapVersion = 1;
 
-    this.steles = STELE_DEFS.map((d) => ({
+    this.steles = getSteleDefsForMode(this.mode).map((d) => ({
       ...d,
       key: hexKey(d.q, d.r),
       connected: false,
@@ -4748,6 +4760,8 @@ export class GuanSim {
       })),
       steles: this.steles.map((s) => ({
         id: s.id,
+        q: s.q,
+        r: s.r,
         connected: s.connected,
         progress: s.progress,
         completed: s.completed,
@@ -4877,12 +4891,19 @@ export class GuanSim {
     }
 
     // Merge saved stele & relic progress back onto canonical definitions (forward-compatible!)
+    // Legacy saves without saved stele q/r fall back to STELE_DEFS_FAST so existing maps never shift under built tiles.
     const steleById = new Map((data.steles || []).map((s) => [s.id, s]));
-    this.steles = STELE_DEFS.map((d) => {
+    const hasSavedCoords = (data.steles || []).some((s) => Number.isFinite(s.q) && Number.isFinite(s.r));
+    const baseSteleDefs = hasSavedCoords ? getSteleDefsForMode(this.mode) : STELE_DEFS_FAST;
+    this.steles = baseSteleDefs.map((d) => {
       const saved = steleById.get(d.id);
+      const q = saved && Number.isFinite(saved.q) ? saved.q : d.q;
+      const r = saved && Number.isFinite(saved.r) ? saved.r : d.r;
       return {
         ...d,
-        key: hexKey(d.q, d.r),
+        q,
+        r,
+        key: hexKey(q, r),
         connected: saved ? Boolean(saved.connected) : false,
         progress: saved ? saved.progress || 0 : 0,
         completed: saved ? Boolean(saved.completed) : false,
