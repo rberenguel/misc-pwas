@@ -81,8 +81,15 @@ const ui = {
   btnCenter: document.getElementById('btn-center'),
   btnSaveIo: document.getElementById('btn-save-io'),
   btnHelp: document.getElementById('btn-help'),
-  btnMusic: document.getElementById('btn-music'),
   btnMute: document.getElementById('btn-mute'),
+  audioPopover: document.getElementById('audio-popover'),
+  btnMuteAll: document.getElementById('btn-mute-all'),
+  btnMusic: document.getElementById('btn-music'),
+  btnSfx: document.getElementById('btn-sfx'),
+  volMusic: document.getElementById('vol-music'),
+  volMusicVal: document.getElementById('vol-music-val'),
+  volSfx: document.getElementById('vol-sfx'),
+  volSfxVal: document.getElementById('vol-sfx-val'),
   btnRotate: document.getElementById('btn-rotate'),
   btnReroll: document.getElementById('btn-reroll'),
   btnRally: document.getElementById('btn-rally'),
@@ -136,9 +143,26 @@ audio.unlock = () => {
   _unlockAudioOnly();
   music.unlock();
 };
-if (ui.btnMusic) {
-  ui.btnMusic.classList.toggle('off', !music.isEnabled());
+function syncAudioControlsUi() {
+  const mOn = music.isEnabled() && !music.muted;
+  const sOn = !audio.muted && audio.getVolume() > 0.001;
+  const mPct = Math.round(music.getVolume() * 100);
+  const sPct = Math.round(audio.getVolume() * 100);
+  if (ui.volMusic) ui.volMusic.value = String(mPct);
+  if (ui.volMusicVal) ui.volMusicVal.textContent = mOn ? `${mPct}%` : 'Off';
+  if (ui.btnMusic) ui.btnMusic.classList.toggle('off', !mOn);
+  if (ui.volSfx) ui.volSfx.value = String(sPct);
+  if (ui.volSfxVal) ui.volSfxVal.textContent = sOn ? `${sPct}%` : 'Off';
+  if (ui.btnSfx) ui.btnSfx.classList.toggle('off', !sOn);
+  const allMuted = !mOn && !sOn;
+  if (ui.btnMute) {
+    ui.btnMute.textContent = allMuted ? '🔇' : sOn ? '🔊' : '♪';
+  }
+  if (ui.btnMuteAll) {
+    ui.btnMuteAll.textContent = allMuted ? 'Unmute All' : 'Mute All';
+  }
 }
+syncAudioControlsUi();
 const scene = new GuanScene(canvas, calloutLayer);
 
 const sim = new GuanSim({
@@ -1363,20 +1387,85 @@ ui.btnHelp.addEventListener('click', () => {
   ui.btnHelp.classList.toggle('active', !ui.legendCard.classList.contains('hidden'));
 });
 
+function toggleMuteAll() {
+  audio.unlock();
+  const anyOn = (music.isEnabled() && !music.muted) || (!audio.muted && audio.getVolume() > 0.001);
+  if (anyOn) {
+    audio.setMuted(true);
+    music.setMuted(true);
+  } else {
+    audio.setMuted(false);
+    music.setMuted(false);
+    if (!music.enabled) music.setEnabled(true);
+    if (music.getVolume() <= 0.01) music.setVolume(0.78);
+    if (audio.getVolume() <= 0.01) audio.setVolume(0.55);
+  }
+  syncAudioControlsUi();
+}
+
+ui.btnMute.addEventListener('click', (e) => {
+  e.stopPropagation();
+  audio.unlock();
+  if (ui.audioPopover) {
+    const open = ui.audioPopover.classList.toggle('hidden');
+    ui.btnMute.classList.toggle('active', !open);
+    syncAudioControlsUi();
+  } else {
+    toggleMuteAll();
+  }
+});
+
+if (ui.btnMuteAll) {
+  ui.btnMuteAll.addEventListener('click', () => toggleMuteAll());
+}
+
 if (ui.btnMusic) {
   ui.btnMusic.addEventListener('click', () => {
     audio.unlock();
-    const on = music.toggleEnabled();
-    ui.btnMusic.classList.toggle('off', !on);
-    ui.btnMusic.title = on ? 'Music On — Click to mute music (♪)' : 'Music Off — Click to enable music (♪)';
+    if (music.muted) {
+      music.setMuted(false);
+      music.setEnabled(true);
+    } else {
+      music.toggleEnabled();
+    }
+    syncAudioControlsUi();
   });
 }
 
-ui.btnMute.addEventListener('click', () => {
-  audio.unlock();
-  const m = audio.toggleMute();
-  music.setMuted(m);
-  ui.btnMute.textContent = m ? '🔇' : '🔊';
+if (ui.btnSfx) {
+  ui.btnSfx.addEventListener('click', () => {
+    audio.unlock();
+    audio.toggleMute();
+    syncAudioControlsUi();
+  });
+}
+
+if (ui.volMusic) {
+  ui.volMusic.addEventListener('input', () => {
+    audio.unlock();
+    music.setMuted(false);
+    music.setVolume(Number(ui.volMusic.value) / 100);
+    syncAudioControlsUi();
+  });
+}
+
+if (ui.volSfx) {
+  ui.volSfx.addEventListener('input', () => {
+    audio.unlock();
+    audio.setVolume(Number(ui.volSfx.value) / 100);
+    syncAudioControlsUi();
+  });
+  ui.volSfx.addEventListener('change', () => {
+    audio.playSelect();
+  });
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (!ui.audioPopover || ui.audioPopover.classList.contains('hidden')) return;
+  if (!ui.audioPopover.contains(e.target) && e.target !== ui.btnMute) {
+    ui.audioPopover.classList.add('hidden');
+    ui.btnMute.classList.remove('active');
+  }
 });
 
 function setTrayExpanded(expanded) {
@@ -1896,10 +1985,14 @@ window.addEventListener('keydown', (e) => {
   } else if (k === 'c') {
     scene.centerCamera();
   } else if (k === 'm') {
-    ui.btnMute.click();
+    toggleMuteAll();
   } else if (k === '?') {
     ui.btnHelp.click();
   } else if (k === 'escape') {
+    if (ui.audioPopover && !ui.audioPopover.classList.contains('hidden')) {
+      ui.audioPopover.classList.add('hidden');
+      ui.btnMute.classList.remove('active');
+    }
     touchPreviewHex = null;
     isDraggingPiece = false;
     if (sim.selectedDraftIdx >= 0) {

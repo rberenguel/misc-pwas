@@ -34,6 +34,7 @@ const BPM = 74;
 const BEAT_SEC = 60 / BPM;
 const AND_OFFSET = BEAT_SEC * (2 / 3);
 const STORAGE_KEY = 'guan.music';
+const VOLUME_KEY = 'guan.musicVol';
 
 function midiToNote(midi) {
   if (typeof Tone !== 'undefined' && Tone.Frequency) {
@@ -57,6 +58,7 @@ function safeTrigger(sampler, note, dur, when, vel = 0.7) {
 export class GuanMusic {
   constructor() {
     this.enabled = this.loadPreference();
+    this.volume = this.loadVolume();
     this.muted = false;
     this.ready = false;
     this.starting = false;
@@ -94,12 +96,42 @@ export class GuanMusic {
     } catch {}
   }
 
+  loadVolume() {
+    try {
+      const v = parseFloat(localStorage.getItem(VOLUME_KEY));
+      if (Number.isFinite(v)) return Math.max(0, Math.min(1, v));
+    } catch {}
+    return 0.78;
+  }
+
+  getVolume() {
+    return this.volume;
+  }
+
+  setVolume(v) {
+    this.volume = Math.max(0, Math.min(1, Number(v) || 0));
+    if (this.volume > 0.001 && !this.enabled) {
+      this.enabled = true;
+      this.savePreference();
+    }
+    try {
+      localStorage.setItem(VOLUME_KEY, String(this.volume));
+    } catch {}
+    this.syncTransport();
+    return this.volume;
+  }
+
   isEnabled() {
-    return this.enabled;
+    return this.enabled && this.volume > 0.001;
   }
 
   isActive() {
-    return this.enabled && !this.muted && !this.pausedForHidden;
+    return this.enabled && !this.muted && !this.pausedForHidden && this.volume > 0.001;
+  }
+
+  targetGain() {
+    if (!this.isActive()) return 0;
+    return Math.pow(this.volume, 1.35) * 1.15;
   }
 
   setEnabled(flag) {
@@ -134,11 +166,12 @@ export class GuanMusic {
   syncTransport() {
     if (!this.ready || typeof Tone === 'undefined') return;
     const active = this.isActive();
+    const gainVal = this.targetGain();
     if (this.masterGain) {
       try {
-        this.masterGain.gain.rampTo(active ? 1.0 : 0.0, 0.35);
+        this.masterGain.gain.rampTo(gainVal, 0.18);
       } catch {
-        this.masterGain.gain.value = active ? 1.0 : 0.0;
+        this.masterGain.gain.value = gainVal;
       }
     }
     try {
@@ -166,7 +199,7 @@ export class GuanMusic {
       .catch(() => {})
       .finally(() => {
         try {
-          this.masterGain = new Tone.Gain(this.isActive() ? 1.0 : 0.0).toDestination();
+          this.masterGain = new Tone.Gain(this.targetGain()).toDestination();
           // Light courtyard echo (low CPU on mobile, warm acoustic space for silk strings & flute)
           this.delayBus = new Tone.FeedbackDelay({
             delayTime: BEAT_SEC * 0.75,
@@ -188,7 +221,7 @@ export class GuanMusic {
           this.koto = new Tone.Sampler({
             attack: 0.005,
             release: 1.4,
-            volume: -16,
+            volume: -6,
             baseUrl: './audio/samples/koto/',
             urls: {
               D3: 'D3.mp3',
@@ -204,7 +237,7 @@ export class GuanMusic {
           this.flute = new Tone.Sampler({
             attack: 0.28,
             release: 1.8,
-            volume: -23,
+            volume: -11,
             baseUrl: './audio/samples/flute/',
             urls: {
               D4: 'D4.mp3',
@@ -218,7 +251,7 @@ export class GuanMusic {
           this.woodblock = new Tone.Sampler({
             attack: 0,
             release: 0.22,
-            volume: -26,
+            volume: -16,
             baseUrl: './audio/samples/woodblock/',
             urls: {
               C5: 'C5.mp3',
@@ -230,7 +263,7 @@ export class GuanMusic {
           this.drum = new Tone.Sampler({
             attack: 0,
             release: 0.65,
-            volume: -18,
+            volume: -8,
             baseUrl: './audio/samples/drum/',
             urls: {
               C2: 'C2.mp3',

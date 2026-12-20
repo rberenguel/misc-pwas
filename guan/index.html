@@ -68,11 +68,30 @@
           <button id="btn-speed" class="icon-btn" title="Toggle 1× / 2× Speed">1×</button>
           <button id="btn-save-io" class="icon-btn" title="Export / Import Playthrough Save">⇅</button>
           <button id="btn-help" class="icon-btn" title="Scroll Guide (?)">?</button>
-          <button id="btn-music" class="icon-btn" title="Toggle Classical Music (♪)">♪</button>
-          <button id="btn-mute" class="icon-btn" title="Mute All Audio (M)">🔊</button>
+          <button id="btn-mute" class="icon-btn" title="Audio Volume &amp; Music (M to mute all)">🔊</button>
         </div>
       </div>
     </header>
+
+    <!-- Compact Audio Volume Mixer Popover -->
+    <div id="audio-popover" class="audio-popover hidden" role="dialog" aria-label="Audio Volume">
+      <div class="audio-pop-head">
+        <span>SOUND &amp; MUSIC</span>
+        <button id="btn-mute-all" class="mini-btn" title="Mute / Unmute All (M)">Mute All</button>
+      </div>
+      <div class="audio-row">
+        <button id="btn-music" class="audio-row-btn" title="Toggle Music">♪</button>
+        <span class="audio-row-lbl">Music</span>
+        <input type="range" id="vol-music" class="vol-slider" min="0" max="100" step="1" value="78" />
+        <span class="audio-row-val" id="vol-music-val">78%</span>
+      </div>
+      <div class="audio-row">
+        <button id="btn-sfx" class="audio-row-btn" title="Toggle Sound Effects">🔔</button>
+        <span class="audio-row-lbl">SFX</span>
+        <input type="range" id="vol-sfx" class="vol-slider" min="0" max="100" step="1" value="55" />
+        <span class="audio-row-val" id="vol-sfx-val">55%</span>
+      </div>
+    </div>
 
     <!-- Raid Alert Banner -->
     <div id="raid-banner" class="hidden">

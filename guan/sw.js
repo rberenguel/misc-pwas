@@ -1,4 +1,4 @@
-const CACHE = 'guan-v10';
+const CACHE = 'guan-v11';
 const ASSETS = [
   './',
   './index.html',
