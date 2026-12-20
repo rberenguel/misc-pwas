@@ -357,8 +357,13 @@ html, body, #app {
 }
 
 #pill-grain,
-#pill-stone {
+#pill-stone,
+#pill-pop {
   cursor: pointer;
+}
+#pill-pop.can-recruit {
+  border-color: rgba(168, 114, 24, 0.58);
+  background: rgba(248, 236, 206, 0.92);
 }
 #pill-grain:hover,
 #pill-stone:hover,
@@ -730,6 +735,7 @@ html, body, #app {
 }
 
 .reroll-bar-btn,
+.recruit-btn,
 .jade-rite-btn,
 .swap-btn,
 .star-btn,
@@ -749,6 +755,26 @@ html, body, #app {
   font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
+}
+
+/* Keep mobile-only quick rotate button hidden on desktop! */
+.mobile-rot-btn {
+  display: none;
+}
+
+.recruit-btn {
+  border-color: rgba(168, 114, 24, 0.48);
+  background: rgba(214, 158, 46, 0.14);
+  color: #69420b;
+}
+
+.recruit-btn:hover:not(:disabled) {
+  background: rgba(214, 158, 46, 0.25);
+}
+
+.recruit-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .reroll-bar-btn:hover {
@@ -1900,6 +1926,7 @@ html, body, #app {
     display: none;
   }
   #draft-tray .reroll-bar-btn,
+  #draft-tray .recruit-btn,
   #draft-tray .jade-rite-btn,
   #draft-tray .swap-btn,
   #draft-tray .star-btn,
@@ -2036,6 +2063,7 @@ html, body, #app {
     justify-content: center;
   }
   #draft-tray.expanded .reroll-bar-btn,
+  #draft-tray.expanded .recruit-btn,
   #draft-tray.expanded .jade-rite-btn,
   #draft-tray.expanded .swap-btn,
   #draft-tray.expanded .star-btn,
@@ -2216,6 +2244,7 @@ html, body, #app {
   #draft-tray .mobile-rot-btn { display: flex; }
   #draft-tray .lancer-dismiss-btn { display: none; }
   #draft-tray .reroll-bar-btn,
+  #draft-tray .recruit-btn,
   #draft-tray .jade-rite-btn,
   #draft-tray .swap-btn,
   #draft-tray .star-btn,
@@ -2282,6 +2311,7 @@ html, body, #app {
   #draft-tray.expanded .tray-actions { align-items: stretch; border-top: none; padding-top: 0; }
   #draft-tray.expanded .lancer-dismiss-btn { display: inline-flex; align-items: center; justify-content: center; }
   #draft-tray.expanded .reroll-bar-btn,
+  #draft-tray.expanded .recruit-btn,
   #draft-tray.expanded .jade-rite-btn,
   #draft-tray.expanded .swap-btn,
   #draft-tray.expanded .star-btn,

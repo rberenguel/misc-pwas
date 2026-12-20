@@ -844,7 +844,7 @@ export class GuanSim {
     const stoneIn = estStone * (1 - w) + measuredStone * w;
     const rations = this.getRationBreakdown();
     const grainOut = rations.total;
-    const grainBirthsOut = measuredBirths;
+    const grainBirthsOut = 0;
     const stoneOut = this.getTowerStoneUpkeepPerCycle();
 
     return {
@@ -852,7 +852,7 @@ export class GuanSim {
       grainOut,
       grainBirthsOut,
       grainSteadyNet: grainIn - grainOut,
-      grainNet: grainIn - grainOut - grainBirthsOut,
+      grainNet: grainIn - grainOut,
       stoneIn,
       stoneOut,
       stoneNet: stoneIn - stoneOut,
@@ -864,23 +864,14 @@ export class GuanSim {
   getBirthTriggerInfo() {
     const cap = this.getPopCap();
     const cost = this.getSpawnGrainCost();
-    const rationCycle = this.getRationRatePerCycle();
-    const inThreat = this.waveActive || this.warningFired;
-    const desiredReserve = inThreat
-      ? Math.ceil(rationCycle * 2.0) + 6
-      : Math.ceil(rationCycle * 1.5) + 3;
-    const minSafeReserve = Math.ceil(rationCycle);
-    const maxFitsReserve = Math.max(0, this.getGrainCap() - cost);
-    const reserve = Math.max(minSafeReserve, Math.min(desiredReserve, maxFitsReserve));
-    const triggerAt = cost + reserve;
     return {
       pop: this.villagers.length,
       popCap: cap,
       canGrow: this.villagers.length < cap,
       cost,
-      reserve,
-      triggerAt,
-      blockedByCap: triggerAt > this.getGrainCap(),
+      reserve: 0,
+      triggerAt: cost,
+      blockedByCap: cost > this.getGrainCap(),
     };
   }
 
@@ -2126,27 +2117,44 @@ export class GuanSim {
     }
 
     const threats = this.getThreatPoints();
-    const bowMult = (this.boons.bow ? 1.35 : 1.0) * (this.boons.brassOptics ? 1.25 : 1.0);
-    let frontlineSlots = 0;
+    let closestTowerDist = Infinity;
+    const builtTowers = [];
     for (const [k, t] of this.tiles.entries()) {
       if (!t.built || t.destroyed) continue;
       const f = this.features.get(k);
       if (!f?.watchtower) continue;
-      const range = (f.fortified ? 7.6 : 6.2) * bowMult;
-      const relevant = threats.length === 0 || this.priorityTowers.has(k) || this.getTowerThreatDist(t, threats) <= range + 8.5;
-      if (relevant) frontlineSlots += f.fortified ? 2 : 1;
+      const td = threats.length > 0 ? this.getTowerThreatDist(t, threats) : 0;
+      if (td < closestTowerDist) closestTowerDist = td;
+      builtTowers.push({ k, f, td });
     }
+    let frontlineSlots = 0;
+    for (const tw of builtTowers) {
+      const relevant = threats.length === 0 || this.priorityTowers.has(tw.k) || tw.td <= closestTowerDist + 9.5;
+      if (relevant) frontlineSlots += tw.f.fortified ? 2 : 1;
+    }
+
     const pop = this.villagers.length;
-    // Call to Arms: staff ONLY the threatened frontline towers + 2 frontline Pikemen!
-    const targetGarrison = Math.min(pop, Math.max(frontlineSlots + 2, Math.ceil(pop * 0.45)));
     this.savedQuotas = { ...this.roleQuotas };
 
+    // War-footing balance: strong Garrison, substantial Harvest to sustain rations/upkeep,
+    // a small dedicated Build crew for repairs, and a modest Scholar detachment if sites are active!
+    const targetGarrison = Math.min(pop, Math.max(frontlineSlots + 4, Math.ceil(pop * 0.52)));
     const remaining = Math.max(0, pop - targetGarrison);
+    const razedCount = this.getRazedCount();
+    const targetBuild = remaining > 0
+      ? Math.min(remaining, Math.max(1, Math.min(5, Math.ceil(pop * 0.08) + Math.min(3, razedCount))))
+      : 0;
+    const afterBuild = Math.max(0, remaining - targetBuild);
+    const targetScholar = (afterBuild > 0 && this.hasActiveScholarWork())
+      ? Math.min(afterBuild, Math.max(1, Math.min(this.savedQuotas.scholar || 2, Math.ceil(pop * 0.12))))
+      : 0;
+    const targetHarvest = Math.max(0, afterBuild - targetScholar);
+
     this.roleQuotas = {
       garrison: targetGarrison,
-      build: Math.ceil(remaining * 0.6),
-      harvest: Math.floor(remaining * 0.4),
-      scholar: 0,
+      harvest: targetHarvest,
+      build: targetBuild,
+      scholar: targetScholar,
     };
     this.rallyActive = true;
     this.rebalanceVillagerRoles();
@@ -2232,7 +2240,6 @@ export class GuanSim {
     this.updateWaves(dt);
     this.updateArmyRations(dt);
     this.updateSilkRoadCaravans(dt);
-    this.updatePopulationGrowth();
     this.updateBoats(dt);
     this.updateVillagers(dt);
     this.updateWatchtowers(dt);
@@ -2508,22 +2515,34 @@ export class GuanSim {
     }
   }
 
-  updatePopulationGrowth() {
-    const info = this.getBirthTriggerInfo();
-    if (!info.canGrow) return;
-    if (this.grain >= info.triggerAt) {
-      const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
-      if (hamlets.length > 0) {
-        const h = hamlets[Math.floor(Math.random() * hamlets.length)];
-        this.grain -= info.cost;
-        if (this.grainBirthsLog) this.grainBirthsLog.push({ t: this.time, amt: info.cost });
-        this.spawnVillager(h.q, h.r);
-        this.rebalanceVillagerRoles();
-        const wp = hexToWorld(h.q, h.r);
-        this.pushFx('callout', { x: wp.x, z: wp.z, text: `+1 Villager (−${info.cost}🌾)`, color: '#f3d08a' });
-        this.emit('villager_born');
-      }
+  /**
+   * State-controlled Citizen recruitment: player chooses when to spend Grain to muster a new worker!
+   */
+  recruitVillager() {
+    const cap = this.getPopCap();
+    if (this.villagers.length >= cap) {
+      return { ok: false, reason: 'At housing cap — build Hamlets' };
     }
+    const cost = this.getSpawnGrainCost();
+    if (this.grain < cost) {
+      return { ok: false, reason: `Need ${cost} Grain` };
+    }
+    const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
+    if (hamlets.length === 0) {
+      return { ok: false, reason: 'Need an intact Hamlet' };
+    }
+    const h = hamlets[Math.floor(Math.random() * hamlets.length)];
+    this.grain -= cost;
+    this.spawnVillager(h.q, h.r);
+    this.rebalanceVillagerRoles();
+    const wp = hexToWorld(h.q, h.r);
+    this.pushFx('callout', { x: wp.x, z: wp.z, text: `+1 Citizen (−${cost}🌾)`, color: '#f3d08a' });
+    this.emit('villager_born');
+    return { ok: true, cost };
+  }
+
+  updatePopulationGrowth() {
+    // Population growth is now controlled directly by the player via recruitVillager().
   }
 
   updateWaves(dt) {

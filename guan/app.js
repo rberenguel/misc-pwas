@@ -43,6 +43,7 @@ const ui = {
   resStarIron: document.getElementById('res-star-iron'),
   btnCelestialForge: document.getElementById('btn-celestial-forge'),
   celestialForgeCost: document.getElementById('celestial-forge-cost'),
+  pillPop: document.getElementById('pill-pop'),
   resPop: document.getElementById('res-pop'),
   resPopCap: document.getElementById('res-popcap'),
   resTowers: document.getElementById('res-towers'),
@@ -55,6 +56,9 @@ const ui = {
   btnRotateMobile: document.getElementById('btn-rotate-mobile'),
   rotBadgeMobile: document.getElementById('rot-badge-mobile'),
   rerollCost: document.getElementById('reroll-cost'),
+  btnRecruit: document.getElementById('btn-recruit'),
+  recruitLabel: document.getElementById('recruit-label'),
+  recruitCost: document.getElementById('recruit-cost'),
   btnJadeRite: document.getElementById('btn-jade-rite'),
   jadeRiteCost: document.getElementById('jade-rite-cost'),
   btnSwapTiles: document.getElementById('btn-swap-tiles'),
@@ -673,13 +677,10 @@ function updateHud() {
     if (rb.lancers > 0.01) rationParts.push(`Lancers −${rb.lancers.toFixed(1)}`);
     const cityNote = sim.getImperialCityCount() > 0 ? ' (Imperial City −25%)' : '';
     const birthNote = !bi.canGrow
-      ? `Population full (${bi.pop}/${bi.popCap}) — surplus goes straight to storage.`
+      ? `Housing full (${bi.pop}/${bi.popCap}) — build Hamlets to expand population.`
       : bi.blockedByCap
-        ? `Need ${bi.triggerAt} Grain cap to birth next worker (cost ${bi.cost} + ${bi.reserve} ration buffer) — build a Granary!`
-        : `Next worker costs −${bi.cost} Grain (births at ${bi.triggerAt}, keeping ${bi.reserve} for rations · Pop ${bi.pop}/${bi.popCap}).`;
-    const steadyHint = bi.canGrow && flow.grainBirthsOut > 0.5
-      ? ` (steady ${fmt(flow.grainSteadyNet)} once pop full)`
-      : '';
+        ? `Need ${bi.cost} Grain cap to recruit next Citizen — build a Granary!`
+        : `Population is state-controlled: use 👤 Recruit Citizen (−${bi.cost} Grain · Housing ${bi.pop}/${bi.popCap}).`;
 
     ui.ledgerBody.innerHTML = `
       <div class="ledger-sec">
@@ -687,8 +688,7 @@ function updateHud() {
         <div class="ledger-line pos"><span>Harvest, Boats &amp; Caravans</span><b>+${flow.grainIn.toFixed(1)}</b></div>
         <div class="ledger-line neg"><span>Rations${cityNote}</span><b>−${flow.grainOut.toFixed(1)}</b></div>
         ${rationParts.length > 0 ? `<div class="ledger-note">${rationParts.join(' · ')}</div>` : ''}
-        ${flow.grainBirthsOut > 0.1 ? `<div class="ledger-line neg"><span>Worker Births (recent)</span><b>−${flow.grainBirthsOut.toFixed(1)}</b></div>` : ''}
-        <div class="ledger-line ${flow.grainNet >= 0 ? 'pos' : 'neg'}"><span><b>Actual Net / 20s</b></span><b>${fmt(flow.grainNet)}${steadyHint}</b></div>
+        <div class="ledger-line ${flow.grainNet >= 0 ? 'pos' : 'neg'}"><span><b>Net / 20s</b></span><b>${fmt(flow.grainNet)}</b></div>
         <div class="ledger-note ${bi.canGrow && bi.blockedByCap ? 'warn' : ''}">${birthNote}</div>
       </div>
       <div class="ledger-sec">
@@ -714,8 +714,29 @@ function updateHud() {
     ui.pillStone.title = `Stone ${sim.stone}/${stoneCap} · Income +${flow.stoneIn.toFixed(1)}/20s · Tower upkeep −${flow.stoneOut.toFixed(1)}/20s · Net ${flow.stoneNet >= 0 ? '+' : ''}${flow.stoneNet.toFixed(1)}/20s${sim.lowStoneUpkeep ? ' · LOW STONE (Towers −25% dmg!)' : ''}`;
   }
 
+  const popCap = sim.getPopCap();
+  const canRecruit = sim.villagers.length < popCap && sim.grain >= spawnCost;
   ui.resPop.textContent = sim.villagers.length;
-  ui.resPopCap.textContent = `/${sim.getPopCap()}`;
+  ui.resPopCap.textContent = `/${popCap}`;
+  if (ui.pillPop) {
+    ui.pillPop.classList.toggle('can-recruit', canRecruit);
+    ui.pillPop.title = sim.villagers.length >= popCap
+      ? `Citizens ${sim.villagers.length}/${popCap} (Housing full — build Hamlets)`
+      : `Citizens ${sim.villagers.length}/${popCap} — click to recruit +1 Citizen (${spawnCost} Grain)`;
+  }
+  if (ui.btnRecruit) {
+    const atPopCap = sim.villagers.length >= popCap;
+    ui.btnRecruit.disabled = !canRecruit;
+    if (ui.recruitLabel) ui.recruitLabel.textContent = `Recruit Citizen (${sim.villagers.length}/${popCap})`;
+    if (ui.recruitCost) {
+      ui.recruitCost.innerHTML = atPopCap
+        ? 'FULL'
+        : `<span class="dot grain"></span><span class="cost-val">${spawnCost}</span><span class="cost-unit"> Grain</span>`;
+    }
+    ui.btnRecruit.title = atPopCap
+      ? 'At housing cap — build more Hamlets or Imperial Cities'
+      : `Recruit +1 Citizen at a Hamlet for ${spawnCost} Grain`;
+  }
 
   const showJade = sim.veinSight >= 1 || sim.jade > 0 || sim.lancers.length > 0;
   const jadeCap = sim.getJadeCap();
@@ -1590,6 +1611,24 @@ ui.btnReroll.addEventListener('click', () => {
   if (!res.ok) audio.playError();
   updateHud();
 });
+
+const handleRecruitCitizen = () => {
+  audio.unlock();
+  const res = sim.recruitVillager();
+  if (!res.ok) audio.playError();
+  else {
+    audio.playSelect();
+    saveNow();
+  }
+  updateHud();
+};
+
+if (ui.btnRecruit) {
+  ui.btnRecruit.addEventListener('click', handleRecruitCitizen);
+}
+if (ui.pillPop) {
+  ui.pillPop.addEventListener('click', handleRecruitCitizen);
+}
 
 ui.btnJadeRite.addEventListener('click', () => {
   audio.unlock();
