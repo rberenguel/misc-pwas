@@ -252,6 +252,9 @@ export class GuanSim {
     this.speed = 1;
     this.gameOver = false;
     this.victory = false;
+    this.victoryKind = null; // 'steles' | 'celestial_city'
+    this.celestialCityVictory = false;
+    this.celestialCityStatus = null;
     this.endless = false;
 
     this.grain = 6;
@@ -1913,7 +1916,144 @@ export class GuanSim {
       this.grain = Math.min(this.grain, this.getGrainCap());
       this.stone = Math.min(this.stone, this.getStoneCap());
     }
+    this.computeCelestialCityStatus(isInitial);
     this.mapVersion++;
+  }
+
+  /**
+   * Detect The Celestial Walled City (天城) grand architectural victory:
+   * - A closed continuous Great Wall (長城) loop enclosing 45+ interior hexes
+   * - Contains an Imperial City (京城) inside the ring
+   * - Zero empty/unbuilt/razed gaps inside (Steles & Ruin shrines count as sacred enclosed grounds)
+   */
+  computeCelestialCityStatus(isInitial = false) {
+    const prevRing = Boolean(this.celestialCityStatus?.ringClosed);
+    const wallSet = new Set();
+    let minQ = Infinity;
+    let maxQ = -Infinity;
+    let minR = Infinity;
+    let maxR = -Infinity;
+
+    for (const [k, t] of this.tiles.entries()) {
+      if (!t.built || t.destroyed) continue;
+      if (this.features.get(k)?.greatWall) {
+        wallSet.add(k);
+        if (t.q < minQ) minQ = t.q;
+        if (t.q > maxQ) maxQ = t.q;
+        if (t.r < minR) minR = t.r;
+        if (t.r > maxR) maxR = t.r;
+      }
+    }
+
+    if (wallSet.size < 12) {
+      this.celestialCityStatus = null;
+      return;
+    }
+
+    const loQ = minQ - 2;
+    const hiQ = maxQ + 2;
+    const loR = minR - 2;
+    const hiR = maxR + 2;
+    // Safety cap on enormous sprawling maps
+    if ((hiQ - loQ + 1) * (hiR - loR + 1) > 12000) {
+      this.celestialCityStatus = null;
+      return;
+    }
+
+    // Exterior flood-fill outside the Great Wall
+    const outside = new Set();
+    const startKey = hexKey(loQ, loR);
+    outside.add(startKey);
+    const queue = [{ q: loQ, r: loR }];
+    let qHead = 0;
+
+    while (qHead < queue.length) {
+      const cur = queue[qHead++];
+      for (const n of hexNeighbors(cur.q, cur.r)) {
+        if (n.q < loQ || n.q > hiQ || n.r < loR || n.r > hiR) continue;
+        const nk = hexKey(n.q, n.r);
+        if (outside.has(nk) || wallSet.has(nk)) continue;
+        outside.add(nk);
+        queue.push({ q: n.q, r: n.r });
+      }
+    }
+
+    // Collect strictly enclosed interior hexes
+    const enclosedSet = new Set();
+    const enclosedCoords = [];
+    for (let q = minQ; q <= maxQ; q++) {
+      for (let r = minR; r <= maxR; r++) {
+        const k = hexKey(q, r);
+        if (!outside.has(k) && !wallSet.has(k)) {
+          enclosedSet.add(k);
+          enclosedCoords.push({ q, r, key: k });
+        }
+      }
+    }
+
+    if (enclosedCoords.length < 45) {
+      this.celestialCityStatus = null;
+      return;
+    }
+
+    // Group enclosed hexes into connected districts and pick the grandest qualifying interior!
+    const seen = new Set();
+    let bestRegion = null;
+    for (const cell of enclosedCoords) {
+      if (seen.has(cell.key)) continue;
+      seen.add(cell.key);
+      const comp = [cell];
+      let head = 0;
+      while (head < comp.length) {
+        const cur = comp[head++];
+        for (const n of hexNeighbors(cur.q, cur.r)) {
+          const nk = hexKey(n.q, n.r);
+          if (!enclosedSet.has(nk) || seen.has(nk)) continue;
+          seen.add(nk);
+          comp.push({ q: n.q, r: n.r, key: nk });
+        }
+      }
+      if (comp.length < 45) continue;
+      let hasImperialCity = false;
+      const gapKeys = [];
+      for (const item of comp) {
+        const t = this.tiles.get(item.key);
+        const f = this.features.get(item.key);
+        if (t && t.built && !t.destroyed) {
+          if (f?.imperialCity) hasImperialCity = true;
+        } else if (!this.landmarkKeys.has(item.key)) {
+          gapKeys.push(item.key);
+        }
+      }
+      const cand = {
+        ringClosed: true,
+        interiorSize: comp.length,
+        wallSize: wallSet.size,
+        hasImperialCity,
+        gapKeys,
+        complete: hasImperialCity && gapKeys.length === 0,
+      };
+      if (
+        !bestRegion ||
+        (cand.complete && !bestRegion.complete) ||
+        (cand.hasImperialCity && !bestRegion.hasImperialCity) ||
+        cand.interiorSize > bestRegion.interiorSize
+      ) {
+        bestRegion = cand;
+      }
+    }
+
+    this.celestialCityStatus = bestRegion;
+
+    if (!isInitial && bestRegion && !prevRing && !this.celestialCityVictory) {
+      const msg = !bestRegion.hasImperialCity
+        ? `天城 Great Wall Ring Closed (${bestRegion.interiorSize} hexes)! Build an Imperial City inside`
+        : bestRegion.gapKeys.length > 0
+          ? `天城 Great Wall Ring Closed! Seal ${bestRegion.gapKeys.length} gap${bestRegion.gapKeys.length === 1 ? '' : 's'} for Celestial City Victory`
+          : `天城 The Celestial Walled City stands complete!`;
+      this.pushFx('callout', { x: 0, z: 0, text: msg, color: '#9e5d14' });
+      this.emit('stele_connected');
+    }
   }
 
   getRaidPreviewPaths() {
@@ -4522,10 +4662,24 @@ export class GuanSim {
       return;
     }
 
+    // Grand Architectural Victory: The Celestial Walled City (triggers before Steles OR during Endless!)
+    if (!this.celestialCityVictory && this.celestialCityStatus?.complete) {
+      this.celestialCityVictory = true;
+      this.victory = true;
+      this.victoryKind = 'celestial_city';
+      this.paused = true;
+      this.emit('victory', {
+        kind: 'celestial_city',
+        interiorSize: this.celestialCityStatus.interiorSize,
+      });
+      return;
+    }
+
     if (!this.victory && !this.endless && this.steles.every((s) => s.completed)) {
       this.victory = true;
+      this.victoryKind = 'steles';
       this.paused = true;
-      this.emit('victory');
+      this.emit('victory', { kind: 'steles' });
     }
   }
 
@@ -4543,6 +4697,8 @@ export class GuanSim {
       speed: this.speed,
       gameOver: this.gameOver,
       victory: this.victory,
+      victoryKind: this.victoryKind || null,
+      celestialCityVictory: Boolean(this.celestialCityVictory),
       endless: this.endless,
       grain: this.grain,
       stone: this.stone,
@@ -4635,6 +4791,9 @@ export class GuanSim {
     this.speed = data.speed || 1;
     this.gameOver = Boolean(data.gameOver);
     this.victory = Boolean(data.victory);
+    this.victoryKind = data.victoryKind || (this.victory ? 'steles' : null);
+    this.celestialCityVictory = Boolean(data.celestialCityVictory);
+    this.celestialCityStatus = null;
     this.endless = Boolean(data.endless);
 
     this.grain = data.grain ?? 6;

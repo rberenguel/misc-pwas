@@ -1583,6 +1583,37 @@ export class GuanScene {
       }
     }
 
+    // Subtle golden dashed shimmer inside remaining gaps of a closed Great Wall Celestial City ring!
+    const cc = sim.celestialCityStatus;
+    if (cc?.ringClosed && !sim.celestialCityVictory && cc.gapKeys.length > 0 && (cc.gapKeys.length <= 12 || sim.patchMode)) {
+      const pulse = 0.55 + 0.35 * Math.sin(this.animClock * 3.6);
+      ctx.save();
+      ctx.strokeStyle = `rgba(186, 126, 22, ${pulse.toFixed(2)})`;
+      ctx.fillStyle = `rgba(232, 184, 62, ${(0.10 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 1.6 * s;
+      ctx.setLineDash([4 * s, 3 * s]);
+      for (const gk of cc.gapKeys) {
+        const [gq, gr] = gk.split(',').map(Number);
+        const wp = hexToWorld(gq, gr, 1);
+        const gsx = cx + wp.x * scale;
+        const gsy = cy + wp.z * scale * ISO_Y_SQUASH;
+        if (gsx < -pad || gsx > this.width + pad || gsy < -pad || gsy > this.height + pad) continue;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const vx = gsx + Math.cos(a) * scale * 0.90;
+          const vy = gsy + Math.sin(a) * scale * 0.90 * ISO_Y_SQUASH;
+          if (i === 0) ctx.moveTo(vx, vy);
+          else ctx.lineTo(vx, vy);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     // 3. Revealed Hidden Veins, Raid Route Preview & Ground Ink Trails
     this.paintVisibleVeins(ctx, sim, cx, cy, scale);
     this.paintRaidRoute(ctx, sim, cx, cy, scale);

@@ -236,7 +236,7 @@ const sim = new GuanSim({
         break;
       case 'victory':
         saveNow();
-        startVictoryCelebration();
+        startVictoryCelebration(payload?.kind || sim.victoryKind || 'steles');
         break;
       case 'game_over':
         clearSavedGame();
@@ -634,6 +634,23 @@ function renderSteleAndSealsStrip() {
     chop.title = `Excavated: ${seal.name}`;
     ui.steleStrip.appendChild(chop);
   }
+  const cc = sim.celestialCityStatus;
+  if (cc?.ringClosed || sim.celestialCityVictory) {
+    const pill = document.createElement('div');
+    pill.className = 'celestial-pip' + (sim.celestialCityVictory || cc?.complete ? ' done' : '');
+    if (sim.celestialCityVictory || cc?.complete) {
+      pill.textContent = '天城 ★';
+      pill.title = `The Celestial Walled City Complete (${cc?.interiorSize || 45}+ enclosed flawless hexes)`;
+    } else if (!cc.hasImperialCity) {
+      pill.textContent = `天城 · Need 京城`;
+      pill.title = `Great Wall encloses ${cc.interiorSize} hexes — build an Imperial City (6+ Hamlets) inside and seal ${cc.gapKeys.length} gap${cc.gapKeys.length === 1 ? '' : 's'}!`;
+    } else {
+      const g = cc.gapKeys.length;
+      pill.textContent = `天城 · ${g} gap${g === 1 ? '' : 's'}`;
+      pill.title = `The Celestial Walled City (${cc.interiorSize} enclosed hexes): seal ${g} remaining interior gap${g === 1 ? '' : 's'} for Grand Victory!`;
+    }
+    ui.steleStrip.appendChild(pill);
+  }
 }
 
 let lastSteleSig = '';
@@ -881,7 +898,13 @@ function updateHud() {
     }
   }
 
-  const steleSig = sim.steles.map((s) => `${s.connected}:${s.completed}:${Math.floor(s.progress)}`).join('|') + '#' + sim.collectedSeals.length;
+  const cc = sim.celestialCityStatus;
+  const ccSig = sim.celestialCityVictory
+    ? 'done'
+    : cc?.ringClosed
+      ? `${cc.interiorSize}:${cc.hasImperialCity ? 1 : 0}:${cc.gapKeys.length}`
+      : 'none';
+  const steleSig = sim.steles.map((s) => `${s.connected}:${s.completed}:${Math.floor(s.progress)}`).join('|') + '#' + sim.collectedSeals.length + '@' + ccSig;
   if (steleSig !== lastSteleSig) {
     lastSteleSig = steleSig;
     renderSteleAndSealsStrip();
@@ -1185,43 +1208,69 @@ function clearVictoryTimer() {
   }
 }
 
-function startVictoryCelebration() {
+let activeVictoryKind = 'steles';
+
+function startVictoryCelebration(kind = null) {
+  activeVictoryKind = kind || sim.victoryKind || 'steles';
   clearVictoryTimer();
   ui.endOverlay.classList.add('hidden');
-  if (ui.victoryRibbon) ui.victoryRibbon.classList.remove('hidden');
+  if (ui.victoryRibbon) {
+    const sealEl = ui.victoryRibbon.querySelector('.victory-ribbon-seal');
+    const txtEl = ui.victoryRibbon.querySelector('.victory-ribbon-text');
+    if (sealEl) sealEl.textContent = activeVictoryKind === 'celestial_city' ? '天' : '勝';
+    if (txtEl) {
+      txtEl.textContent = activeVictoryKind === 'celestial_city'
+        ? 'THE CELESTIAL WALLED CITY STANDS COMPLETE · THE EMPIRE CELEBRATES'
+        : 'ALL FOUR STELES DECIPHERED · THE FRONTIER CELEBRATES';
+    }
+    ui.victoryRibbon.classList.remove('hidden');
+  }
   audio.playVictoryFanfare();
   music.onVictory();
   scene.frameSettlementForVictory(sim);
   scene.startVictoryFireworks(sim, (grand) => audio.playFireworkBurst(grand));
   victoryRevealTimer = setTimeout(() => {
     victoryRevealTimer = null;
-    if (sim.victory && !sim.endless && !sim.gameOver) {
-      showEndModal(true);
+    if (sim.victory && !sim.gameOver) {
+      showEndModal(true, activeVictoryKind);
     }
   }, 6200);
 }
 
-function showEndModal(isVictory) {
+function showEndModal(isVictory, kind = null) {
+  const vKind = kind || activeVictoryKind || sim.victoryKind || 'steles';
+  const isCelestial = isVictory && vKind === 'celestial_city';
   clearVictoryTimer();
   if (ui.victoryRibbon) ui.victoryRibbon.classList.add('hidden');
   ui.endOverlay.classList.toggle('victory-mode', isVictory);
 
   ui.endSealSlot.innerHTML = '';
   ui.endSealSlot.appendChild(
-    renderHankoSealCanvas(isVictory ? '勝' : '破', {
+    renderHankoSealCanvas(isCelestial ? '天' : isVictory ? '勝' : '破', {
       size: 62,
       color: isVictory ? '#9e6814' : '#a8261e',
       inverted: true,
-      seed: isVictory ? 99 : 13,
+      seed: isCelestial ? 108 : isVictory ? 99 : 13,
     })
   );
   ui.endOverlay.classList.remove('hidden');
 
   if (isVictory) {
     scene.setFireworksAmbient(true);
-    if (ui.endEyebrow) ui.endEyebrow.classList.remove('hidden');
-    ui.endTitle.textContent = 'ALL FOUR STELES DECIPHERED';
-    ui.endStats.textContent = 'Lanterns rise across the frontier pass — your realm endures in the imperial chronicles.';
+    if (ui.endEyebrow) {
+      ui.endEyebrow.textContent = isCelestial
+        ? 'GRAND ARCHITECTURAL VICTORY · IMPERIAL CHRONICLE'
+        : 'IMPERIAL CHRONICLE · FRONTIER SECURED';
+      ui.endEyebrow.classList.remove('hidden');
+    }
+    if (isCelestial) {
+      const sz = sim.celestialCityStatus?.interiorSize || 45;
+      ui.endTitle.textContent = 'THE CELESTIAL WALLED CITY';
+      ui.endStats.textContent = `Your unbroken Great Wall encloses ${sz} flawless hexes around an Imperial City — an eternal marvel of the realm.`;
+    } else {
+      ui.endTitle.textContent = 'ALL FOUR STELES DECIPHERED';
+      ui.endStats.textContent = 'Lanterns rise across the frontier pass — your realm endures in the imperial chronicles.';
+    }
 
     // Rich 6-plaque frontier metrics
     let builtHexes = 0;
@@ -1256,6 +1305,9 @@ function showEndModal(isVictory) {
 
     if (ui.endWonders) {
       const wonders = [];
+      if (sim.celestialCityVictory || sim.celestialCityStatus?.complete) {
+        wonders.push(`天城 Celestial Walled City (${sim.celestialCityStatus?.interiorSize || 45}+ hexes)`);
+      }
       if (imperialCities > 0) wonders.push(`京城 Imperial ${imperialCities > 1 ? `Cities ×${imperialCities}` : 'City'}`);
       if (greatWallHexes > 0) wonders.push(`長城 The Great Wall (${greatWallHexes} hexes)`);
       if (hasTerraces) wonders.push('皇田 Imperial Terraces');

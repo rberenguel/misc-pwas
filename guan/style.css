@@ -260,6 +260,26 @@ html, body, #app {
   display: inline-block;
 }
 
+.celestial-pip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 114, 24, 0.52);
+  background: rgba(232, 184, 62, 0.22);
+  color: #6b410a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.celestial-pip.done {
+  border-color: #9e6814;
+  background: #9e6814;
+  color: #faf3e4;
+}
+
 /* Resource Pills */
 .res-pill {
   display: flex;
