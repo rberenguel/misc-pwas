@@ -1,4 +1,4 @@
-const CACHE = 'guan-v9';
+const CACHE = 'guan-v10';
 const ASSETS = [
   './',
   './index.html',
@@ -14,6 +14,22 @@ const ASSETS = [
   './libs/idb-keyval.js',
   './studio.html',
   './audio.js',
+  './music.js',
+  './audio/Tone.js',
+  './audio/samples/koto/D3.mp3',
+  './audio/samples/koto/A3.mp3',
+  './audio/samples/koto/D4.mp3',
+  './audio/samples/koto/A4.mp3',
+  './audio/samples/koto/D5.mp3',
+  './audio/samples/koto/A5.mp3',
+  './audio/samples/flute/D4.mp3',
+  './audio/samples/flute/A4.mp3',
+  './audio/samples/flute/D5.mp3',
+  './audio/samples/flute/A5.mp3',
+  './audio/samples/woodblock/C5.mp3',
+  './audio/samples/woodblock/G5.mp3',
+  './audio/samples/drum/C2.mp3',
+  './audio/samples/drum/G2.mp3',
   './manifest.json',
   './icons/favicon.svg',
   './icons/favicon-32.png',

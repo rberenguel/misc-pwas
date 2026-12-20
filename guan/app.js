@@ -7,6 +7,7 @@ import { BIOME, BIOME_INFO, getPieceCellsAt, hexToWorld, hexKey, getDepthZone } 
 import { GuanSim, ROLES } from './sim.js';
 import { GuanScene } from './scene.js';
 import { GuanAudio } from './audio.js';
+import { GuanMusic } from './music.js';
 import { renderHankoSealCanvas } from './washi.js';
 import { createStore, del as idbDel, get as idbGet, set as idbSet } from './libs/idb-keyval.js';
 
@@ -80,6 +81,7 @@ const ui = {
   btnCenter: document.getElementById('btn-center'),
   btnSaveIo: document.getElementById('btn-save-io'),
   btnHelp: document.getElementById('btn-help'),
+  btnMusic: document.getElementById('btn-music'),
   btnMute: document.getElementById('btn-mute'),
   btnRotate: document.getElementById('btn-rotate'),
   btnReroll: document.getElementById('btn-reroll'),
@@ -128,6 +130,15 @@ ui.modalSealSlot.appendChild(renderHankoSealCanvas('關', { size: 58, seed: 24 }
 ui.ioSealSlot.appendChild(renderHankoSealCanvas('書', { size: 52, color: '#2b5478', inverted: true, seed: 41 }));
 
 const audio = new GuanAudio();
+const music = new GuanMusic();
+const _unlockAudioOnly = audio.unlock.bind(audio);
+audio.unlock = () => {
+  _unlockAudioOnly();
+  music.unlock();
+};
+if (ui.btnMusic) {
+  ui.btnMusic.classList.toggle('off', !music.isEnabled());
+}
 const scene = new GuanScene(canvas, calloutLayer);
 
 const sim = new GuanSim({
@@ -149,6 +160,7 @@ const sim = new GuanSim({
         break;
       case 'place':
         audio.playPlace(payload.synergies?.length > 0);
+        music.onPlace(payload.synergies?.length > 0);
         renderDraftTray();
         scheduleSave();
         break;
@@ -173,6 +185,7 @@ const sim = new GuanSim({
       case 'stele_connected':
       case 'stele_completed':
         audio.playStele();
+        music.onStele();
         renderDraftTray();
         scheduleSave();
         break;
@@ -408,6 +421,7 @@ function resumeSavedGame() {
 }
 
 window.addEventListener('visibilitychange', () => {
+  music.setHidden(document.hidden);
   if (document.visibilityState === 'hidden') saveNow();
 });
 window.addEventListener('pagehide', () => saveNow());
@@ -723,6 +737,17 @@ function updateHud() {
 
   const tw = sim.getWatchtowerStats();
   ui.resTowers.textContent = `${tw.manned}/${tw.totalSlots}`;
+
+  // Sync adaptive classical music mood with frontier state
+  if (sim.victory && !sim.endless) {
+    music.setMood('victory');
+  } else if (sim.waveActive || sim.raiders.length > 0) {
+    music.setMood('battle');
+  } else if (sim.warningFired) {
+    music.setMood('warning');
+  } else {
+    music.setMood('peaceful');
+  }
 
   // Top Status Bar (driven by Frontier Act & depth!)
   const actInfo = sim.getFrontierAct();
@@ -1077,6 +1102,7 @@ function startVictoryCelebration() {
   ui.endOverlay.classList.add('hidden');
   if (ui.victoryRibbon) ui.victoryRibbon.classList.remove('hidden');
   audio.playVictoryFanfare();
+  music.onVictory();
   scene.frameSettlementForVictory(sim);
   scene.startVictoryFireworks(sim, (grand) => audio.playFireworkBurst(grand));
   victoryRevealTimer = setTimeout(() => {
@@ -1337,9 +1363,19 @@ ui.btnHelp.addEventListener('click', () => {
   ui.btnHelp.classList.toggle('active', !ui.legendCard.classList.contains('hidden'));
 });
 
+if (ui.btnMusic) {
+  ui.btnMusic.addEventListener('click', () => {
+    audio.unlock();
+    const on = music.toggleEnabled();
+    ui.btnMusic.classList.toggle('off', !on);
+    ui.btnMusic.title = on ? 'Music On — Click to mute music (♪)' : 'Music Off — Click to enable music (♪)';
+  });
+}
+
 ui.btnMute.addEventListener('click', () => {
   audio.unlock();
   const m = audio.toggleMute();
+  music.setMuted(m);
   ui.btnMute.textContent = m ? '🔇' : '🔊';
 });
 

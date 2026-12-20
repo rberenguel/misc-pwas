@@ -351,6 +351,11 @@ html, body, #app {
   background: rgba(168, 38, 30, 0.11);
 }
 
+.icon-btn.off {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
 /* Raid Banner */
 #raid-banner {
   position: absolute;
