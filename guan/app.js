@@ -376,7 +376,8 @@ async function loadSavedGameOnBoot() {
       const modeName = sim.mode === 'zen' ? 'ZEN' : sim.mode === 'fast' ? 'FAST' : 'LONG FRONTIER';
       ui.btnResume.textContent = `RESUME ${modeName} · ${sim.tiles.size} HEXES`;
       ui.btnResume.classList.remove('hidden');
-      ui.btnStartLong.className = 'secondary-btn';
+      ui.btnStartLong.classList.remove('primary-btn');
+      ui.btnStartLong.classList.add('secondary-btn');
       renderDraftTray();
       renderSteleAndSealsStrip();
       updateHud();
@@ -417,6 +418,7 @@ let touchPreviewHex = null;
 const activePointers = new Map();
 let isDragging = false;
 let isDraggingPiece = false;
+let hadPreviewOnDown = false;
 let cardDragState = null;
 let dragMoved = false;
 let dragButton = 0;
@@ -988,7 +990,7 @@ function updatePreviewUi(preview, activeHex) {
       ui.previewPill.classList.remove('hidden', 'invalid');
       ui.previewPill.textContent = sim.patchMode
         ? '❖ Drag on map to place Hole Patch · ✕ cancel'
-        : `✋ Drag on map to position ${selP?.title || 'piece'} · ↻ rotate · ✕ cancel`;
+        : `✋ Drag to position ${selP?.title || 'piece'} · Tap map to rotate · ✕ cancel`;
       ui.touchConfirm.classList.remove('hidden');
       ui.btnTouchStake.disabled = true;
       return;
@@ -1609,7 +1611,9 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // On touch, when a piece (or Hole Patch) is selected, 1-finger drag smoothly positions the piece finely!
+  // On touch, when a piece (or Hole Patch) is selected:
+  // - If preview is already placed, a quick tap rotates 60° in place; dragging > 7px glides it smoothly!
+  // - If no preview is placed yet, first touch immediately places it above your finger!
   if (
     e.pointerType === 'touch' &&
     started &&
@@ -1621,8 +1625,11 @@ canvas.addEventListener('pointerdown', (e) => {
     isDraggingPiece = true;
     isDragging = false;
     dragMoved = false;
-    const h = scene.screenToHex(e.clientX, e.clientY - TOUCH_DRAG_LIFT_PX);
-    if (h) touchPreviewHex = h;
+    hadPreviewOnDown = Boolean(touchPreviewHex);
+    if (!hadPreviewOnDown) {
+      const h = scene.screenToHex(e.clientX, e.clientY - TOUCH_DRAG_LIFT_PX);
+      if (h) touchPreviewHex = h;
+    }
     lastPtrX = e.clientX;
     lastPtrY = e.clientY;
     return;
@@ -1654,11 +1661,13 @@ canvas.addEventListener('pointermove', (e) => {
   }
 
   if (isDraggingPiece) {
-    if (Math.hypot(e.clientX - lastPtrX, e.clientY - lastPtrY) > 4) {
+    if (!dragMoved && Math.hypot(e.clientX - lastPtrX, e.clientY - lastPtrY) > 7) {
       dragMoved = true;
     }
-    const h = scene.screenToHex(e.clientX, e.clientY - TOUCH_DRAG_LIFT_PX);
-    if (h) touchPreviewHex = h;
+    if (dragMoved || !hadPreviewOnDown) {
+      const h = scene.screenToHex(e.clientX, e.clientY - TOUCH_DRAG_LIFT_PX);
+      if (h) touchPreviewHex = h;
+    }
     return;
   }
 
@@ -1687,7 +1696,13 @@ canvas.addEventListener('pointerup', (e) => {
   }
   if (isDraggingPiece) {
     if (activePointers.size === 0) isDraggingPiece = false;
-    if (touchPreviewHex) audio.playSelect();
+    if (!dragMoved && hadPreviewOnDown && sim.selectedDraftIdx >= 0 && !sim.patchMode) {
+      // Quick tap on map while a piece is positioned -> rotate 60° right in place!
+      sim.rotateSelectedPiece(1);
+    } else if (touchPreviewHex) {
+      audio.playSelect();
+    }
+    hadPreviewOnDown = false;
     updateHud();
     return;
   }

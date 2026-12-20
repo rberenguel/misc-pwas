@@ -231,29 +231,62 @@
 
     <!-- Title / Start Washi Scroll Modal -->
     <div id="title-overlay" class="modal">
-      <div class="modal-card">
+      <div class="modal-card title-card">
         <div id="modal-seal-slot" class="modal-seal-slot"></div>
         <h1>GUĀN</h1>
-        <p class="modal-sub">
-          Chart an unbounded frontier pass across aged Xuan paper out of <b>4-hex biome pieces</b>.
-          Excavate <b>Buried Ruins</b> to uncover hidden <b>Jade, Iron &amp; Star-Iron veins</b> beneath your earth,
-          float canal trade boats, and hold the border against spectral horsemen.
+        <div class="title-tagline">HOLD THE FRONTIER PASS</div>
+        <p class="modal-sub title-premise">
+          Carve a living borderland kingdom from shifting tracts of earth — raise Granaries,
+          Imperial Cities, and a Great Wall against the horsemen of the steppe, and decipher
+          all four ancient Steles to secure the pass.
         </p>
-        <p class="modal-credit">
-          Inspired by <em>Rymdkapsel</em> and bus discussions with a work friend during a visit to CERN.
-        </p>
-        <div class="quick-rules">
-          <div><span class="sw water"></span><b>Excavate Ruins → Hidden Veins &amp; Antiquities</b><span>Expand to glowing Ruins and assign SCHOLARS to unlock Jade Sight &amp; reveal deeper Antiquities</span></div>
-          <div><span class="sw ridge"></span><b>Watchtowers &amp; On-Map Pikemen</b><span>Garrison workers staff frontline towers (click to prioritize) &amp; guard borders without leaving claimed land</span></div>
-          <div><span class="sw hamlet"></span><b>Rivers Block Wraiths &amp; Float Boats</b><span>Spectral horsemen cannot cross Canals; link Hamlets/Granaries for canal sampans</span></div>
-          <div><span class="sw pasture"></span><b>R / Right-Click = Rotate Piece CW</b><span>Drag or WASD to pan scroll · Hover any tile to inspect · Click razed plots to rebuild</span></div>
+
+        <div class="title-pillars">
+          <div class="pillar">
+            <div class="pillar-kanji">築</div>
+            <div class="pillar-body">
+              <b>Shape the Land</b>
+              <span>Join rivers, fields, roads &amp; ridges to awaken Watchtowers, Terraces, Trade Boats &amp; the Great Wall.</span>
+            </div>
+          </div>
+          <div class="pillar">
+            <div class="pillar-kanji">民</div>
+            <div class="pillar-body">
+              <b>Command Your People</b>
+              <span>Balance Harvesters, Builders, Garrison &amp; Scholars as quiet seasons turn to siege.</span>
+            </div>
+          </div>
+          <div class="pillar">
+            <div class="pillar-kanji">戰</div>
+            <div class="pillar-body">
+              <b>Unearth &amp; Endure</b>
+              <span>Excavate ancient Ruins for Jade, Iron &amp; relics, and break the hordes with rivers, ramparts &amp; Lancers.</span>
+            </div>
+          </div>
         </div>
-        <div class="modal-actions">
-          <button id="btn-resume" class="primary-btn hidden">RESUME FRONTIER</button>
-          <button id="btn-start-long" class="primary-btn">THE LONG FRONTIER</button>
-          <button id="btn-start-fast" class="secondary-btn" title="Faster Rymdkapsel-style wave run">FAST FRONTIER</button>
-          <button id="btn-zen" class="secondary-btn" title="Unbounded peaceful builder with relics & zero raids">ZEN MODE</button>
-          <button id="btn-import-title" class="secondary-btn" title="Load a .guan.json save file or pasted save code">IMPORT SAVE</button>
+
+        <button id="btn-resume" class="primary-btn resume-btn hidden">RESUME FRONTIER</button>
+
+        <div class="mode-grid">
+          <button id="btn-start-long" class="primary-btn mode-btn">
+            <span class="mode-name">LONG FRONTIER</span>
+            <span class="mode-desc">Unbounded realm · deep acts</span>
+          </button>
+          <button id="btn-start-fast" class="secondary-btn mode-btn">
+            <span class="mode-name">FAST FRONTIER</span>
+            <span class="mode-desc">Brisk 15-min pass · tight border</span>
+          </button>
+          <button id="btn-zen" class="secondary-btn mode-btn">
+            <span class="mode-name">ZEN MODE</span>
+            <span class="mode-desc">Peaceful builder · no raids</span>
+          </button>
+        </div>
+
+        <div class="title-footer">
+          <button id="btn-import-title" class="link-btn" title="Load a .guan.json save file or pasted save code">⇅ Import / Restore Save</button>
+          <p class="modal-credit">
+            Inspired by <em>Rymdkapsel</em> and bus discussions with a work friend during a visit to CERN.
+          </p>
         </div>
       </div>
     </div>
