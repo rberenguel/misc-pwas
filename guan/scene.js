@@ -60,6 +60,9 @@ export class GuanScene {
     // Crisp seamless 512x512 Arches/Xuan paper tile + reusable offscreen biome-merge & static terrain caches
     this.washiTile = createTileableWashiCanvas(512, 8842);
     this.washLayer = document.createElement('canvas');
+    this.bgCache = document.createElement('canvas');
+    this.bgCacheCtx = this.bgCache.getContext('2d');
+    this.bgCacheKey = '';
     this.terrainCache = document.createElement('canvas');
     this.terrainCacheCtx = this.terrainCache.getContext('2d');
     this.terrainCacheKey = '';
@@ -177,6 +180,11 @@ export class GuanScene {
       this.washLayer.width = this.canvas.width;
       this.washLayer.height = this.canvas.height;
     }
+    if (this.bgCache) {
+      this.bgCache.width = this.canvas.width;
+      this.bgCache.height = this.canvas.height;
+      this.bgCacheKey = '';
+    }
     if (this.terrainCache) {
       this.terrainCache.width = this.canvas.width;
       this.terrainCache.height = this.canvas.height;
@@ -271,6 +279,7 @@ export class GuanScene {
     this.callouts.length = 0;
     this.clearPreviewBadges();
     this.stopVictoryFireworks();
+    this.bgCacheKey = '';
     this.terrainCacheKey = '';
   }
 
@@ -1443,7 +1452,7 @@ export class GuanScene {
     // Compute per-tile bloom & inkFrac (live Builder paint-up for land; swift auto-bloom for Water!)
     const tilePaintState = new Map();
     const washItems = [];
-    let animBloomSig = '';
+    let anyTileBlooming = false;
     for (const item of visibleTiles) {
       const { key, tile } = item;
       if (tile.destroyed) {
@@ -1466,52 +1475,77 @@ export class GuanScene {
       if (bloom > 0.01) {
         washItems.push({ tile, f: sim.features.get(key), bloom });
         if (bloom < 0.999) {
-          animBloomSig += `${key}:${Math.round(bloom * 24)},`;
+          anyTileBlooming = true;
         }
       }
     }
 
-    // PASS 1 (CACHED!): Xuan paper, distant hills, grass, hex ticks, 5x merged biome watercolor washes & relay arcs!
-    // Re-baked ONLY when camera moves, map changes, or a tile is actively blooming — 1 fast blit on steady frames!
-    const cacheKey = `${sim.mapVersion}|${this.width}x${this.height}@${this.dpr}|${Math.round(cx * 2)},${Math.round(cy * 2)},${Math.round(scale * 10)}|${animBloomSig}`;
-    if (this.terrainCache && this.terrainCacheCtx) {
-      if (cacheKey !== this.terrainCacheKey) {
-        const tctx = this.terrainCacheCtx;
-        tctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-        this.paintBackground(tctx, sim, cx, cy, scale);
-        paintMergedBiomeWashes(tctx, this.washLayer, washItems, cx, cy, scale, {
+    const paintRelayArcs = (targetCtx) => {
+      targetCtx.save();
+      targetCtx.strokeStyle = 'rgba(184, 118, 28, 0.28)';
+      targetCtx.lineWidth = 1.2 * s;
+      targetCtx.setLineDash([4 * s, 4 * s]);
+      for (const [k, f] of sim.features.entries()) {
+        if (!f?.relayPeers || f.relayPeers.length === 0) continue;
+        const tA = sim.tiles.get(k);
+        if (!tA || !tA.built || tA.destroyed) continue;
+        const pA = worldToIso(hexToWorld(tA.q, tA.r, 1).x, hexToWorld(tA.q, tA.r, 1).z, 0.6, scale);
+        for (const peer of f.relayPeers) {
+          const tB = sim.tiles.get(hexKey(peer.q, peer.r));
+          if (!tB || !tB.built || tB.destroyed) continue;
+          const pB = worldToIso(hexToWorld(tB.q, tB.r, 1).x, hexToWorld(tB.q, tB.r, 1).z, 0.6, scale);
+          const mx = (cx + pA.x + cx + pB.x) * 0.5;
+          const my = (cy + pA.y + cy + pB.y) * 0.5 - 12 * s;
+          targetCtx.beginPath();
+          targetCtx.moveTo(cx + pA.x, cy + pA.y);
+          targetCtx.quadraticCurveTo(mx, my, cx + pB.x, cy + pB.y);
+          targetCtx.stroke();
+        }
+      }
+      targetCtx.setLineDash([]);
+      targetCtx.restore();
+    };
+
+    // PASS 1:
+    // - `bgCache` caches Xuan paper + vignette + distant hills + steppe grass + hex ticks (rebakes ONLY on pan/zoom/map change).
+    // - During the few seconds a Builder is brushing a new tile (`anyTileBlooming`), we blit `bgCache` and paint
+    //   merged watercolor washes live at full continuous floating-point smoothness (zero quantization!).
+    // - On all steady frames (`!anyTileBlooming`), `terrainCache` holds bg + all 5 merged biome washes + relay arcs
+    //   as ONE single fast `drawImage` blit!
+    const bgKey = `${sim.mapVersion}|${this.width}x${this.height}@${this.dpr}|${Math.round(cx * 2)},${Math.round(cy * 2)},${Math.round(scale * 10)}`;
+    if (this.bgCache && this.bgCacheCtx) {
+      if (bgKey !== this.bgCacheKey) {
+        this.bgCacheCtx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.paintBackground(this.bgCacheCtx, sim, cx, cy, scale);
+        this.bgCacheKey = bgKey;
+      }
+      if (anyTileBlooming) {
+        // Full smooth continuous brush-in animation while a tile is actively blooming!
+        ctx.drawImage(this.bgCache, 0, 0, this.width, this.height);
+        paintMergedBiomeWashes(ctx, this.washLayer, washItems, cx, cy, scale, {
           looseness: this.looseness,
           viewW: this.width,
           viewH: this.height,
           dpr: this.dpr,
         });
-        // Subtle curved signal-relay ink arcs linking nearby Watchtowers (<= 6 hexes)
-        tctx.save();
-        tctx.strokeStyle = 'rgba(184, 118, 28, 0.28)';
-        tctx.lineWidth = 1.2 * s;
-        tctx.setLineDash([4 * s, 4 * s]);
-        for (const [k, f] of sim.features.entries()) {
-          if (!f?.relayPeers || f.relayPeers.length === 0) continue;
-          const tA = sim.tiles.get(k);
-          if (!tA || !tA.built || tA.destroyed) continue;
-          const pA = worldToIso(hexToWorld(tA.q, tA.r, 1).x, hexToWorld(tA.q, tA.r, 1).z, 0.6, scale);
-          for (const peer of f.relayPeers) {
-            const tB = sim.tiles.get(hexKey(peer.q, peer.r));
-            if (!tB || !tB.built || tB.destroyed) continue;
-            const pB = worldToIso(hexToWorld(tB.q, tB.r, 1).x, hexToWorld(tB.q, tB.r, 1).z, 0.6, scale);
-            const mx = (cx + pA.x + cx + pB.x) * 0.5;
-            const my = (cy + pA.y + cy + pB.y) * 0.5 - 12 * s;
-            tctx.beginPath();
-            tctx.moveTo(cx + pA.x, cy + pA.y);
-            tctx.quadraticCurveTo(mx, my, cx + pB.x, cy + pB.y);
-            tctx.stroke();
-          }
+        paintRelayArcs(ctx);
+      } else if (this.terrainCache && this.terrainCacheCtx) {
+        const steadyKey = `${bgKey}|w${washItems.length}`;
+        if (steadyKey !== this.terrainCacheKey) {
+          const tctx = this.terrainCacheCtx;
+          tctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+          tctx.drawImage(this.bgCache, 0, 0, this.width, this.height);
+          paintMergedBiomeWashes(tctx, this.washLayer, washItems, cx, cy, scale, {
+            looseness: this.looseness,
+            viewW: this.width,
+            viewH: this.height,
+            dpr: this.dpr,
+          });
+          paintRelayArcs(tctx);
+          this.terrainCacheKey = steadyKey;
         }
-        tctx.setLineDash([]);
-        tctx.restore();
-        this.terrainCacheKey = cacheKey;
+        ctx.drawImage(this.terrainCache, 0, 0, this.width, this.height);
       }
-      ctx.drawImage(this.terrainCache, 0, 0, this.width, this.height);
     } else {
       this.paintBackground(ctx, sim, cx, cy, scale);
       paintMergedBiomeWashes(ctx, this.washLayer, washItems, cx, cy, scale, {
@@ -1520,6 +1554,7 @@ export class GuanScene {
         viewH: this.height,
         dpr: this.dpr,
       });
+      paintRelayArcs(ctx);
     }
 
     // Dynamic overlays over static terrain: Razed Plots & Unbuilt Blueprints
