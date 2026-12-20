@@ -1,4 +1,4 @@
-const CACHE = 'guan-v7';
+const CACHE = 'guan-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,11 @@ const ASSETS = [
   './studio.html',
   './audio.js',
   './manifest.json',
+  './icons/favicon.svg',
+  './icons/favicon-32.png',
+  './icons/apple-touch-icon.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {
