@@ -830,6 +830,10 @@ function updateHud() {
     ui.btnSummonLancer.title = `Imperial Jade Lancer (${sim.lancers.length}/${maxL} cap = 2 base + ${stCount} Stable${stCount === 1 ? '' : 's'}${forgeExtra ? ` + ${forgeExtra} Forge` : ''}) · Eats 1.4 Grain/20s`;
     if (ui.btnDismissLancer) {
       ui.btnDismissLancer.classList.toggle('hidden', sim.lancers.length === 0);
+      if (sim.lancers.length > 0) {
+        const refund = sim.getDismissLancerJadeRefund();
+        ui.btnDismissLancer.title = `Dismiss 1 Imperial Jade Lancer (+${refund} Jade refund, frees 1.4 Grain/20s upkeep)`;
+      }
     }
   }
   if (ui.btnLancerBanner) {

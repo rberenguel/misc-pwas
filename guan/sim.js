@@ -591,9 +591,7 @@ export class GuanSim {
    */
   getJadeCap() {
     const n = this.lancers.length;
-    const hasStable = this.getStableCount() > 0;
-    const nextLancerCost = this.getNextLancerJadeCost()
-      ?? Math.max(4, 5 + n * 4 + Math.floor((n * (n - 1)) / 2) - (hasStable ? 1 : 0));
+    const nextLancerCost = this.getNextLancerJadeCost() ?? this.getLancerJadeCostForIndex(n);
     const maxBuyable = Math.max(3, this.getJadeRiteCost(), this.getTileSwapJadeCost(), nextLancerCost);
     return Math.ceil(maxBuyable * 1.5);
   }
@@ -744,13 +742,28 @@ export class GuanSim {
     return 2 + stableBonus + (this.extraLancerCap || 0);
   }
 
-  getNextLancerJadeCost() {
-    const n = this.lancers.length;
-    if (n >= this.getMaxLancers()) return null;
+  getLancerJadeCostForIndex(n) {
     const hasStable = this.getStableCount() > 0;
     // Escalating cost: 5, 9, 14, 20, 27, 35, 44, 54... (−1 Jade with a Stable)
     const base = 5 + n * 4 + Math.floor((n * (n - 1)) / 2);
     return Math.max(4, base - (hasStable ? 1 : 0));
+  }
+
+  getNextLancerJadeCost() {
+    const n = this.lancers.length;
+    if (n >= this.getMaxLancers()) return null;
+    return this.getLancerJadeCostForIndex(n);
+  }
+
+  /**
+   * Dismissing a Lancer refunds the *previous* tier's cost (or 2 Jade for the 1st Lancer),
+   * so hiring & dismissing on waves remains modestly costly in Jade (losing 3, 4, 5, 6, 7... Jade).
+   */
+  getDismissLancerJadeRefund() {
+    const count = this.lancers.length;
+    if (count <= 0) return 0;
+    if (count === 1) return 2;
+    return this.getLancerJadeCostForIndex(count - 2);
   }
 
   getImperialCityCount() {
@@ -901,8 +914,9 @@ export class GuanSim {
         idx = i;
       }
     }
+    const refund = this.getDismissLancerJadeRefund();
     const [removed] = this.lancers.splice(idx, 1);
-    this.jade += 2;
+    this.jade += refund;
     if (this.lancers.length === 0) {
       this.lancerBanner = null;
       this.lancerBannerMode = false;
@@ -910,7 +924,7 @@ export class GuanSim {
     this.pushFx('callout', {
       x: removed.x,
       z: removed.z,
-      text: '🐎 Lancer Dismissed (+2 Jade)',
+      text: `🐎 Lancer Dismissed (+${refund} Jade)`,
       color: '#5c4d3e',
     });
     this.emit('select');
