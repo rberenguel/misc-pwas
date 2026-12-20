@@ -1526,9 +1526,13 @@ window.addEventListener('pointermove', (e) => {
     updateHud();
   }
   if (cardDragState.startedDrag) {
-    const liftY = cardDragState.pointerType === 'touch' ? TOUCH_DRAG_LIFT_PX : 0;
+    const isTouch = cardDragState.pointerType === 'touch';
+    const liftY = isTouch ? TOUCH_DRAG_LIFT_PX : 0;
     const h = scene.screenToHex(e.clientX, e.clientY - liftY);
-    if (h) touchPreviewHex = h;
+    if (h) {
+      if (isTouch) touchPreviewHex = h;
+      else hoverHex = h;
+    }
   }
 });
 
@@ -1539,15 +1543,30 @@ window.addEventListener('pointerup', (e) => {
 
   if (st.startedDrag) {
     isDraggingPiece = false;
-    // Dropping back onto the bottom dock / tray cancels cleanly
+    const isTouch = st.pointerType === 'touch';
     const trayRect = ui.draftTray ? ui.draftTray.getBoundingClientRect() : null;
-    const droppedOnTray = trayRect && e.clientY >= trayRect.top - 4;
+    const droppedOnTray = Boolean(
+      trayRect &&
+      e.clientX >= trayRect.left - 4 &&
+      e.clientX <= trayRect.right + 4 &&
+      e.clientY >= trayRect.top - 4 &&
+      e.clientY <= trayRect.bottom + 4
+    );
     if (droppedOnTray) {
       touchPreviewHex = null;
       sim.selectDraft(-1);
       renderDraftTray();
-    } else if (touchPreviewHex) {
-      audio.playSelect();
+    } else if (isTouch) {
+      if (touchPreviewHex) audio.playSelect();
+    } else if (hoverHex) {
+      // Desktop mouse drag-and-drop: stake immediately if valid, otherwise keep selected for hover/rotate!
+      const prev = sim.previewPiece(hoverHex.q, hoverHex.r);
+      if (prev && prev.valid) {
+        const res = sim.placeSelectedPiece(hoverHex.q, hoverHex.r);
+        if (res.ok) hoverHex = null;
+      } else {
+        audio.playSelect();
+      }
     }
     updateHud();
   } else {
