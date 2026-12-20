@@ -1212,10 +1212,13 @@ export class GuanSim {
     const remaining = this.draft.filter((_, i) => i !== this.selectedDraftIdx);
     const existingTitles = remaining.map((p) => p.title);
     const hasAnyRidge = remaining.some((p) => p.cells.some((c) => c.biome === BIOME.RIDGE));
+    const hasAnyHamlet = remaining.some((p) => p.cells.some((c) => c.biome === BIOME.HAMLET));
     const hasFree = remaining.some((p) => p.stoneCost === 0);
+    const needsHousing = this.villagers.length >= this.getPopCap() - 1;
 
     const opts = { excludeTitles: existingTitles };
     if (!hasFree && this.stone < 2) opts.forceFree = true;
+    else if (needsHousing && !hasAnyHamlet && Math.random() < 0.60) opts.forceBiome = BIOME.HAMLET;
     else if (!hasAnyRidge && Math.random() < 0.65) opts.forceCategory = 'defense';
 
     this.draft[this.selectedDraftIdx] = generateDraftPiece(Math.random, opts);

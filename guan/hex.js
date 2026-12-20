@@ -249,7 +249,16 @@ const PIECE_TEMPLATES = [
     stoneCost: 2,
     biomes: [BIOME.HAMLET, BIOME.ROAD, BIOME.PASTURE, BIOME.RIDGE],
     preferredShapes: ['tri', 'diamond', 'pistol_l', 'pistol_r'],
-    weight: 18,
+    weight: 24,
+  },
+  {
+    title: 'River Village',
+    tag: 'Hamlet + Canal',
+    category: 'economy',
+    stoneCost: 1,
+    biomes: [BIOME.HAMLET, BIOME.WATER, BIOME.ROAD, BIOME.PASTURE],
+    preferredShapes: ['worm_s', 'worm_z', 'pistol_l', 'pistol_r', 'bend_l'],
+    weight: 16,
   },
   {
     title: 'Imperial Road',
@@ -267,7 +276,7 @@ const PIECE_TEMPLATES = [
     stoneCost: 3,
     biomes: [BIOME.HAMLET, BIOME.HAMLET, BIOME.RIDGE, BIOME.WATER],
     preferredShapes: ['diamond', 'pistol_l', 'pistol_r', 'tri'],
-    weight: 14,
+    weight: 18,
   },
 ];
 
@@ -285,10 +294,15 @@ function pickWeighted(list, rng) {
 }
 
 export function generateDraftPiece(rng = Math.random, opts = {}) {
-  const { forceFree = false, forceCategory = null, excludeTitles = [] } = opts;
+  const { forceFree = false, forceCategory = null, forceBiome = null, excludeTitles = [] } = opts;
   let pool = PIECE_TEMPLATES;
   if (forceFree) {
     pool = PIECE_TEMPLATES.filter((t) => t.stoneCost === 0);
+  } else if (forceBiome) {
+    const bPool = PIECE_TEMPLATES.filter(
+      (t) => t.biomes.includes(forceBiome) && !excludeTitles.includes(t.title)
+    );
+    pool = bPool.length > 0 ? bPool : PIECE_TEMPLATES.filter((t) => t.biomes.includes(forceBiome));
   } else if (forceCategory) {
     const catPool = PIECE_TEMPLATES.filter(
       (t) => t.category === forceCategory && !excludeTitles.includes(t.title)
