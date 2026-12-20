@@ -356,6 +356,87 @@ html, body, #app {
   text-decoration: line-through;
 }
 
+#pill-grain,
+#pill-stone {
+  cursor: pointer;
+}
+#pill-grain:hover,
+#pill-stone:hover,
+#pill-grain.inspecting,
+#pill-stone.inspecting {
+  border-color: rgba(168, 114, 24, 0.58);
+  background: rgba(255, 252, 244, 0.96);
+}
+
+.ledger-popover {
+  position: absolute;
+  top: calc(48px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  z-index: 38;
+  width: min(300px, calc(100vw - 20px));
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: radial-gradient(circle at 50% 30%, #f6efe0 0%, #eadec6 100%);
+  border: 1.5px solid rgba(72, 54, 34, 0.34);
+  box-shadow: 0 12px 30px rgba(32, 22, 12, 0.24), inset 0 0 0 2px rgba(255, 251, 242, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.ledger-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.ledger-sec {
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: rgba(255, 252, 245, 0.68);
+  border: 1px solid rgba(72, 54, 34, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ledger-sec-head {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 800;
+  font-size: 11.5px;
+  margin-bottom: 2px;
+}
+
+.ledger-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #3f3427;
+}
+
+.ledger-line b {
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-line.pos b { color: #1c6e4b; }
+.ledger-line.neg b { color: #a8261e; }
+
+.ledger-note {
+  margin-top: 2px;
+  font-size: 9.5px;
+  line-height: 1.38;
+  color: var(--muted);
+}
+
+.ledger-note.warn {
+  color: #9e261c;
+  font-weight: 700;
+}
+
 /* Compact Washi Audio Volume Popover */
 .audio-popover {
   position: absolute;

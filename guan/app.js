@@ -83,6 +83,9 @@ const ui = {
   btnHelp: document.getElementById('btn-help'),
   btnMute: document.getElementById('btn-mute'),
   audioPopover: document.getElementById('audio-popover'),
+  ledgerPopover: document.getElementById('ledger-popover'),
+  ledgerBody: document.getElementById('ledger-body'),
+  btnLedgerClose: document.getElementById('btn-ledger-close'),
   btnMuteAll: document.getElementById('btn-mute-all'),
   btnMusic: document.getElementById('btn-music'),
   btnSfx: document.getElementById('btn-sfx'),
@@ -654,8 +657,48 @@ function updateHud() {
   if (ui.pillGrain) {
     ui.pillGrain.classList.toggle('full', sim.grain >= grainCap);
     ui.pillGrain.classList.toggle('low-rations', Boolean(sim.lowRations));
-    const needGranary = spawnCost > grainCap ? ' · Build a Granary to store enough for next worker!' : '';
-    ui.pillGrain.title = `Grain ${sim.grain}/${grainCap} · Income +${flow.grainIn.toFixed(1)}/20s · Rations −${flow.grainOut.toFixed(1)}/20s · Net ${flow.grainNet >= 0 ? '+' : ''}${flow.grainNet.toFixed(1)}/20s (Next worker: ${spawnCost}${needGranary})`;
+    const bInfo = flow.birthInfo;
+    const birthPart = flow.grainBirthsOut > 0.2 ? ` · Births −${flow.grainBirthsOut.toFixed(1)}/20s` : '';
+    const needGranary = bInfo.canGrow && bInfo.blockedByCap ? ` · Build a Granary (need ${bInfo.triggerAt} cap for next worker!)` : '';
+    ui.pillGrain.title = `Click for full Resource Ledger · Grain ${sim.grain}/${grainCap} · In +${flow.grainIn.toFixed(1)}/20s · Rations −${flow.grainOut.toFixed(1)}/20s${birthPart} · Net ${flow.grainNet >= 0 ? '+' : ''}${flow.grainNet.toFixed(1)}/20s (Next worker: ${spawnCost}${needGranary})`;
+  }
+
+  if (ui.ledgerPopover && !ui.ledgerPopover.classList.contains('hidden') && ui.ledgerBody) {
+    const rb = flow.rations;
+    const bi = flow.birthInfo;
+    const fmt = (n) => `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(1)}`;
+    const rationParts = [];
+    if (rb.garrison > 0.01) rationParts.push(`Garrison −${rb.garrison.toFixed(1)}`);
+    if (rb.scholars > 0.01) rationParts.push(`Scholars −${rb.scholars.toFixed(1)}`);
+    if (rb.lancers > 0.01) rationParts.push(`Lancers −${rb.lancers.toFixed(1)}`);
+    const cityNote = sim.getImperialCityCount() > 0 ? ' (Imperial City −25%)' : '';
+    const birthNote = !bi.canGrow
+      ? `Population full (${bi.pop}/${bi.popCap}) — surplus goes straight to storage.`
+      : bi.blockedByCap
+        ? `Need ${bi.triggerAt} Grain cap to birth next worker (cost ${bi.cost} + ${bi.reserve} ration buffer) — build a Granary!`
+        : `Next worker costs −${bi.cost} Grain (births at ${bi.triggerAt}, keeping ${bi.reserve} for rations · Pop ${bi.pop}/${bi.popCap}).`;
+    const steadyHint = bi.canGrow && flow.grainBirthsOut > 0.5
+      ? ` (steady ${fmt(flow.grainSteadyNet)} once pop full)`
+      : '';
+
+    ui.ledgerBody.innerHTML = `
+      <div class="ledger-sec">
+        <div class="ledger-sec-head"><span>🌾 Grain</span><span>${sim.grain} / ${grainCap}</span></div>
+        <div class="ledger-line pos"><span>Harvest, Boats &amp; Caravans</span><b>+${flow.grainIn.toFixed(1)}</b></div>
+        <div class="ledger-line neg"><span>Rations${cityNote}</span><b>−${flow.grainOut.toFixed(1)}</b></div>
+        ${rationParts.length > 0 ? `<div class="ledger-note">${rationParts.join(' · ')}</div>` : ''}
+        ${flow.grainBirthsOut > 0.1 ? `<div class="ledger-line neg"><span>Worker Births (recent)</span><b>−${flow.grainBirthsOut.toFixed(1)}</b></div>` : ''}
+        <div class="ledger-line ${flow.grainNet >= 0 ? 'pos' : 'neg'}"><span><b>Actual Net / 20s</b></span><b>${fmt(flow.grainNet)}${steadyHint}</b></div>
+        <div class="ledger-note ${bi.canGrow && bi.blockedByCap ? 'warn' : ''}">${birthNote}</div>
+      </div>
+      <div class="ledger-sec">
+        <div class="ledger-sec-head"><span>🪨 Stone</span><span>${sim.stone} / ${stoneCap}</span></div>
+        <div class="ledger-line pos"><span>Quarries, Boats &amp; Caravans</span><b>+${flow.stoneIn.toFixed(1)}</b></div>
+        <div class="ledger-line neg"><span>Watchtower Upkeep</span><b>−${flow.stoneOut.toFixed(1)}</b></div>
+        <div class="ledger-line ${flow.stoneNet >= 0 ? 'pos' : 'neg'}"><span><b>Net / 20s</b></span><b>${fmt(flow.stoneNet)}</b></div>
+        <div class="ledger-note">Watchtowers store +3/+5 Stone and consume 0.15–0.25/20s (−40% on Great Wall). Staking &amp; rebuilds draw directly from stockpile.</div>
+      </div>
+    `;
   }
 
   ui.resStone.textContent = sim.stone;
@@ -1460,11 +1503,49 @@ if (ui.volSfx) {
   });
 }
 
+function setLedgerOpen(open) {
+  if (!ui.ledgerPopover) return;
+  ui.ledgerPopover.classList.toggle('hidden', !open);
+  if (ui.pillGrain) ui.pillGrain.classList.toggle('inspecting', open);
+  if (ui.pillStone) ui.pillStone.classList.toggle('inspecting', open);
+  if (open) {
+    if (ui.audioPopover) {
+      ui.audioPopover.classList.add('hidden');
+      ui.btnMute.classList.remove('active');
+    }
+    updateHud();
+  }
+}
+
+for (const pill of [ui.pillGrain, ui.pillStone]) {
+  if (!pill) continue;
+  pill.addEventListener('click', (e) => {
+    e.stopPropagation();
+    audio.unlock();
+    const isClosed = ui.ledgerPopover && ui.ledgerPopover.classList.contains('hidden');
+    setLedgerOpen(Boolean(isClosed));
+  });
+}
+
+if (ui.btnLedgerClose) {
+  ui.btnLedgerClose.addEventListener('click', () => setLedgerOpen(false));
+}
+
 document.addEventListener('pointerdown', (e) => {
-  if (!ui.audioPopover || ui.audioPopover.classList.contains('hidden')) return;
-  if (!ui.audioPopover.contains(e.target) && e.target !== ui.btnMute) {
-    ui.audioPopover.classList.add('hidden');
-    ui.btnMute.classList.remove('active');
+  if (ui.audioPopover && !ui.audioPopover.classList.contains('hidden')) {
+    if (!ui.audioPopover.contains(e.target) && e.target !== ui.btnMute) {
+      ui.audioPopover.classList.add('hidden');
+      ui.btnMute.classList.remove('active');
+    }
+  }
+  if (ui.ledgerPopover && !ui.ledgerPopover.classList.contains('hidden')) {
+    if (
+      !ui.ledgerPopover.contains(e.target) &&
+      !ui.pillGrain?.contains(e.target) &&
+      !ui.pillStone?.contains(e.target)
+    ) {
+      setLedgerOpen(false);
+    }
   }
 });
 
@@ -1992,6 +2073,9 @@ window.addEventListener('keydown', (e) => {
     if (ui.audioPopover && !ui.audioPopover.classList.contains('hidden')) {
       ui.audioPopover.classList.add('hidden');
       ui.btnMute.classList.remove('active');
+    }
+    if (ui.ledgerPopover && !ui.ledgerPopover.classList.contains('hidden')) {
+      setLedgerOpen(false);
     }
     touchPreviewHex = null;
     isDraggingPiece = false;

@@ -266,6 +266,7 @@ export class GuanSim {
     this.stoneUpkeepCarry = 0;
     this.lowStoneUpkeep = false;
     this.grainEarnedLog = [];
+    this.grainBirthsLog = [];
     this.stoneEarnedLog = [];
     this.flowSampleAge = 0;
     this.caravanTimer = 0;
@@ -795,6 +796,11 @@ export class GuanSim {
         this.grainEarnedLog.shift();
       }
     }
+    if (this.grainBirthsLog) {
+      while (this.grainBirthsLog.length > 0 && this.grainBirthsLog[0].t < cutoff) {
+        this.grainBirthsLog.shift();
+      }
+    }
     if (this.stoneEarnedLog) {
       while (this.stoneEarnedLog.length > 0 && this.stoneEarnedLog[0].t < cutoff) {
         this.stoneEarnedLog.shift();
@@ -803,6 +809,9 @@ export class GuanSim {
 
     const sampleSpan = Math.min(windowSec, Math.max(8, this.flowSampleAge || 0));
     const measuredGrain = (this.grainEarnedLog || []).reduce((s, e) => s + e.amt, 0) * (20 / sampleSpan);
+    const measuredBirths = this.villagers.length < this.getPopCap()
+      ? (this.grainBirthsLog || []).reduce((s, e) => s + e.amt, 0) * (20 / sampleSpan)
+      : 0;
     const measuredStone = (this.stoneEarnedLog || []).reduce((s, e) => s + e.amt, 0) * (20 / sampleSpan);
 
     // Smooth analytical baseline for immediate accuracy on boot/load, blending into 100% measured flow
@@ -833,16 +842,45 @@ export class GuanSim {
     const w = Math.min(1, (this.flowSampleAge || 0) / 30);
     const grainIn = estGrain * (1 - w) + measuredGrain * w;
     const stoneIn = estStone * (1 - w) + measuredStone * w;
-    const grainOut = this.getRationRatePerCycle();
+    const rations = this.getRationBreakdown();
+    const grainOut = rations.total;
+    const grainBirthsOut = measuredBirths;
     const stoneOut = this.getTowerStoneUpkeepPerCycle();
 
     return {
       grainIn,
       grainOut,
-      grainNet: grainIn - grainOut,
+      grainBirthsOut,
+      grainSteadyNet: grainIn - grainOut,
+      grainNet: grainIn - grainOut - grainBirthsOut,
       stoneIn,
       stoneOut,
       stoneNet: stoneIn - stoneOut,
+      rations,
+      birthInfo: this.getBirthTriggerInfo(),
+    };
+  }
+
+  getBirthTriggerInfo() {
+    const cap = this.getPopCap();
+    const cost = this.getSpawnGrainCost();
+    const rationCycle = this.getRationRatePerCycle();
+    const inThreat = this.waveActive || this.warningFired;
+    const desiredReserve = inThreat
+      ? Math.ceil(rationCycle * 2.0) + 6
+      : Math.ceil(rationCycle * 1.5) + 3;
+    const minSafeReserve = Math.ceil(rationCycle);
+    const maxFitsReserve = Math.max(0, this.getGrainCap() - cost);
+    const reserve = Math.max(minSafeReserve, Math.min(desiredReserve, maxFitsReserve));
+    const triggerAt = cost + reserve;
+    return {
+      pop: this.villagers.length,
+      popCap: cap,
+      canGrow: this.villagers.length < cap,
+      cost,
+      reserve,
+      triggerAt,
+      blockedByCap: triggerAt > this.getGrainCap(),
     };
   }
 
@@ -2471,27 +2509,18 @@ export class GuanSim {
   }
 
   updatePopulationGrowth() {
-    const cap = this.getPopCap();
-    if (this.villagers.length >= cap) return;
-    const cost = this.getSpawnGrainCost();
-    const rationCycle = this.getRationRatePerCycle();
-    const inThreat = this.waveActive || this.warningFired;
-    // Keep a ration buffer in the granary so automatic births NEVER drop Grain to 0 and starve the Garrison!
-    const desiredReserve = inThreat
-      ? Math.ceil(rationCycle * 2.0) + 6
-      : Math.ceil(rationCycle * 1.5) + 3;
-    const minSafeReserve = Math.ceil(rationCycle);
-    const maxFitsReserve = Math.max(0, this.getGrainCap() - cost);
-    const reserve = Math.max(minSafeReserve, Math.min(desiredReserve, maxFitsReserve));
-    if (this.grain >= cost + reserve) {
+    const info = this.getBirthTriggerInfo();
+    if (!info.canGrow) return;
+    if (this.grain >= info.triggerAt) {
       const hamlets = [...this.tiles.values()].filter((t) => t.built && !t.destroyed && t.biome === BIOME.HAMLET);
       if (hamlets.length > 0) {
         const h = hamlets[Math.floor(Math.random() * hamlets.length)];
-        this.grain -= cost;
+        this.grain -= info.cost;
+        if (this.grainBirthsLog) this.grainBirthsLog.push({ t: this.time, amt: info.cost });
         this.spawnVillager(h.q, h.r);
         this.rebalanceVillagerRoles();
         const wp = hexToWorld(h.q, h.r);
-        this.pushFx('callout', { x: wp.x, z: wp.z, text: `+1 Villager (−${cost}🌾)`, color: '#f3d08a' });
+        this.pushFx('callout', { x: wp.x, z: wp.z, text: `+1 Villager (−${info.cost}🌾)`, color: '#f3d08a' });
         this.emit('villager_born');
       }
     }
@@ -4601,6 +4630,7 @@ export class GuanSim {
     this.stoneUpkeepCarry = data.stoneUpkeepCarry ?? 0;
     this.lowStoneUpkeep = Boolean(data.lowStoneUpkeep);
     this.grainEarnedLog = [];
+    this.grainBirthsLog = [];
     this.stoneEarnedLog = [];
     this.flowSampleAge = 0;
     this.patchTokens = data.patchTokens ?? 0;
