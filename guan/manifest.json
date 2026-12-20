@@ -1,11 +1,11 @@
 {
-  "name": "GUĀN — Hex Frontier",
+  "name": "GUĀN 關 — Hold the Frontier Pass",
   "short_name": "GUĀN",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#e6dac0",
   "theme_color": "#e6dac0",
-  "description": "Biome-driven hex frontier builder & steppe raid defense inspired by Rymdkapsel.",
+  "description": "Shape rivers, fields, and a Great Wall against the horsemen of the steppe, and decipher the four ancient Steles.",
   "icons": [
     {
       "src": "./icons/icon-192.png",
