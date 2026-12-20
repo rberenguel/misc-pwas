@@ -348,11 +348,11 @@ export class GuanSim {
     this.arrows = [];
     this.fxEvents = [];
 
-    this.raidThreshold = this.mode === 'fast' ? 14 : 26;
+    this.raidThreshold = this.mode === 'fast' ? 18 : 26;
     this.raidsUnlocked = false;
     this.waveNumber = 0;
     this.waveActive = false;
-    this.waveTimer = this.mode === 'fast' ? 45 : 85;
+    this.waveTimer = this.mode === 'fast' ? 78 : 85;
     this.waveDuration = this.waveTimer;
     this.redeployTimer = 0;
     this.lastWallBreach = null;
@@ -1285,8 +1285,9 @@ export class GuanSim {
       if (t.built && !t.destroyed && this.features.get(k)?.pavilion) pavilions++;
     }
     const cityBonus = 1 + this.getImperialCityCount() * 0.15;
+    const fastBonus = this.mode === 'fast' ? 1.25 : 1.0;
     const rationMult = this.lowRations ? 0.70 : 1.0;
-    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35) * cityBonus * rationMult;
+    return (this.boons.studyFast ? 1.5 : 1.0) * (1 + pavilions * 0.35) * cityBonus * fastBonus * rationMult;
   }
 
   hasBeaconRelay() {
@@ -1380,7 +1381,7 @@ export class GuanSim {
         || decorateSector(used.has(fallback3.name) ? SECTOR_NAMES[(idx + 3) % SECTOR_NAMES.length] : fallback3);
       return [main, sec2, sec3];
     }
-    const dualFront = effectiveWave >= 4 && (act >= 2 || this.mode === 'fast');
+    const dualFront = (effectiveWave >= 4 && act >= 2) || (this.mode === 'fast' && effectiveWave >= 6);
     if (dualFront) {
       const used = new Set([main.name]);
       const alt = otherBreachedSector(used) || decorateSector(SECTOR_NAMES[(idx + 2) % SECTOR_NAMES.length]);
@@ -2490,7 +2491,7 @@ export class GuanSim {
     if (!this.raidsUnlocked) {
       if (this.getRichness() >= this.raidThreshold) {
         this.raidsUnlocked = true;
-        this.waveDuration = this.mode === 'fast' ? 50 : 115 + Math.round(Math.random() * 25);
+        this.waveDuration = this.mode === 'fast' ? 78 : 115 + Math.round(Math.random() * 25);
         this.waveTimer = this.waveDuration;
         this.pushFx('callout', {
           x: 0,
@@ -2529,7 +2530,11 @@ export class GuanSim {
       this.stone = Math.min(this.getStoneCap(), this.stone + rewardStone);
       this.grain = Math.min(this.getGrainCap(), this.grain + rewardGrain);
       if (this.mode === 'fast') {
-        this.waveDuration = Math.max(36, 56 - this.waveNumber * 2.2);
+        const recoveryBonus = this.villagers.length <= 4 ? 35 : this.villagers.length <= 6 ? 16 : 0;
+        this.waveDuration = Math.round(Math.max(54, 78 - this.waveNumber * 2.0)) + recoveryBonus;
+        if (recoveryBonus >= 35) {
+          this.pushFx('callout', { x: 0, z: 0, text: 'The steppe falls quiet — rebuild your pass', color: '#5c4b3c' });
+        }
       } else {
         const depth = this.getMaxDepthReached();
         const base = Math.max(62, 102 - depth * 9 - this.waveNumber * 1.8);
@@ -2564,7 +2569,7 @@ export class GuanSim {
     const act = this.getFrontierAct().act;
     const excavated = this.relics.filter((r) => r.excavated && !r.isPatchRelic).length;
     const effectiveTier = this.mode === 'fast'
-      ? this.waveNumber
+      ? Math.min(this.waveNumber, Math.max(2, act * 3 + excavated + 1))
       : Math.min(this.waveNumber, act * 3 + excavated) + Math.floor(this.waveNumber * 0.35);
 
     const empireScale = Math.min(8, Math.floor(Math.max(0, this.tiles.size - 40) / 40));
@@ -2575,7 +2580,8 @@ export class GuanSim {
 
     // Smooth high-wave scaling (never explodes exponentially at Wave 25-40+!)
     const w = Math.max(1, this.waveNumber);
-    const hpWaveMult = (1 + (w - 1) * 0.11) * (1 + (act - 1) * 0.14);
+    const fastEarlyCushion = this.mode === 'fast' && w <= 4 ? 0.84 : 1.0;
+    const hpWaveMult = (1 + (w - 1) * 0.11) * (1 + (act - 1) * 0.14) * fastEarlyCushion;
     const dmgWaveMult = (1 + Math.min(w - 1, 20) * 0.065 + Math.max(0, w - 21) * 0.025) * (1 + (act - 1) * 0.10);
     const bellDebuff = this.boons.bellToll ? 0.8 : 1.0;
     const spawnBaseDist = Math.max(22, (this.maxTileHexDist + 7) * 1.65);
@@ -3140,7 +3146,9 @@ export class GuanSim {
         v.state = 'idle';
         return;
       }
-      const mult = (this.boons.earth ? 1.5 : 1.0) * (this.getImperialCityCount() > 0 ? 1.25 : 1.0);
+      const mult = (this.boons.earth ? 1.5 : 1.0)
+        * (this.getImperialCityCount() > 0 ? 1.25 : 1.0)
+        * (this.mode === 'fast' ? 1.2 : 1.0);
 
       // 1. Construct staked land blueprint
       if (!tile.built) {
@@ -4489,7 +4497,7 @@ export class GuanSim {
     this.priorityRepairKey = data.priorityRepairKey || null;
     this.priorityTowers = new Set(Array.isArray(data.priorityTowers) ? data.priorityTowers : []);
 
-    this.raidThreshold = data.raidThreshold ?? (this.mode === 'fast' ? 14 : 26);
+    this.raidThreshold = data.raidThreshold ?? (this.mode === 'fast' ? 18 : 26);
     this.raidsUnlocked = Boolean(data.raidsUnlocked);
     this.waveNumber = data.waveNumber || 0;
     this.waveActive = Boolean(data.waveActive);

@@ -57,9 +57,17 @@ export class GuanScene {
     this.calloutLayer = calloutLayer;
     this.ctx = canvas.getContext('2d');
 
-    // Crisp seamless 512x512 Arches/Xuan paper tile + reusable offscreen biome-merge wash canvas
+    // Crisp seamless 512x512 Arches/Xuan paper tile + reusable offscreen biome-merge & static terrain caches
     this.washiTile = createTileableWashiCanvas(512, 8842);
     this.washLayer = document.createElement('canvas');
+    this.terrainCache = document.createElement('canvas');
+    this.terrainCacheCtx = this.terrainCache.getContext('2d');
+    this.terrainCacheKey = '';
+    this.washiPattern = null;
+    this.washiPatternCtx = null;
+    this.isMobile = typeof window !== 'undefined'
+      && (Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+        || Math.min(window.innerWidth || 999, window.innerHeight || 999) <= 820);
 
     // Fixed isometric scroll camera (pan + smooth zoom; no board rotation)
     this.camX = 0;
@@ -155,7 +163,11 @@ export class GuanScene {
       : { width: window.innerWidth, height: window.innerHeight };
     this.width = Math.max(200, Math.floor(rect.width || window.innerWidth));
     this.height = Math.max(200, Math.floor(rect.height || window.innerHeight));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.isMobile = typeof window !== 'undefined'
+      && (Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)
+        || Math.min(this.width, this.height) <= 820);
+    // Cap mobile DPR to 1.5 (sharp on phones, 44% fewer pixels to shade -> dramatically cooler!)
+    this.dpr = Math.min(window.devicePixelRatio || 1, this.isMobile ? 1.5 : 2);
     this.canvas.width = Math.round(this.width * this.dpr);
     this.canvas.height = Math.round(this.height * this.dpr);
     this.canvas.style.width = `${this.width}px`;
@@ -164,6 +176,11 @@ export class GuanScene {
     if (this.washLayer) {
       this.washLayer.width = this.canvas.width;
       this.washLayer.height = this.canvas.height;
+    }
+    if (this.terrainCache) {
+      this.terrainCache.width = this.canvas.width;
+      this.terrainCache.height = this.canvas.height;
+      this.terrainCacheKey = '';
     }
   }
 
@@ -254,6 +271,7 @@ export class GuanScene {
     this.callouts.length = 0;
     this.clearPreviewBadges();
     this.stopVictoryFireworks();
+    this.terrainCacheKey = '';
   }
 
   /**
@@ -723,8 +741,12 @@ export class GuanScene {
 
   // --- BACKGROUND XUAN PAPER, DISTANT HILLS & CARTOGRAPHER TICKS ---
   paintBackground(ctx, sim, cx, cy, scale) {
-    // 1. Crisp seamless Xuan paper tiled at native DPR aligned to camera pan
-    const pat = ctx.createPattern(this.washiTile, 'repeat');
+    // 1. Crisp seamless Xuan paper tiled at native DPR aligned to camera pan (cached pattern!)
+    if (!this.washiPattern || this.washiPatternCtx !== ctx) {
+      this.washiPattern = ctx.createPattern(this.washiTile, 'repeat');
+      this.washiPatternCtx = ctx;
+    }
+    const pat = this.washiPattern;
     ctx.save();
     const ox = ((cx % 512) + 512) % 512;
     const oy = ((cy % 512) + 512) % 512;
@@ -1380,11 +1402,14 @@ export class GuanScene {
     // Expand camera pan bounds dynamically as the player explores outward
     this.maxPanRadius = Math.max(36, sim.maxTileHexDist * 1.9 + 20);
 
-    // Smooth camera lerp
+    // Smooth camera lerp with tight snap so static terrain cache locks immediately once pan/zoom settles!
     const k = Math.min(1, dt * 10);
     this.camX += (this.camGoalX - this.camX) * k;
     this.camZ += (this.camGoalZ - this.camZ) * k;
     this.zoom += (this.zoomGoal - this.zoom) * k;
+    if (Math.abs(this.camGoalX - this.camX) < 0.0008) this.camX = this.camGoalX;
+    if (Math.abs(this.camGoalZ - this.camZ) < 0.0008) this.camZ = this.camGoalZ;
+    if (Math.abs(this.zoomGoal - this.zoom) < 0.0006) this.zoom = this.zoomGoal;
 
     if (!sim.paused) {
       this.animClock += dt * sim.speed;
@@ -1400,10 +1425,7 @@ export class GuanScene {
     const s = scale / 44;
     const { cx, cy } = this.getOrigin();
 
-    // 1. Crisp Xuan paper, distant misty hills, grass tufts & subtle hex corner ticks
-    this.paintBackground(ctx, sim, cx, cy, scale);
-
-    // 2. Collect visible tiles & sort back-to-front (north to south)
+    // 1. Collect visible tiles & sort back-to-front (north to south)
     const visibleTiles = [];
     const pad = scale * 2.2;
     for (const [key, tile] of sim.tiles.entries()) {
@@ -1420,6 +1442,8 @@ export class GuanScene {
 
     // Compute per-tile bloom & inkFrac (live Builder paint-up for land; swift auto-bloom for Water!)
     const tilePaintState = new Map();
+    const washItems = [];
+    let animBloomSig = '';
     for (const item of visibleTiles) {
       const { key, tile } = item;
       if (tile.destroyed) {
@@ -1439,10 +1463,66 @@ export class GuanScene {
       const bloom = rawBloom > 0 ? 1 - Math.pow(1 - rawBloom, 2.2) : 0;
       const inkFrac = prog > 0.24 ? Math.min(1, (prog - 0.24) / 0.76) : 0;
       tilePaintState.set(key, { destroyed: false, bloom, inkFrac, prog });
+      if (bloom > 0.01) {
+        washItems.push({ tile, f: sim.features.get(key), bloom });
+        if (bloom < 0.999) {
+          animBloomSig += `${key}:${Math.round(bloom * 24)},`;
+        }
+      }
     }
 
-    // PASS 1: Unified Same-Biome Watercolor Washes (no double-dark overlap seams!), Blueprints & Razed Plots
-    const washItems = [];
+    // PASS 1 (CACHED!): Xuan paper, distant hills, grass, hex ticks, 5x merged biome watercolor washes & relay arcs!
+    // Re-baked ONLY when camera moves, map changes, or a tile is actively blooming — 1 fast blit on steady frames!
+    const cacheKey = `${sim.mapVersion}|${this.width}x${this.height}@${this.dpr}|${Math.round(cx * 2)},${Math.round(cy * 2)},${Math.round(scale * 10)}|${animBloomSig}`;
+    if (this.terrainCache && this.terrainCacheCtx) {
+      if (cacheKey !== this.terrainCacheKey) {
+        const tctx = this.terrainCacheCtx;
+        tctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.paintBackground(tctx, sim, cx, cy, scale);
+        paintMergedBiomeWashes(tctx, this.washLayer, washItems, cx, cy, scale, {
+          looseness: this.looseness,
+          viewW: this.width,
+          viewH: this.height,
+          dpr: this.dpr,
+        });
+        // Subtle curved signal-relay ink arcs linking nearby Watchtowers (<= 6 hexes)
+        tctx.save();
+        tctx.strokeStyle = 'rgba(184, 118, 28, 0.28)';
+        tctx.lineWidth = 1.2 * s;
+        tctx.setLineDash([4 * s, 4 * s]);
+        for (const [k, f] of sim.features.entries()) {
+          if (!f?.relayPeers || f.relayPeers.length === 0) continue;
+          const tA = sim.tiles.get(k);
+          if (!tA || !tA.built || tA.destroyed) continue;
+          const pA = worldToIso(hexToWorld(tA.q, tA.r, 1).x, hexToWorld(tA.q, tA.r, 1).z, 0.6, scale);
+          for (const peer of f.relayPeers) {
+            const tB = sim.tiles.get(hexKey(peer.q, peer.r));
+            if (!tB || !tB.built || tB.destroyed) continue;
+            const pB = worldToIso(hexToWorld(tB.q, tB.r, 1).x, hexToWorld(tB.q, tB.r, 1).z, 0.6, scale);
+            const mx = (cx + pA.x + cx + pB.x) * 0.5;
+            const my = (cy + pA.y + cy + pB.y) * 0.5 - 12 * s;
+            tctx.beginPath();
+            tctx.moveTo(cx + pA.x, cy + pA.y);
+            tctx.quadraticCurveTo(mx, my, cx + pB.x, cy + pB.y);
+            tctx.stroke();
+          }
+        }
+        tctx.setLineDash([]);
+        tctx.restore();
+        this.terrainCacheKey = cacheKey;
+      }
+      ctx.drawImage(this.terrainCache, 0, 0, this.width, this.height);
+    } else {
+      this.paintBackground(ctx, sim, cx, cy, scale);
+      paintMergedBiomeWashes(ctx, this.washLayer, washItems, cx, cy, scale, {
+        looseness: this.looseness,
+        viewW: this.width,
+        viewH: this.height,
+        dpr: this.dpr,
+      });
+    }
+
+    // Dynamic overlays over static terrain: Razed Plots & Unbuilt Blueprints
     for (const item of visibleTiles) {
       const { key, tile, sx, sy } = item;
       const st = tilePaintState.get(key);
@@ -1456,7 +1536,6 @@ export class GuanScene {
       }
       if (!tile.built) {
         paintHexBlueprint(ctx, tile.q, tile.r, cx, cy, scale, st.prog);
-        // Subtle biome tint dot inside fresh blueprint before builder begins painting
         if (st.prog < 0.16) {
           ctx.save();
           ctx.fillStyle = BIOME_INFO[tile.biome]?.color || '#9a8460';
@@ -1467,43 +1546,10 @@ export class GuanScene {
           ctx.restore();
         }
       }
-      if (st.bloom > 0.01) {
-        washItems.push({ tile, f: sim.features.get(key), bloom: st.bloom });
-      }
     }
-    paintMergedBiomeWashes(ctx, this.washLayer, washItems, cx, cy, scale, {
-      looseness: this.looseness,
-      viewW: this.width,
-      viewH: this.height,
-      dpr: this.dpr,
-    });
 
-    // 3. Revealed Hidden Veins, Beacon Relay Signal Arcs, Raid Route Preview & Ground Ink Trails
+    // 3. Revealed Hidden Veins, Raid Route Preview & Ground Ink Trails
     this.paintVisibleVeins(ctx, sim, cx, cy, scale);
-    // Subtle curved signal-relay ink arcs linking nearby Watchtowers (<= 6 hexes)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(184, 118, 28, 0.28)';
-    ctx.lineWidth = 1.2 * s;
-    ctx.setLineDash([4 * s, 4 * s]);
-    for (const [k, f] of sim.features.entries()) {
-      if (!f?.relayPeers || f.relayPeers.length === 0) continue;
-      const tA = sim.tiles.get(k);
-      if (!tA || !tA.built || tA.destroyed) continue;
-      const pA = worldToIso(hexToWorld(tA.q, tA.r, 1).x, hexToWorld(tA.q, tA.r, 1).z, 0.6, scale);
-      for (const peer of f.relayPeers) {
-        const tB = sim.tiles.get(hexKey(peer.q, peer.r));
-        if (!tB || !tB.built || tB.destroyed) continue;
-        const pB = worldToIso(hexToWorld(tB.q, tB.r, 1).x, hexToWorld(tB.q, tB.r, 1).z, 0.6, scale);
-        const mx = (cx + pA.x + cx + pB.x) * 0.5;
-        const my = (cy + pA.y + cy + pB.y) * 0.5 - 12 * s;
-        ctx.beginPath();
-        ctx.moveTo(cx + pA.x, cy + pA.y);
-        ctx.quadraticCurveTo(mx, my, cx + pB.x, cy + pB.y);
-        ctx.stroke();
-      }
-    }
-    ctx.setLineDash([]);
-    ctx.restore();
     this.paintRaidRoute(ctx, sim, cx, cy, scale);
     this.trails.render(ctx, cx, cy, scale);
 

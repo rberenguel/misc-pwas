@@ -24,8 +24,20 @@ export function hexToIso(q, r, scale = ISO_SCALE) {
   return worldToIso(wp.x, wp.z, 0, scale);
 }
 
+// Memoize Kubelka–Munk pigment recipes -> CSS color strings (avoids recomputing 38-band spectral math every frame!)
+const KM_CSS_CACHE = new Map();
+
 // Compute a single CSS rgb() string from Kubelka–Munk pigment recipe over Arches paper
 export function kmRgbCss(recipe, alpha = 1) {
+  const aKey = alpha >= 0.999 ? 1000 : Math.round(alpha * 250);
+  let key = `${aKey}|`;
+  for (let i = 0; i < recipe.length; i++) {
+    const [id, thickness] = recipe[i];
+    key += `${id}:${Math.round(thickness * 1000)};`;
+  }
+  const hit = KM_CSS_CACHE.get(key);
+  if (hit) return hit;
+
   let rgb = [...ARCHES_PAPER_RGB];
   for (const [id, thickness] of recipe) {
     rgb = compositeKMGlaze(rgb, id, thickness);
@@ -33,7 +45,10 @@ export function kmRgbCss(recipe, alpha = 1) {
   const r = Math.round(Math.min(1, Math.max(0, rgb[0])) * 255);
   const g = Math.round(Math.min(1, Math.max(0, rgb[1])) * 255);
   const b = Math.round(Math.min(1, Math.max(0, rgb[2])) * 255);
-  return alpha < 1 ? `rgba(${r},${g},${b},${alpha.toFixed(3)})` : `rgb(${r},${g},${b})`;
+  const css = alpha < 0.999 ? `rgba(${r},${g},${b},${alpha.toFixed(3)})` : `rgb(${r},${g},${b})`;
+  if (KM_CSS_CACHE.size > 1200) KM_CSS_CACHE.clear();
+  KM_CSS_CACHE.set(key, css);
+  return css;
 }
 
 /**

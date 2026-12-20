@@ -75,44 +75,54 @@
       <span id="raid-banner-text">SPECTRAL HOOFBEATS FROM THE NORTH-EAST</span>
     </div>
 
-    <!-- Left Vertical 3-Piece Tetrahex Draft Tray -->
+    <!-- Left Vertical 3-Piece Tetrahex Draft Tray (Desktop) / Slim Icon Rail (Mobile) -->
     <aside id="draft-tray">
       <div class="tray-head">
         <span>LAND PIECES</span>
-        <button id="btn-rotate" class="mini-btn rotate-btn" title="Rotate selected piece 60° clockwise (Free · R or Right-Click)">↻ 60° (1/6)</button>
+        <div class="tray-head-right">
+          <button id="btn-rotate" class="mini-btn rotate-btn" title="Rotate selected piece 60° clockwise (Free · R or Right-Click)">↻ 60° (1/6)</button>
+          <button id="btn-tray-collapse" class="mini-btn tray-collapse-btn" title="Collapse to slim icon bar">▼ Slim</button>
+        </div>
       </div>
       <div id="draft-cards"></div>
-      <button id="btn-reroll" class="reroll-bar-btn" title="Replace all 3 offered pieces with new ones">
-        <span>New 3 Pieces</span>
-        <span class="reroll-badge" id="reroll-cost"><span class="dot grain"></span>2 Grain</span>
-      </button>
-      <button id="btn-jade-rite" class="jade-rite-btn hidden" title="Spend Jade: heal workers, restore razed plots & make selected piece Free">
-        <span>◆ Jade Rite</span>
-        <span id="jade-rite-cost">3 Jade</span>
-      </button>
-      <button id="btn-swap-tiles" class="swap-btn hidden" title="Spend Jade to swap the biomes of any 2 built tiles (+1 Jade every 3 swaps)">
-        <span id="swap-btn-label">⇄ Swap Tiles</span>
-        <span id="swap-btn-cost">3 Jade</span>
-      </button>
-      <button id="btn-celestial-forge" class="star-btn hidden" title="Spend Star-Iron: +1 Max Jade Lancer cap, +2 Hole Patches & temper all Lancers +40 HP">
-        <span>★ Celestial Forge</span>
-        <span id="celestial-forge-cost">3 ★</span>
-      </button>
-      <div class="lancer-row hidden" id="lancer-row">
-        <button id="btn-summon-lancer" class="lancer-btn" title="Muster an elite Imperial Jade Lancer (rides off-map, hit-and-run lance charges)">
-          <span id="lancer-btn-label">🐎 Jade Lancer (0/2)</span>
-          <span id="lancer-btn-cost">5 Jade</span>
+      <div class="tray-actions" id="tray-actions">
+        <button id="btn-rotate-mobile" class="mobile-rot-btn" title="Rotate selected piece 60° clockwise">
+          <span class="act-main"><span class="act-ico">↻</span><span class="act-label">Rotate 60°</span><span class="act-desc">Rotate selected piece clockwise (Free)</span></span>
+          <span class="act-cost" id="rot-badge-mobile">1/6</span>
         </button>
-        <button id="btn-dismiss-lancer" class="lancer-dismiss-btn hidden" title="Dismiss 1 Imperial Jade Lancer (+2 Jade refund, frees 1.4 Grain/20s upkeep)">−</button>
+        <button id="btn-reroll" class="reroll-bar-btn" title="Replace all 3 offered pieces with new ones">
+          <span class="act-main"><span class="act-ico">⟳</span><span class="act-label">New 3 Pieces</span><span class="act-desc">Redraw 3 fresh frontier pieces</span></span>
+          <span class="reroll-badge act-cost" id="reroll-cost"><span class="dot grain"></span><span class="cost-val">2</span><span class="cost-unit"> Grain</span></span>
+        </button>
+        <button id="btn-jade-rite" class="jade-rite-btn hidden" title="Spend Jade: heal workers, restore razed plots & make selected piece Free">
+          <span class="act-main"><span class="act-ico">◆</span><span class="act-label">Jade Rite</span><span class="act-desc">Heal all, restore razed plots &amp; make piece Free (out of battle)</span></span>
+          <span class="act-cost" id="jade-rite-cost">3 Jade</span>
+        </button>
+        <button id="btn-swap-tiles" class="swap-btn hidden" title="Spend Jade to swap the biomes of any 2 built tiles (+1 Jade every 3 swaps)">
+          <span class="act-main"><span class="act-ico">⇄</span><span class="act-label" id="swap-btn-label">Swap Tiles</span><span class="act-desc">Swap any 2 built hexes to reshape cities, rivers or walls</span></span>
+          <span class="act-cost" id="swap-btn-cost">3 Jade</span>
+        </button>
+        <button id="btn-celestial-forge" class="star-btn hidden" title="Spend Star-Iron: +1 Max Jade Lancer cap, +2 Hole Patches & temper all Lancers +40 HP">
+          <span class="act-main"><span class="act-ico">★</span><span class="act-label">Celestial Forge</span><span class="act-desc">+1 Lancer cap, +40 Lancer HP, +2 Hole Patches &amp; restore pass</span></span>
+          <span class="act-cost" id="celestial-forge-cost">3 ★</span>
+        </button>
+        <div class="lancer-row hidden" id="lancer-row">
+          <button id="btn-summon-lancer" class="lancer-btn" title="Muster an elite Imperial Jade Lancer (rides off-map, hit-and-run lance charges)">
+            <span class="act-main"><span class="act-ico">🐎</span><span class="act-label" id="lancer-btn-label">Jade Lancer (0/2)</span><span class="act-desc">Muster elite off-map cavalry (1.4 Grain/20s upkeep)</span></span>
+            <span class="act-cost" id="lancer-btn-cost">5 Jade</span>
+          </button>
+          <button id="btn-dismiss-lancer" class="lancer-dismiss-btn hidden" title="Dismiss 1 Imperial Jade Lancer (+2 Jade refund, frees 1.4 Grain/20s upkeep)">−</button>
+        </div>
+        <button id="btn-lancer-banner" class="lancer-banner-btn hidden" title="Plant a Jade Rally Pennant anywhere on the scroll/steppe to direct your Lancers">
+          <span class="act-main"><span class="act-ico">⚑</span><span class="act-label" id="lancer-banner-label">Direct Lancers</span><span class="act-desc">Tap anywhere on the map to rally your Jade Lancers</span></span>
+          <span class="act-cost" id="lancer-banner-sub">Click steppe</span>
+        </button>
+        <button id="btn-patch-hole" class="patch-hole-btn hidden" title="Fill any single-hex gap with a random biome (earned from Mending Relics)">
+          <span class="act-main"><span class="act-ico">❖</span><span class="act-label">Fill Hole</span><span class="act-desc">Fill any single-hex gap with a random biome</span></span>
+          <span class="act-cost" id="patch-count">×1</span>
+        </button>
       </div>
-      <button id="btn-lancer-banner" class="lancer-banner-btn hidden" title="Plant a Jade Rally Pennant anywhere on the scroll/steppe to direct your Lancers">
-        <span id="lancer-banner-label">⚑ Direct Lancers</span>
-        <span id="lancer-banner-sub">Click steppe</span>
-      </button>
-      <button id="btn-patch-hole" class="patch-hole-btn hidden" title="Fill any single-hex gap with a random biome (earned from Mending Relics)">
-        <span>❖ Fill Hole</span>
-        <span id="patch-count">×1</span>
-      </button>
+      <button id="btn-tray-expand" class="tray-expand-btn" title="Expand pieces & action descriptions">▲</button>
       <div class="tray-hint">Click to stake · R or right-click rotate CW · Drag to pan · Scroll to zoom</div>
     </aside>
 
@@ -158,7 +168,7 @@
       <div class="roles-wrap" id="roles-wrap">
         <div class="role-card" data-role="harvest">
           <div class="role-top">
-            <span class="role-name harvest">HARVEST</span>
+            <span class="role-name harvest"><span class="role-ico">🌾</span><span class="role-lbl">HARVEST</span></span>
             <div class="role-btns">
               <button class="step-btn" data-role="harvest" data-delta="-1">−</button>
               <b class="role-count" id="count-harvest">2</b>
@@ -171,7 +181,7 @@
 
         <div class="role-card" data-role="build">
           <div class="role-top">
-            <span class="role-name build">BUILD</span>
+            <span class="role-name build"><span class="role-ico">⚒</span><span class="role-lbl">BUILD</span></span>
             <div class="role-btns">
               <button class="step-btn" data-role="build" data-delta="-1">−</button>
               <b class="role-count" id="count-build">1</b>
@@ -184,7 +194,7 @@
 
         <div class="role-card" data-role="garrison">
           <div class="role-top">
-            <span class="role-name garrison">GARRISON</span>
+            <span class="role-name garrison"><span class="role-ico">🛡</span><span class="role-lbl">GARRISON</span></span>
             <div class="role-btns">
               <button class="step-btn" data-role="garrison" data-delta="-1">−</button>
               <b class="role-count" id="count-garrison">1</b>
@@ -197,7 +207,7 @@
 
         <div class="role-card" data-role="scholar">
           <div class="role-top">
-            <span class="role-name scholar">SCHOLAR</span>
+            <span class="role-name scholar"><span class="role-ico">📜</span><span class="role-lbl">SCHOLAR</span></span>
             <div class="role-btns">
               <button class="step-btn" data-role="scholar" data-delta="-1">−</button>
               <b class="role-count" id="count-scholar">1</b>

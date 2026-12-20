@@ -47,7 +47,12 @@ const ui = {
   resTowers: document.getElementById('res-towers'),
   raidBanner: document.getElementById('raid-banner'),
   raidBannerText: document.getElementById('raid-banner-text'),
+  draftTray: document.getElementById('draft-tray'),
   draftCards: document.getElementById('draft-cards'),
+  btnTrayExpand: document.getElementById('btn-tray-expand'),
+  btnTrayCollapse: document.getElementById('btn-tray-collapse'),
+  btnRotateMobile: document.getElementById('btn-rotate-mobile'),
+  rotBadgeMobile: document.getElementById('rot-badge-mobile'),
   rerollCost: document.getElementById('reroll-cost'),
   btnJadeRite: document.getElementById('btn-jade-rite'),
   jadeRiteCost: document.getElementById('jade-rite-cost'),
@@ -508,7 +513,7 @@ function renderDraftTray() {
       <div class="draft-title">${piece.title}</div>
       <div class="draft-tag">${piece.tag}</div>
       <div class="draft-cost ${piece.stoneCost === 0 ? 'free' : ''}">
-        ${piece.stoneCost === 0 ? 'FREE' : `<span class="dot stone"></span>${piece.stoneCost} Stone`}
+        ${piece.stoneCost === 0 ? 'FREE' : `<span class="dot stone"></span>${piece.stoneCost}<span class="cost-unit"> Stone</span>`}
       </div>
     `;
 
@@ -528,11 +533,12 @@ function renderDraftTray() {
   const selPiece = sim.draft[sim.selectedDraftIdx];
   if (selPiece) {
     ui.btnRotate.textContent = `↻ 60° (${selPiece.rotation + 1}/6)`;
+    if (ui.rotBadgeMobile) ui.rotBadgeMobile.textContent = `${selPiece.rotation + 1}/6`;
   }
 
   const anyAffordable = sim.draft.some((p) => p.stoneCost <= sim.stone);
   ui.rerollCost.innerHTML = anyAffordable
-    ? '<span class="dot grain"></span>2 Grain'
+    ? '<span class="dot grain"></span><span class="cost-val">2</span><span class="cost-unit"> Grain</span>'
     : 'Free';
 }
 
@@ -615,7 +621,7 @@ function updateHud() {
   const riteCost = sim.getJadeRiteCost();
   ui.btnJadeRite.classList.toggle('hidden', !showJade);
   ui.btnJadeRite.disabled = sim.jade < riteCost || inBattle;
-  if (ui.jadeRiteCost) ui.jadeRiteCost.textContent = `${riteCost} Jade`;
+  if (ui.jadeRiteCost) ui.jadeRiteCost.innerHTML = `${riteCost}<span class="cost-unit"> Jade</span>`;
   ui.btnJadeRite.title = inBattle
     ? 'Cannot invoke Jade Rite during battle'
     : `Spend ${riteCost} Jade: heal workers, restore razed plots & make selected piece Free (cost increases with each rite)`;
@@ -626,11 +632,11 @@ function updateHud() {
     ui.btnSwapTiles.classList.toggle('active', Boolean(sim.swapMode));
     ui.btnSwapTiles.disabled = !sim.swapMode && sim.jade < swapCost;
     if (sim.swapMode) {
-      ui.swapBtnLabel.textContent = sim.swapFirstKey ? '⇄ Pick 2nd tile…' : '⇄ Pick 1st tile…';
-      ui.swapBtnCost.textContent = 'Esc cancel';
+      ui.swapBtnLabel.textContent = sim.swapFirstKey ? 'Pick 2nd tile…' : 'Pick 1st tile…';
+      ui.swapBtnCost.innerHTML = 'Esc<span class="cost-unit"> cancel</span>';
     } else {
-      ui.swapBtnLabel.textContent = '⇄ Swap Tiles';
-      ui.swapBtnCost.textContent = `${swapCost} Jade`;
+      ui.swapBtnLabel.textContent = 'Swap Tiles';
+      ui.swapBtnCost.innerHTML = `${swapCost}<span class="cost-unit"> Jade</span>`;
     }
   }
 
@@ -641,8 +647,8 @@ function updateHud() {
     const maxL = sim.getMaxLancers();
     const stCount = sim.getStableCount();
     const forgeExtra = sim.extraLancerCap || 0;
-    ui.lancerBtnLabel.textContent = `🐎 Jade Lancer (${sim.lancers.length}/${maxL})`;
-    ui.lancerBtnCost.textContent = lCost === null ? 'MAX' : `${lCost} Jade`;
+    ui.lancerBtnLabel.textContent = `Jade Lancer (${sim.lancers.length}/${maxL})`;
+    ui.lancerBtnCost.innerHTML = lCost === null ? 'MAX' : `${lCost}<span class="cost-unit"> Jade</span>`;
     ui.btnSummonLancer.disabled = lCost === null || sim.jade < lCost;
     ui.btnSummonLancer.title = `Imperial Jade Lancer (${sim.lancers.length}/${maxL} cap = 2 base + ${stCount} Stable${stCount === 1 ? '' : 's'}${forgeExtra ? ` + ${forgeExtra} Forge` : ''}) · Eats 1.4 Grain/20s`;
     if (ui.btnDismissLancer) {
@@ -654,13 +660,13 @@ function updateHud() {
     ui.btnLancerBanner.classList.toggle('hidden', !hasLancers);
     ui.btnLancerBanner.classList.toggle('active', sim.lancerBannerMode);
     if (sim.lancerBannerMode) {
-      ui.lancerBannerLabel.textContent = '⚑ Click anywhere…';
-      ui.lancerBannerSub.textContent = 'Esc cancel';
+      ui.lancerBannerLabel.textContent = 'Click anywhere…';
+      ui.lancerBannerSub.innerHTML = 'Esc<span class="cost-unit"> cancel</span>';
     } else if (sim.lancerBanner) {
-      ui.lancerBannerLabel.textContent = '⚑ Move Pennant';
+      ui.lancerBannerLabel.textContent = 'Move Pennant';
       ui.lancerBannerSub.textContent = 'Active';
     } else {
-      ui.lancerBannerLabel.textContent = '⚑ Direct Lancers';
+      ui.lancerBannerLabel.textContent = 'Direct Lancers';
       ui.lancerBannerSub.textContent = 'Auto';
     }
   }
@@ -1301,21 +1307,54 @@ ui.btnMute.addEventListener('click', () => {
   ui.btnMute.textContent = m ? '🔇' : '🔊';
 });
 
+function setTrayExpanded(expanded) {
+  if (!ui.draftTray) return;
+  ui.draftTray.classList.toggle('expanded', Boolean(expanded));
+}
+
+if (ui.btnTrayExpand) {
+  ui.btnTrayExpand.addEventListener('click', () => {
+    audio.unlock();
+    audio.playSelect();
+    setTrayExpanded(true);
+  });
+}
+
+if (ui.btnTrayCollapse) {
+  ui.btnTrayCollapse.addEventListener('click', () => {
+    audio.unlock();
+    audio.playSelect();
+    setTrayExpanded(false);
+  });
+}
+
+if (ui.btnRotateMobile) {
+  ui.btnRotateMobile.addEventListener('click', () => {
+    audio.unlock();
+    sim.rotateSelectedPiece(1);
+    updateHud();
+  });
+}
+
 ui.btnRotate.addEventListener('click', () => {
   audio.unlock();
   sim.rotateSelectedPiece(1);
+  updateHud();
 });
 
 ui.btnReroll.addEventListener('click', () => {
   audio.unlock();
   const res = sim.rerollDraft();
   if (!res.ok) audio.playError();
+  updateHud();
 });
 
 ui.btnJadeRite.addEventListener('click', () => {
   audio.unlock();
   const res = sim.invokeJadeRite();
   if (!res.ok) audio.playError();
+  else setTrayExpanded(false);
+  updateHud();
 });
 
 if (ui.btnSwapTiles) {
@@ -1323,8 +1362,12 @@ if (ui.btnSwapTiles) {
     audio.unlock();
     const ok = sim.toggleSwapMode();
     if (!ok && !sim.swapMode) audio.playError();
-    else audio.playSelect();
+    else {
+      audio.playSelect();
+      if (sim.swapMode) setTrayExpanded(false);
+    }
     renderDraftTray();
+    updateHud();
   });
 }
 
@@ -1333,7 +1376,11 @@ if (ui.btnCelestialForge) {
     audio.unlock();
     const res = sim.invokeCelestialForge();
     if (!res.ok) audio.playError();
-    else saveNow();
+    else {
+      setTrayExpanded(false);
+      saveNow();
+    }
+    updateHud();
   });
 }
 
@@ -1342,6 +1389,7 @@ ui.btnSummonLancer.addEventListener('click', () => {
   const res = sim.summonJadeLancer();
   if (!res.ok) audio.playError();
   else saveNow();
+  updateHud();
 });
 
 if (ui.btnDismissLancer) {
@@ -1350,6 +1398,7 @@ if (ui.btnDismissLancer) {
     if (sim.dismissJadeLancer()) {
       audio.playSelect();
       saveNow();
+      updateHud();
     }
   });
 }
@@ -1362,24 +1411,30 @@ ui.btnLancerBanner.addEventListener('click', () => {
   } else {
     sim.toggleLancerBannerMode();
   }
+  if (sim.lancerBannerMode) setTrayExpanded(false);
   renderDraftTray();
+  updateHud();
 });
 ui.btnLancerBanner.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   audio.unlock();
   sim.clearLancerBanner();
   renderDraftTray();
+  updateHud();
 });
 
 ui.btnPatchHole.addEventListener('click', () => {
   audio.unlock();
   sim.togglePatchMode();
+  if (sim.patchMode) setTrayExpanded(false);
   renderDraftTray();
+  updateHud();
 });
 
 ui.btnRally.addEventListener('click', () => {
   audio.unlock();
   sim.toggleRallyHorn();
+  updateHud();
 });
 
 ui.btnTouchStake.addEventListener('click', () => {
@@ -1388,11 +1443,13 @@ ui.btnTouchStake.addEventListener('click', () => {
   const res = sim.placeSelectedPiece(touchPreviewHex.q, touchPreviewHex.r);
   if (res.ok) touchPreviewHex = null;
   else audio.playError();
+  updateHud();
 });
 
 ui.btnTouchRotate.addEventListener('click', () => {
   audio.unlock();
   sim.rotateSelectedPiece(1);
+  updateHud();
 });
 
 ui.btnTouchCancel.addEventListener('click', () => {
@@ -1404,6 +1461,7 @@ document.querySelectorAll('.step-btn').forEach((btn) => {
     e.stopPropagation();
     audio.unlock();
     sim.adjustRoleQuota(btn.dataset.role, Number(btn.dataset.delta));
+    updateHud();
   });
 });
 
@@ -1411,11 +1469,13 @@ document.querySelectorAll('.role-card').forEach((card) => {
   card.addEventListener('click', () => {
     audio.unlock();
     sim.adjustRoleQuota(card.dataset.role, 1);
+    updateHud();
   });
   card.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     audio.unlock();
     sim.adjustRoleQuota(card.dataset.role, -1);
+    updateHud();
   });
 });
 
@@ -1423,6 +1483,10 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
   audio.unlock();
+  // Tapping the open scroll automatically collapses the expanded mobile action sheet
+  if (ui.draftTray && ui.draftTray.classList.contains('expanded')) {
+    setTrayExpanded(false);
+  }
   canvas.setPointerCapture(e.pointerId);
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
@@ -1640,9 +1704,32 @@ updateHud();
 loadSavedGameOnBoot();
 
 let lastTime = performance.now();
+let lastRenderAt = 0;
+let hudAccum = 0;
 function frame(now) {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  requestAnimationFrame(frame);
+
+  // Adaptive frame pacing: prevents 120Hz ProMotion & mobile thermal throttling while preserving silky pan/fireworks!
+  const interacting = isDragging || activePointers.size > 0 || keysHeld.size > 0;
+  const celebrating = Boolean(scene.fireworks && scene.fireworks.active);
+  let targetMs;
+  if (scene.isMobile) {
+    targetMs = (sim.paused && !celebrating && !interacting)
+      ? 80   // ~12 fps when idle/paused on mobile
+      : (interacting || celebrating)
+        ? 22 // ~45 fps during touch pan/zoom or fireworks
+        : 33; // ~30 fps steady gameplay (massive battery & heat savings!)
+  } else {
+    targetMs = (sim.paused && !celebrating && !interacting)
+      ? 50   // ~20 fps when paused on desktop
+      : 15.5; // cap at 60 fps even on 120Hz displays
+  }
+
+  if (now - lastRenderAt < targetMs) return;
+  const rawDt = Math.max(0, (now - lastTime) / 1000);
   lastTime = now;
+  lastRenderAt = now;
+  const dt = Math.min(0.08, rawDt);
 
   let panX = 0;
   let panY = 0;
@@ -1652,7 +1739,13 @@ function frame(now) {
   if (keysHeld.has('w') || keysHeld.has('arrowup')) panY -= 1;
   scene.panByKeys(panX, panY, dt);
 
-  sim.step(dt);
+  // Step simulation in <=0.05s substeps so 30fps mobile runs at exact 1:1 speed with 60fps desktop!
+  if (dt > 0.05) {
+    sim.step(dt * 0.5);
+    sim.step(dt * 0.5);
+  } else {
+    sim.step(dt);
+  }
 
   if (started && !sim.paused && !sim.gameOver) {
     autoSaveAccum += dt;
@@ -1674,9 +1767,13 @@ function frame(now) {
 
   scene.render(sim, preview, dt);
   updatePreviewUi(preview, activeHex);
-  updateHud();
 
-  requestAnimationFrame(frame);
+  // Throttle heavy DOM HUD updates to ~6 Hz (immediate updates already run on user clicks/events)
+  hudAccum += dt;
+  if (hudAccum >= 0.16) {
+    hudAccum = 0;
+    updateHud();
+  }
 }
 
 requestAnimationFrame(frame);
