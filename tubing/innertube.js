@@ -582,16 +582,34 @@
     let token = null;
     walkObjects(root, (obj) => {
       if (token) return false;
+
+      // 1. Standard continuationItemRenderer (covers direct continuationCommand,
+      //    commandExecutorCommand.commands[].continuationCommand, buttonRenderer, etc.)
       const cont = obj.continuationItemRenderer;
       if (cont) {
-        const t =
-          cont.continuationEndpoint?.continuationCommand?.token ||
-          cont.button?.buttonRenderer?.command?.continuationCommand?.token;
-        if (typeof t === "string" && t.length > 0) {
+        walkObjects(cont, (sub) => {
+          if (token) return false;
+          const t =
+            sub.continuationCommand?.token ||
+            sub.nextContinuationData?.continuation;
+          if (typeof t === "string" && t.length > 0) {
+            token = t;
+            return false;
+          }
+          return true;
+        });
+        if (token) return false;
+      }
+
+      // 2. Legacy continuations array (e.g. playlistVideoListRenderer.continuations)
+      if (obj.nextContinuationData && typeof obj.nextContinuationData.continuation === "string") {
+        const t = obj.nextContinuationData.continuation;
+        if (t.length > 0) {
           token = t;
           return false;
         }
       }
+
       return true;
     });
     return token;
@@ -617,6 +635,10 @@
       const appended = act?.appendContinuationItemsAction?.continuationItems;
       if (Array.isArray(appended)) {
         items.push(...appended);
+      }
+      const reloaded = act?.reloadContinuationItemsCommand;
+      if (reloaded && Array.isArray(reloaded.continuationItems) && reloaded.slot !== "RELOAD_CONTINUATION_SLOT_HEADER") {
+        items.push(...reloaded.continuationItems);
       }
     }
     return items;
@@ -998,8 +1020,8 @@
     }
 
     let token = listContainer
-      ? extractContinuationToken(listContainer.contents || [])
-      : extractContinuationToken(firstPage);
+      ? (extractContinuationToken(listContainer) || extractContinuationToken(firstPage?.contents || firstPage))
+      : extractContinuationToken(firstPage?.contents || firstPage);
 
     const seenTokens = new Set();
     let pageNum = 1;
@@ -1024,7 +1046,7 @@
         });
       }
 
-      token = extractContinuationToken(sourceNodes);
+      token = extractContinuationToken(sourceNodes) || (contItems.length > 0 ? extractContinuationToken(nextPage) : null);
     }
 
     // Normalize 1-based sequential index

@@ -1,6 +1,6 @@
 # Tubing — YouTube Fast Playlist Organizer
 
-A lightweight, private Chrome Extension (Manifest V3) for `youtube.com` that adds a fast, keyboard-friendly full-screen triage workspace for managing **Watch Later (`WL`)** and splitting large playlists into smaller slash-hierarchical ones (e.g., `yoyo` → `yoyo/combos`, `yoyo/tutorials`, `yoyo/freestyles`).
+A lightweight, private Chrome Extension (Manifest V3) for `youtube.com` that adds a fast, keyboard-friendly full-screen triage workspace for managing **Watch Later (`WL`)** and splitting large playlists into smaller slash-hierarchical ones (e.g., `music` → `music/ambient`, `music/jazz`, `music/synth`).
 
 ![Tubing playlist organizer UI](screenshot.png)
 
@@ -13,7 +13,7 @@ A lightweight, private Chrome Extension (Manifest V3) for `youtube.com` that add
 - **One-Click Actions**:
   - **Move to… (`M`)**: Searchable destination picker with **Safe Move** (completes and verifies every `ADD` batch before executing any `REMOVE` batch).
   - **Copy to… (`C`)**: Add to destination without removing from source.
-  - **Split → New (`S`)**: Create a new playlist with 1-click prefix suggestions (e.g., `yoyo/` when viewing `yoyo`) and immediately move or copy selected videos into it.
+  - **Split → New (`S`)**: Create a new playlist with 1-click prefix suggestions (e.g., `music/` when viewing `music`) and immediately move or copy selected videos into it.
   - **Rename Playlist (`R`)**: Rename existing playlists (with 1-click folder prefix chips to move loose playlists into slash-grouped folders).
   - **Delete Empty Playlist**: Permanently delete your own playlists once they have 0 videos (locked for non-empty playlists as a safety guard).
   - **Saved Playlists**: Clearly separated as read-only in the sidebar with owner badge and a **Remove from library** action.
