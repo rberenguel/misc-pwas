@@ -1,0 +1,12 @@
+# Raw/intermediate catalog downloads & huge TSVs (keep packed 20MB data/gaia_deep_stars.bin + compact names JSON)
+data/*.csv.gz
+data/*.tsv
+data/stars.bin
+data/gaia_stars.bin
+
+# Rust build artifacts
+target/
+
+# CLI search render outputs
+out/
+out_*/

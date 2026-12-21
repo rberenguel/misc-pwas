@@ -1,0 +1,16 @@
+{
+  "name": "fcuk — Galactic Constellation Finder",
+  "short_name": "fcuk",
+  "description": "Find a real star in the Milky Way whose night sky spells any word (or two names).",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#060913",
+  "theme_color": "#0b1124",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

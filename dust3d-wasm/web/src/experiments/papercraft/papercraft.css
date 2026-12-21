@@ -1,0 +1,234 @@
+.pc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  background: rgba(8, 10, 14, 0.84);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.pc-modal {
+  width: min(1240px, 97vw);
+  height: min(860px, 94dvh);
+  background: var(--bg-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
+}
+
+.pc-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pc-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pc-title {
+  font-size: 14px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-beta {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: var(--radius);
+  background: rgba(255, 169, 77, 0.16);
+  color: var(--orange);
+  border: 1px solid rgba(255, 169, 77, 0.4);
+}
+
+.pc-sub {
+  font-size: 11.5px;
+  color: var(--text-1);
+  font-family: ui-monospace, 'SF Mono', monospace;
+  margin-top: 2px;
+}
+
+.pc-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-print-btn {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+}
+
+.pc-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.pc-left {
+  width: 340px;
+  min-width: 300px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pc-3d-wrap {
+  flex: 1;
+  min-height: 220px;
+  position: relative;
+  border-bottom: 1px solid var(--border);
+}
+
+.pc-3d-canvas {
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.pc-3d-legend {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  background: rgba(13, 16, 21, 0.84);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--text-1);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.pc-seam-swatch {
+  width: 12px;
+  height: 2px;
+  background: #ff922b;
+  display: inline-block;
+}
+
+.pc-controls {
+  padding: 12px;
+  background: var(--bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.pc-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-ctrl-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.pc-toggles {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.pc-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: #1b2029;
+}
+
+.pc-page-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  background: var(--bg-0);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.pc-page-tab {
+  background: var(--bg-2);
+  color: var(--text-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pc-page-tab small {
+  color: var(--text-2);
+  font-weight: 400;
+}
+.pc-page-tab.active {
+  background: var(--accent-dim);
+  color: var(--accent);
+  border-color: rgba(56, 217, 169, 0.5);
+}
+
+.pc-sheet-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.pc-sheet-paper {
+  background: #ffffff;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  border-radius: var(--radius);
+  width: min(100%, 620px);
+  flex-shrink: 0;
+}
+
+.pc-sheet-paper svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+@media (max-width: 860px) {
+  .pc-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .pc-left {
+    width: 100%;
+    min-width: 0;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+  .pc-3d-wrap {
+    height: 220px;
+    flex: 0 0 220px;
+  }
+}

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>fcuk — Galactic Constellation Finder</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#0b1124">
+  <link rel="stylesheet" href="style.css?v=6">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <h1>FCUK</h1>
+        <span class="sub">Gaia DR3 Sky Search</span>
+      </div>
+      <p class="tagline">
+        Pick any word (or two names). We project real 3D Milky Way stars as seen from other star systems to find a planet where the night sky spells it.
+      </p>
+
+      <div class="disclaimer-box">
+        <strong>⚠ Fan &amp; Physics Disclaimer — Live Search Is Brutally Slow!</strong>
+        <ul>
+          <li>
+            Searching runs 2D FFT matched-filtering +
+            <span class="info-term" tabindex="0">Gabriel-Gestalt<span class="info-badge">?</span>
+              <span class="info-popover" role="tooltip">
+                <strong>Gabriel-Gestalt Scoring</strong>
+                <p>
+                  For two stars to visually "connect" into a letter stroke, the circle whose diameter spans between them (a <em>Gabriel disk</em>) must stay clear of competing bright stars — otherwise Gestalt proximity grouping breaks and an <code>F</code> blurs into a blob or an <code>H</code>.
+                </p>
+                <span class="info-links">
+                  <a href="https://en.wikipedia.org/wiki/Gabriel_graph" target="_blank" rel="noopener noreferrer">Wikipedia: Gabriel graph ↗</a>
+                  <a href="https://en.wikipedia.org/wiki/Principles_of_grouping" target="_blank" rel="noopener noreferrer">Gestalt grouping ↗</a>
+                </span>
+              </span>
+            </span>
+            scoring across <strong>195,259 real Gaia DR3 + HYG stars</strong> (165k+ searchable vantage systems) directly on your CPU.
+          </li>
+          <li><strong>Your fans WILL spin up</strong> and batteries will drain. Keep CPU threads low for quiet browsing, or use the instant Hall of Fame below.</li>
+          <li><strong>Honest astronomy:</strong> 1–2 letters pop off the raw black sky with zero lines (like Earth's Cassiopeia <code>W</code>); 3–6 letter words need soft star-chart lines — nature wasn't trying to spell profanity.</li>
+        </ul>
+      </div>
+
+      <section class="card">
+        <h2 class="card-title">
+          <span>Instant Hall of Fame (1M Gaia Run)</span>
+          <span style="color:var(--ok)">0% CPU</span>
+        </h2>
+        <div id="hofList" class="hof-list">
+          <div class="hint-tiny">Loading pre-baked stars...</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">
+          <span>Live Galaxy Search (WASM)</span>
+          <span id="catalogBadge">Loading catalog…</span>
+        </h2>
+
+        <div class="input-row">
+          <div class="field">
+            <label for="word1Input">
+              <span>Word 1 <button id="insertHeartBtn" class="heart-chip" type="button" title="Insert constellation heart (or type <3)">+ ♥</button></span>
+              <span id="w1Len">2/8</span>
+            </label>
+            <input id="word1Input" type="text" maxlength="8" value="FU" placeholder="FU or A♥B" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="word2Input">Word 2 <span style="opacity:.7">optional</span></label>
+            <input id="word2Input" type="text" maxlength="8" value="" placeholder="2nd name" autocomplete="off">
+          </div>
+        </div>
+        <div class="hint-tiny">
+          Tip: try <strong>A♥B</strong> or <strong>AB♥CD</strong> (click <strong>+ ♥</strong> or type <code>&lt;3</code>) for an initials-and-heart constellation, or enter two short names to find both in one sky!
+        </div>
+
+        <div class="field">
+          <label for="catalogSelect">Star Catalog</label>
+          <select id="catalogSelect">
+            <option value="web" selected>Compact (195k stars · 4 MB · fast)</option>
+            <option value="deep">Deep Gaia DR3 (1,004,792 stars · 20 MB · heavy RAM)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="brightnessMode">Star Brightness Target</label>
+          <select id="brightnessMode">
+            <option value="3.2">Blazing (≤ 3.2m · Big Dipper — best for 1–2 letters)</option>
+            <option value="4.1">Balanced (≤ 4.1m · bright dark sky — 2–4 letters)</option>
+            <option value="4.6" selected>Deep Dark Sky (≤ 4.6m · Delphinus — best for 4–6 letters)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="threadsSlider">
+            <span>CPU Throttle (Workers)</span>
+            <span id="threadsLabel" style="color:#fff">2 cores (Quiet)</span>
+          </label>
+          <input id="threadsSlider" type="range" min="1" max="8" value="2">
+          <span class="hint-tiny" id="etaHint">Estimated: ~1–4 min for 25k stars. Expect warm laptop / fan noise!</span>
+        </div>
+
+        <div class="btn-row">
+          <button id="searchBtn" class="primary" disabled>Start Galaxy Search</button>
+          <button id="stopBtn" class="danger" disabled>Stop</button>
+        </div>
+
+        <div id="progressWrap" class="progress-wrap" style="display:none">
+          <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+          <div class="stat-line">
+            <span id="progressText">0 / 0 stars</span>
+            <span id="rateText">0 stars/s</span>
+          </div>
+        </div>
+
+        <div id="liveHitsWrap" style="display:none">
+          <div class="card-title" style="margin-bottom:6px">
+            <span>Live Discoveries (click to view)</span>
+            <button id="fly3dBtn" class="secondary" style="padding:3px 8px;font-size:0.7rem" disabled>Fly 3D Parallax</button>
+          </div>
+          <div id="liveHits" class="live-hits"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title"><span>Gift Poster &amp; Share</span></h2>
+        <div class="field">
+          <label for="dedicationInput">Optional Poster Dedication</label>
+          <input id="dedicationInput" type="text" maxlength="64" placeholder="e.g. Under our stars — 2026" style="text-transform:none;letter-spacing:normal;font-weight:400;font-size:0.82rem">
+        </div>
+        <div class="btn-row">
+          <button id="previewPosterBtn" class="secondary" style="flex:1">Preview Poster</button>
+          <button id="posterBtn" class="primary" style="flex:1;padding:8px 11px;font-size:0.78rem">Download PNG</button>
+          <button id="shareBtn" class="secondary">Link</button>
+        </div>
+      </section>
+    </aside>
+
+    <main class="viewport">
+      <header class="topbar">
+        <div class="star-heading">
+          <div class="title-line">
+            <span id="viewTitle">Loading…</span>
+            <span id="fovPill" class="pill">—</span>
+            <span id="magPill" class="pill gold">—</span>
+          </div>
+          <div id="viewSub" class="sub-line">Drag to pan · Scroll to zoom · Shift+Drag to roll</div>
+        </div>
+
+        <div class="view-controls">
+          <div id="dualTabs" class="dual-tabs">
+            <button data-tab="w1" class="active"><span class="tab-dot c1"></span><span class="tab-lbl">Word 1</span></button>
+            <button data-tab="w2"><span class="tab-dot c2"></span><span class="tab-lbl">Word 2</span></button>
+            <button data-tab="both" class="both-btn" title="Frame both constellations together in the same view">Both</button>
+            <span id="dualSepBadge" class="dual-sep">—</span>
+          </div>
+          <div class="lines-control">
+            <button id="linesToggleBtn" class="toggle-pill active" type="button" title="Toggle constellation lines on/off">
+              <span class="dot"></span>
+              <span id="linesToggleText">Lines: ON</span>
+            </button>
+            <label class="slider-pill compact" title="Adjust constellation line brightness (0% = pure raw sky)">
+              <input id="lineOpacity" type="range" min="0" max="100" value="32" aria-label="Line opacity">
+              <span id="lineOpacityVal" class="val">32%</span>
+            </label>
+          </div>
+          <label class="slider-pill" title="Show/hide faint background stars">
+            Sky Mag
+            <input id="skyMagSlider" type="range" min="3.5" max="6.4" step="0.1" value="6.2">
+            <span id="skyMagVal" class="val">6.2</span>
+          </label>
+          <button id="resetViewBtn" class="secondary">Reset View</button>
+        </div>
+      </header>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="sky"></canvas>
+        <div id="skyRadar" class="sky-radar" title="360° Sky Map — click either label to slew camera">
+          <canvas id="radarCanvas" width="124" height="124"></canvas>
+          <div id="radarCaption" class="radar-caption"></div>
+        </div>
+        <button id="offscreenPointer" class="offscreen-pointer" type="button"></button>
+        <div id="blurbBar" class="blurb-bar"></div>
+        <div class="controls-legend">Drag: pan · Scroll: zoom · Shift+Drag: roll · Hover star: inspect</div>
+        <div id="tooltip" class="tooltip"></div>
+      </div>
+    </main>
+  </div>
+
+  <div id="posterModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Poster preview">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Observatory Star-Chart Poster (2400 × 1800)</h3>
+        <button id="closePosterModal" class="secondary" type="button">Close</button>
+      </div>
+      <div class="modal-body">
+        <img id="posterPreviewImg" alt="Generated star-chart poster preview">
+      </div>
+      <div class="modal-foot">
+        <button id="modalDownloadBtn" class="primary" type="button" style="flex:0 0 auto;padding:8px 18px">Download High-Res PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script type="module" src="app.js?v=6"></script>
+</body>
+</html>
