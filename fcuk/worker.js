@@ -1,7 +1,7 @@
 // Web Worker running our compiled C -> WebAssembly search & 3D parallax engine!
 // Note: classic worker so importScripts('fcuk_wasm.js') works universally across browsers.
 
-importScripts('fcuk_wasm.js');
+importScripts('fcuk_wasm.js?v=13');
 
 let wasm = null;
 let catalogCount = 0;

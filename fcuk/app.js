@@ -1,4 +1,4 @@
-import { buildWordLayout, normalizeWord } from './font_data.js?v=6';
+import { buildWordLayout, normalizeWord } from './font_data.js?v=13';
 
 const $ = (id) => document.getElementById(id);
 
@@ -92,40 +92,53 @@ function computeConstellationPolylines(word, stars, centerDir, roll, hRad, maxMa
   const polylines = [];
 
   for (const letter of layout.letters) {
-    // Allow slight letter flex search for best star snap when displaying pre-baked hits
+    // Evaluate all visual allograph variants (e.g. open vs closed 4, arched vs step 2) + slight flex
     const cx = 0.5 * (letter.xmin + letter.xmax);
     const cy = 0.5 * (letter.ymin + letter.ymax);
+    const variants = letter.variants && letter.variants.length
+      ? letter.variants
+      : [{ strokes: letter.strokes, keypoints: letter.keypoints }];
+
+    let bestVariant = variants[0];
     let bestFlex = [0, 0, 1, 0];
     let bestScore = -1;
 
-    const evalFlex = (dx, dy, sc, ang) => {
-      const ca = Math.cos(ang), sa = Math.sin(ang);
-      let score = 0;
-      for (const [kx0, ky0] of letter.keypoints) {
-        const rx = (kx0 - cx) * sc;
-        const ry = (ky0 - cy) * sc;
-        const kx = cx + dx + rx * ca - ry * sa;
-        const ky = cy + dy + rx * sa + ry * ca;
-        let bq = 0;
-        for (const s of active) {
-          if (usedGlobal.has(s.idx)) continue;
-          const d2 = (s.lx - kx) ** 2 + (s.ly - ky) ** 2;
-          if (d2 < 0.09) {
-            const q = Math.exp(-d2 / (2 * 0.11 * 0.11)) * Math.max(0.25, 1 - Math.max(0, s.mag - refMag) / 3.0);
-            if (q > bq) bq = q;
+    for (const variant of variants) {
+      const nKp = variant.keypoints.length;
+      const evalFlex = (dx, dy, sc, ang) => {
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        let score = 0;
+        let hits = 0;
+        for (const [kx0, ky0] of variant.keypoints) {
+          const rx = (kx0 - cx) * sc;
+          const ry = (ky0 - cy) * sc;
+          const kx = cx + dx + rx * ca - ry * sa;
+          const ky = cy + dy + rx * sa + ry * ca;
+          let bq = 0;
+          for (const s of active) {
+            if (usedGlobal.has(s.idx)) continue;
+            const d2 = (s.lx - kx) ** 2 + (s.ly - ky) ** 2;
+            if (d2 < 0.09) {
+              const q = Math.exp(-d2 / (2 * 0.11 * 0.11)) * Math.max(0.25, 1 - Math.max(0, s.mag - refMag) / 3.0);
+              if (q > bq) bq = q;
+            }
           }
+          if (bq > 0.18) hits++;
+          score += bq;
         }
-        score += bq;
-      }
-      return score - 0.25 * (Math.abs(dx) + Math.abs(dy)) - 0.2 * Math.abs(sc - 1) - 0.15 * Math.abs(ang);
-    };
+        // Normalize by keypoint count + completion so 4★/5★/6★ allographs compete fairly
+        const meanQ = score / Math.max(1, nKp);
+        const comp = (hits / Math.max(1, nKp)) ** 2;
+        return meanQ * comp - 0.12 * (Math.abs(dx) + Math.abs(dy)) - 0.10 * Math.abs(sc - 1) - 0.08 * Math.abs(ang);
+      };
 
-    for (const dx of [-0.10, 0, 0.10]) {
-      for (const dy of [-0.10, 0, 0.10]) {
-        for (const sc of [0.90, 1.0, 1.12]) {
-          for (const ang of [-0.12, 0, 0.12]) {
-            const scv = evalFlex(dx, dy, sc, ang);
-            if (scv > bestScore) { bestScore = scv; bestFlex = [dx, dy, sc, ang]; }
+      for (const dx of [-0.14, 0, 0.14]) {
+        for (const dy of [-0.14, 0, 0.14]) {
+          for (const sc of [0.86, 1.0, 1.15]) {
+            for (const ang of [-0.16, 0, 0.16]) {
+              const scv = evalFlex(dx, dy, sc, ang);
+              if (scv > bestScore) { bestScore = scv; bestFlex = [dx, dy, sc, ang]; bestVariant = variant; }
+            }
           }
         }
       }
@@ -133,13 +146,13 @@ function computeConstellationPolylines(word, stars, centerDir, roll, hRad, maxMa
 
     const [fdx, fdy, fsc, fang] = bestFlex;
     const fca = Math.cos(fang), fsa = Math.sin(fang);
-    const kpStar = new Array(letter.keypoints.length).fill(null);
+    const kpStar = new Array(bestVariant.keypoints.length).fill(null);
     const taken = new Set();
-    for (let round = 0; round < letter.keypoints.length; round++) {
+    for (let round = 0; round < bestVariant.keypoints.length; round++) {
       let bq = 0, bk = -1, bs = null;
-      for (let k = 0; k < letter.keypoints.length; k++) {
+      for (let k = 0; k < bestVariant.keypoints.length; k++) {
         if (kpStar[k]) continue;
-        const [kx0, ky0] = letter.keypoints[k];
+        const [kx0, ky0] = bestVariant.keypoints[k];
         const rx = (kx0 - cx) * fsc;
         const ry = (ky0 - cy) * fsc;
         const kx = cx + fdx + rx * fca - ry * fsa;
@@ -159,11 +172,11 @@ function computeConstellationPolylines(word, stars, centerDir, roll, hRad, maxMa
       usedGlobal.add(bs.idx);
     }
 
-    for (const stroke of letter.strokes) {
+    for (const stroke of bestVariant.strokes) {
       const pts = [];
       const vStars = stroke.map(([vx, vy]) => {
         let bestKi = 0, bestD = 1e9;
-        letter.keypoints.forEach(([kx, ky], ki) => {
+        bestVariant.keypoints.forEach(([kx, ky], ki) => {
           const d = (kx - vx) ** 2 + (ky - vy) ** 2;
           if (d < bestD) { bestD = d; bestKi = ki; }
         });
@@ -223,6 +236,7 @@ const state = {
   lineOpacity: 0.32,
   lastNonZeroLineOpacity: 0.32,
   skyMagLimit: 6.2,
+  posterRatio: '4:3',
   projectedStars: [],  // for hover tooltip
 
   // Search state
@@ -522,16 +536,24 @@ function redraw() {
 
 /* ======================== DISPLAYING A VIEW ======================== */
 
+function getDisplayTitleOverride() {
+  const el = $('displayTitleInput');
+  if (!el || el.value === '') return null; // empty = default searched word
+  return el.value.trim(); // space-only => '' (intentionally blank/hidden)
+}
+
 function updateHeaderUI() {
   const cur = state.current;
   if (!cur) return;
   const activeSlot = (cur.viewTab === 'w2' && cur.w2) ? cur.w2 : cur.w1;
   const activeWord = (cur.viewTab === 'w2' && cur.word2) ? cur.word2 : cur.word1;
+  const override = getDisplayTitleOverride();
+  const displayTitle = override === null ? activeWord : override;
   const [ra, dec] = dirToRadec(activeSlot.dir);
   const wordFov = activeSlot.hRad * buildWordLayout(activeWord).width * 180 / Math.PI;
   const dippers = (wordFov / 25.0).toFixed(1);
 
-  $('viewTitle').textContent = `${activeWord} — ${cur.starName}`;
+  $('viewTitle').textContent = displayTitle ? `${displayTitle} — ${cur.starName}` : cur.starName;
   $('fovPill').textContent = `${wordFov.toFixed(1)}° span (≈ ${dippers}× Big Dipper)`;
   $('magPill').textContent = `mag ${cur.magRange || `${activeSlot.bestMag?.toFixed(1)}–${activeSlot.worstMag?.toFixed(1)}`}`;
   $('viewSub').textContent = `${Math.round(cur.distLy).toLocaleString()} ly from Earth · ${cur.spectral || 'Gaia DR3'} · RA ${ra.toFixed(1)}h Dec ${dec >= 0 ? '+' : ''}${dec.toFixed(1)}°`;
@@ -594,10 +616,13 @@ function getCameraTargetForTab(tab) {
   const word = (tab === 'w2' && cur.word2) ? cur.word2 : cur.word1;
   const layout = buildWordLayout(word);
   const wordW = slot.hRad * layout.width * 180 / Math.PI;
+  const wordH = slot.hRad * 180 / Math.PI;
+  const wrap = $('canvasWrap');
+  const aspect = wrap && wrap.clientHeight > 0 ? (wrap.clientWidth / wrap.clientHeight) : 1.4;
   return {
     dir: [...slot.dir],
     roll: slot.roll,
-    fovDeg: Math.max(18, Math.min(76, wordW / 0.56)),
+    fovDeg: Math.max(18, Math.min(78, Math.max(wordW / 0.56, (wordH * aspect) / 0.50))),
   };
 }
 
@@ -636,17 +661,19 @@ function syncLinesUI() {
   }
 }
 
-function loadHofPreset(preset) {
+function loadHofPreset(preset, opts = {}) {
   document.querySelectorAll('.hof-btn').forEach((b) => b.classList.toggle('active', b.dataset.id === preset.id));
   const dir = radecToDir(preset.ra_h, preset.dec_deg);
-  state.lineOpacity = preset.default_line_opacity;
-  if (preset.default_line_opacity > 0.01) {
-    state.linesEnabled = true;
-    state.lastNonZeroLineOpacity = preset.default_line_opacity;
-  } else {
-    state.linesEnabled = false;
+  if (!opts.preserveLines) {
+    state.lineOpacity = preset.default_line_opacity;
+    if (preset.default_line_opacity > 0.01) {
+      state.linesEnabled = true;
+      state.lastNonZeroLineOpacity = preset.default_line_opacity;
+    } else {
+      state.linesEnabled = false;
+    }
+    syncLinesUI();
   }
-  syncLinesUI();
 
   state.current = {
     id: preset.id,
@@ -666,6 +693,7 @@ function loadHofPreset(preset) {
     polylines: [],
   };
   focusCameraOnActiveSlot();
+  if (!opts.skipUrlSync) syncUrlState();
 }
 
 /* ======================== WASM WORKER POOL ======================== */
@@ -723,10 +751,12 @@ async function initCatalogAndWorkers(mode = 'web') {
       toast(`Loaded full ${totalStars.toLocaleString()}-star Gaia DR3 catalog (${state.catalogCount.toLocaleString()} searchable systems)!`);
     }
 
-    // Check URL permalink if present (only on initial boot)
+    // Check URL permalink for custom live-search coordinates if present (only on initial boot)
     if (!state._hashChecked) {
       state._hashChecked = true;
-      loadFromHashIfAny();
+      if (location.hash && location.hash.includes('pos=')) {
+        await loadFromHashIfAny();
+      }
     }
   } catch (err) {
     $('catalogBadge').textContent = 'Catalog failed';
@@ -741,7 +771,7 @@ async function initCatalogAndWorkers(mode = 'web') {
 
 function spawnWorker() {
   return new Promise((resolve, reject) => {
-    const w = new Worker('worker.js');
+    const w = new Worker('worker.js?v=13');
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === 'ready') {
@@ -780,7 +810,7 @@ function starDisplayName(vIdx, pos) {
   return vIdx >= 0 ? `Gaia Star #${vIdx}` : `3D Parallax Spot (${d} ly)`;
 }
 
-async function displayLiveHit(hit, word1, word2, viewTab = 'w1') {
+async function displayLiveHit(hit, word1, word2, viewTab = 'w1', opts = {}) {
   const isDual = !!(hit.w2 && word2);
   const slot = (viewTab === 'w2' && hit.w2) ? hit.w2 : hit.w1;
   const word = (viewTab === 'w2' && word2) ? word2 : word1;
@@ -814,6 +844,12 @@ async function displayLiveHit(hit, word1, word2, viewTab = 'w1') {
 
   const distPc = Math.hypot(hit.pos[0], hit.pos[1], hit.pos[2]);
   const sName = hit.customName || starDisplayName(hit.vantageIdx, hit.pos);
+  document.querySelectorAll('.hof-btn').forEach((b) => b.classList.remove('active'));
+  if (state.liveLeaderboard.length) {
+    const idx = state.liveLeaderboard.indexOf(hit);
+    const liveBtns = $('liveHits')?.querySelectorAll('.hof-btn');
+    if (idx >= 0 && liveBtns && liveBtns[idx]) liveBtns[idx].classList.add('active');
+  }
 
   state.current = {
     id: null,
@@ -830,7 +866,9 @@ async function displayLiveHit(hit, word1, word2, viewTab = 'w1') {
     sol,
     blurb: hit.w2
       ? `Same-sky couples match! Both "${word1}" and "${word2}" appear in the night sky of ${sName}. Switch tabs above to see each constellation.`
-      : `Live WASM discovery (${hit.w1.matchedV}/${hit.w1.totalV} vertices · prec ${Math.round(hit.w1.prec * 100)}% · GAP ${hit.w1.gap >= 0 ? '+' : ''}${hit.w1.gap.toFixed(1)}). Try "Fly 3D Parallax" to polish alignment!`,
+      : (hit.w1.totalV > 0
+        ? `Live WASM discovery (${hit.w1.matchedV}/${hit.w1.totalV} vertices · prec ${Math.round(hit.w1.prec * 100)}% · GAP ${hit.w1.gap >= 0 ? '+' : ''}${hit.w1.gap.toFixed(1)}). Try "Fly 3D Parallax" to polish alignment!`
+        : `Restored shared vantage near ${sName} (${Math.round(distPc * 3.26156).toLocaleString()} ly from Earth).`),
     magRange: `${slot.bestMag.toFixed(1)}–${slot.worstMag.toFixed(1)}`,
     polylines: [],
     rawHit: hit,
@@ -838,6 +876,7 @@ async function displayLiveHit(hit, word1, word2, viewTab = 'w1') {
 
   $('fly3dBtn').disabled = false;
   focusCameraOnActiveSlot();
+  if (!opts.skipUrlSync) syncUrlState();
 }
 
 /* ======================== LIVE SEARCH LOOP ======================== */
@@ -849,6 +888,28 @@ function defaultScalesForWord(word) {
   if (n === 3) return [24, 34];
   if (n === 4) return [28, 38];
   return [34, 46];
+}
+
+function setResultsPanelOpen(open) {
+  const shell = document.querySelector('.app-shell');
+  if (!shell) return;
+  state.resultsPanelOpen = !!open;
+  shell.classList.toggle('has-results', state.resultsPanelOpen);
+  const reopen = $('reopenResultsBtn');
+  if (reopen) {
+    const showReopen = !state.resultsPanelOpen && state.hasResultsContent;
+    reopen.style.display = showReopen ? 'block' : 'none';
+  }
+  requestAnimationFrame(() => redraw());
+}
+
+function updateResultsHeader(count, subText) {
+  $('resultsCountBadge').textContent = String(count);
+  if (subText != null) $('resultsQuerySub').textContent = subText;
+  const reopen = $('reopenResultsBtn');
+  if (reopen) {
+    reopen.textContent = count > 0 ? `Show Search Results (${count}) →` : 'Show Search Results →';
+  }
 }
 
 async function startSearch() {
@@ -865,14 +926,17 @@ async function startSearch() {
     const hotMatches = state.hof.filter((p) => p.hidden && p.word.toUpperCase() === layout1.word);
     if (hotMatches.length) {
       stopSearch();
+      state.hasResultsContent = true;
       $('progressWrap').style.display = 'none';
-      $('liveHitsWrap').style.display = 'block';
       $('fly3dBtn').disabled = true;
+      updateResultsHeader(hotMatches.length, `1M Gaia DR3 matches for "${layout1.word}"`);
+      setResultsPanelOpen(true);
       const box = $('liveHits');
       box.innerHTML = '';
       hotMatches.forEach((p, idx) => {
         const btn = document.createElement('button');
         btn.className = 'hof-btn';
+        btn.dataset.id = p.id;
         btn.innerHTML = `
           <div class="hof-top">
             <span class="hof-word">#${idx + 1} ${p.word}</span>
@@ -896,10 +960,13 @@ async function startSearch() {
   const nWorkers = parseInt($('threadsSlider').value, 10) || 2;
   const maxStarMag = parseFloat($('brightnessMode').value) || 4.55;
 
+  state.hasResultsContent = true;
   $('searchBtn').disabled = true;
   $('stopBtn').disabled = false;
   $('progressWrap').style.display = 'flex';
-  $('liveHitsWrap').style.display = 'block';
+  const queryLabel = layout2 ? `"${layout1.word}" + "${layout2.word}"` : `"${layout1.word}"`;
+  updateResultsHeader(0, `Scanning Milky Way for ${queryLabel}…`);
+  setResultsPanelOpen(true);
   $('liveHits').innerHTML = '<div class="hint-tiny">Spinning up WASM workers…</div>';
 
   await ensureWorkerCount(nWorkers);
@@ -953,7 +1020,7 @@ function dispatchNextBatch(worker, jobId) {
   const batchSize = 32;
   const startIdx = state.nextStart;
   state.nextStart += batchSize;
-  const floor = state.liveLeaderboard.length >= 8
+  const floor = state.liveLeaderboard.length >= 15
     ? state.liveLeaderboard[state.liveLeaderboard.length - 1].score * 0.85
     : 0.0;
 
@@ -982,10 +1049,10 @@ function insertLiveHit(hit) {
     }
     return false;
   }
-  if (state.liveLeaderboard.length < 8 || hit.score > state.liveLeaderboard[state.liveLeaderboard.length - 1].score) {
+  if (state.liveLeaderboard.length < 15 || hit.score > state.liveLeaderboard[state.liveLeaderboard.length - 1].score) {
     state.liveLeaderboard.push(hit);
     state.liveLeaderboard.sort((a, b) => b.score - a.score);
-    if (state.liveLeaderboard.length > 8) state.liveLeaderboard.pop();
+    if (state.liveLeaderboard.length > 15) state.liveLeaderboard.pop();
     return state.liveLeaderboard[0] === hit;
   }
   return false;
@@ -994,18 +1061,22 @@ function insertLiveHit(hit) {
 function renderLiveHitsList() {
   const box = $('liveHits');
   const { w1, w2 } = state.activeSearchWords;
+  const queryLabel = w2 ? `"${w1}" + "${w2}"` : `"${w1}"`;
+  updateResultsHeader(state.liveLeaderboard.length, `Top matches for ${queryLabel}`);
   box.innerHTML = '';
+  const activeRaw = state.current?.rawHit || null;
   state.liveLeaderboard.forEach((h, idx) => {
     const btn = document.createElement('button');
-    btn.className = 'hof-btn';
+    btn.className = 'hof-btn' + (activeRaw === h ? ' active' : '');
     const dLy = Math.round(Math.hypot(h.pos[0], h.pos[1], h.pos[2]) * 3.26156);
     const nm = h.customName || starDisplayName(h.vantageIdx, h.pos);
+    const gapStr = `${h.w1.gap >= 0 ? '+' : ''}${h.w1.gap.toFixed(1)}`;
     btn.innerHTML = `
       <div class="hof-top">
         <span class="hof-word">#${idx + 1} ${w1}${w2 ? ' + ' + w2 : ''}</span>
         <span class="hof-star">${nm}</span>
       </div>
-      <div class="hof-meta">${dLy} ly · score ${h.score.toFixed(3)} · ${h.w1.matchedV}/${h.w1.totalV}v · prec ${Math.round(h.w1.prec * 100)}% · mag ${h.w1.bestMag.toFixed(1)}–${h.w1.worstMag.toFixed(1)}</div>
+      <div class="hof-meta">${dLy.toLocaleString()} ly · score ${h.score.toFixed(3)} · ${h.w1.matchedV}/${h.w1.totalV}v · prec ${Math.round(h.w1.prec * 100)}% · GAP ${gapStr} · mag ${h.w1.bestMag.toFixed(1)}–${h.w1.worstMag.toFixed(1)}</div>
     `;
     btn.onclick = () => displayLiveHit(h, w1, w2, 'w1');
     box.appendChild(btn);
@@ -1115,7 +1186,9 @@ function drawFourPointStar(g, x, y, r) {
 function renderPosterCanvas() {
   const cur = state.current;
   if (!cur) return null;
-  const W = 2400, H = 1800;
+  const isPostcard = state.posterRatio === '3:2';
+  const W = 2400;
+  const H = isPostcard ? 1600 : 1800;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = c.getContext('2d');
@@ -1133,17 +1206,20 @@ function renderPosterCanvas() {
   g.fillRect(0, 0, W, H);
 
   // Smooth bottom typography plinth gradient
-  const vig = g.createLinearGradient(0, H - 470, 0, H);
+  const customTitle = getDisplayTitleOverride();
+  const hideTitle = customTitle === '';
+  const vigH = hideTitle ? (isPostcard ? 300 : 330) : (isPostcard ? 440 : 470);
+  const vig = g.createLinearGradient(0, H - vigH, 0, H);
   vig.addColorStop(0, 'rgba(3, 6, 15, 0)');
   vig.addColorStop(0.38, 'rgba(3, 6, 15, 0.74)');
   vig.addColorStop(0.75, 'rgba(3, 6, 15, 0.94)');
   vig.addColorStop(1, 'rgba(3, 6, 15, 0.98)');
   g.fillStyle = vig;
-  g.fillRect(0, H - 470, W, 470);
+  g.fillRect(0, H - vigH, W, vigH);
 
-  // 3. Museum-grade double-rule celestial border with fine degree tick marks & corner stars
-  const padOut = 58;
-  const padIn = 74;
+  // 3. Museum-grade double-rule celestial border (extra print-safe inset for 3:2 borderless postcard overscan)
+  const padOut = isPostcard ? 88 : 58;
+  const padIn = isPostcard ? 104 : 74;
   g.save();
   g.strokeStyle = 'rgba(218, 192, 134, 0.42)';
   g.lineWidth = 2.2;
@@ -1168,10 +1244,10 @@ function renderPosterCanvas() {
     g.lineTo(tx, H - padOut - len);
     g.stroke();
   }
-  const nTicksY = 24;
+  const nTicksY = isPostcard ? 20 : 24;
   for (let i = 1; i < nTicksY; i++) {
     const ty = padIn + ((H - padIn * 2) * i) / nTicksY;
-    const major = i % 6 === 0;
+    const major = i % 5 === 0;
     const len = major ? 13 : 6;
     g.beginPath();
     g.moveTo(padOut, ty);
@@ -1205,21 +1281,42 @@ function renderPosterCanvas() {
   g.font = '500 18px "Optima", "Avenir Next", -apple-system, sans-serif';
   g.fillText('ESA GAIA DR3  ·  3D MILKY WAY PARALLAX PROJECTION', W * 0.5, padIn + 38);
 
-  // 4. Editorial title lockup at bottom
-  const titleY = H - 252;
-  g.save();
-  g.shadowColor = 'rgba(130, 198, 255, 0.35)';
-  g.shadowBlur = 24;
-  g.fillStyle = '#f8fbff';
-  g.font = '600 84px "Didot", "Bodoni 72", "Georgia", serif';
-  const titleText = (cur.viewTab === 'both' && cur.word2)
-    ? `${cur.word1.split('').join(' ')}   ✦   ${cur.word2.split('').join(' ')}`
-    : activeWord.split('').join('   ');
-  g.fillText(titleText, W * 0.5, titleY);
-  g.restore();
+  // 4. Editorial title lockup anchored cleanly inside the bottom inner border
+  const innerBot = H - padIn;
+  const dedOff = dedication ? 30 : 0;
+  const dedY = innerBot - 22;
+  const coordsY = innerBot - 28 - dedOff;
+  const vantageY = innerBot - 64 - dedOff;
+  const ruleY = innerBot - 108 - dedOff;
+  const titleY = innerBot - 148 - dedOff;
+
+  if (!hideTitle) {
+    g.save();
+    g.shadowColor = 'rgba(130, 198, 255, 0.35)';
+    g.shadowBlur = 24;
+    g.fillStyle = '#f8fbff';
+    let titleText;
+    let titlePx = isPostcard ? 76 : 84;
+    if (customTitle !== null) {
+      titleText = customTitle;
+      const maxTitleW = W - padIn * 2 - 140;
+      if ('letterSpacing' in g) g.letterSpacing = customTitle.length <= 14 ? '5px' : '2px';
+      g.font = `600 ${titlePx}px "Didot", "Bodoni 72", "Georgia", serif`;
+      while (titlePx > 32 && g.measureText(titleText).width > maxTitleW) {
+        titlePx -= 2;
+        g.font = `600 ${titlePx}px "Didot", "Bodoni 72", "Georgia", serif`;
+      }
+    } else {
+      g.font = `600 ${titlePx}px "Didot", "Bodoni 72", "Georgia", serif`;
+      titleText = (cur.viewTab === 'both' && cur.word2)
+        ? `${Array.from(cur.word1).join(' ')}   ✦   ${Array.from(cur.word2).join(' ')}`
+        : Array.from(activeWord).join('   ');
+    }
+    g.fillText(titleText, W * 0.5, titleY);
+    g.restore();
+  }
 
   // Delicate gold rule with centered 4-point star emblem
-  const ruleY = H - 210;
   const ruleHalf = 290;
   const ruleGradL = g.createLinearGradient(W * 0.5 - ruleHalf, ruleY, W * 0.5 - 24, ruleY);
   ruleGradL.addColorStop(0, 'rgba(246, 196, 83, 0)');
@@ -1245,15 +1342,15 @@ function renderPosterCanvas() {
 
   // Star vantage & distance
   g.fillStyle = '#c8dffb';
-  g.font = '500 25px "Avenir Next", "Helvetica Neue", -apple-system, sans-serif';
+  g.font = `500 ${isPostcard ? 23 : 25}px "Avenir Next", "Helvetica Neue", -apple-system, sans-serif`;
   const vantageText = cur.distLy < 1
     ? 'THE NIGHT SKY FROM EARTH (SOL)'
     : `AS SEEN FROM ${cur.starName.toUpperCase()}  ·  ${Math.round(cur.distLy).toLocaleString()} LIGHT-YEARS FROM EARTH`;
-  g.fillText(vantageText, W * 0.5, H - 160);
+  g.fillText(vantageText, W * 0.5, vantageY);
 
   // Coordinates & scale line
   g.fillStyle = 'rgba(155, 178, 218, 0.85)';
-  g.font = '400 19px "SF Mono", "Menlo", monospace';
+  g.font = '400 18px "SF Mono", "Menlo", monospace';
   const raH = Math.floor(ra);
   const raM = Math.floor((ra - raH) * 60);
   const decSign = dec >= 0 ? '+' : '−';
@@ -1261,17 +1358,37 @@ function renderPosterCanvas() {
   const decD = Math.floor(decAbs);
   const decM = Math.floor((decAbs - decD) * 60);
   const coordsLine = `RA ${String(raH).padStart(2, '0')}h ${String(raM).padStart(2, '0')}m   ·   DEC ${decSign}${String(decD).padStart(2, '0')}° ${String(decM).padStart(2, '0')}′   ·   SPAN ${wordSpanDeg.toFixed(1)}°   ·   MAG ${cur.magRange || '—'}`;
-  g.fillText(coordsLine, W * 0.5, H - 122);
+  g.fillText(coordsLine, W * 0.5, coordsY);
 
   // Optional custom dedication in warm champagne italic serif
   if (dedication) {
     g.fillStyle = 'rgba(246, 216, 148, 0.92)';
-    g.font = 'italic 400 24px "Georgia", "Times New Roman", serif';
-    g.fillText(`“${dedication}”`, W * 0.5, H - 86);
+    g.font = 'italic 400 23px "Georgia", "Times New Roman", serif';
+    g.fillText(`“${dedication}”`, W * 0.5, dedY);
   }
   g.restore();
 
-  return { canvas: c, activeWord };
+  return { canvas: c, activeWord, titleLabel: customTitle === null ? activeWord : customTitle, width: W, height: H };
+}
+
+function refreshPosterPreviewIfOpen() {
+  if ($('posterModal').classList.contains('open')) {
+    const out = renderPosterCanvas();
+    if (out) $('posterPreviewImg').src = out.canvas.toDataURL('image/png');
+  }
+}
+
+function setPosterRatio(ratio, skipUrlSync = false) {
+  state.posterRatio = ratio === '3:2' ? '3:2' : '4:3';
+  document.querySelectorAll('.ratio-toggle button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.ratio === state.posterRatio);
+  });
+  const isPostcard = state.posterRatio === '3:2';
+  $('posterModalTitle').textContent = isPostcard
+    ? 'Observatory Star-Chart Postcard (2400 × 1600 · 3:2)'
+    : 'Observatory Star-Chart Poster (2400 × 1800 · 4:3)';
+  refreshPosterPreviewIfOpen();
+  if (!skipUrlSync) syncUrlState();
 }
 
 function exportPosterPng() {
@@ -1279,74 +1396,194 @@ function exportPosterPng() {
   if (!out) return;
   const cur = state.current;
   const a = document.createElement('a');
-  const safeWord = out.activeWord.replace(/♥/g, '-heart-').replace(/[^a-z0-9-]+/gi, '_').replace(/^-|-$/g, '').toLowerCase();
-  a.download = `star-chart-${safeWord}-${cur.starName.replace(/[^a-z0-9]+/gi, '_')}.png`;
+  const safeWord = out.titleLabel.replace(/♥/g, '-heart-').replace(/🤘/g, '-horns-').replace(/[^a-z0-9-]+/gi, '_').replace(/^[_-]+|[_-]+$/g, '').toLowerCase();
+  const suffix = state.posterRatio === '3:2' ? '-3x2' : '';
+  const starSlug = cur.starName.replace(/[^a-z0-9]+/gi, '_');
+  a.download = safeWord ? `star-chart-${safeWord}-${starSlug}${suffix}.png` : `star-chart-${starSlug}${suffix}.png`;
   a.href = out.canvas.toDataURL('image/png');
   a.click();
-  toast('Exported 2400×1800 observatory poster PNG!');
+  toast(`Exported ${out.width}×${out.height} (${state.posterRatio}) star-chart PNG!`);
 }
 
 function openPosterPreview() {
   const out = renderPosterCanvas();
   if (!out) return;
+  setPosterRatio(state.posterRatio, true);
   $('posterPreviewImg').src = out.canvas.toDataURL('image/png');
   $('posterModal').classList.add('open');
 }
 
-function copyPermalink() {
+function buildPermalinkParams() {
   const cur = state.current;
-  if (!cur) return;
-  const activeSlot = (cur.viewTab === 'w2' && cur.w2) ? cur.w2 : cur.w1;
-  const [ra, dec] = dirToRadec(activeSlot.dir);
+  if (!cur) return null;
   const params = new URLSearchParams();
   if (cur.id) {
     params.set('preset', cur.id);
   } else {
+    const [ra1, dec1] = dirToRadec(cur.w1.dir);
     params.set('w', cur.word1);
-    params.set('pos', cur.pos.map((v) => v.toFixed(2)).join(','));
-    params.set('ra', ra.toFixed(4));
-    params.set('dec', dec.toFixed(4));
-    params.set('roll', activeSlot.roll.toFixed(4));
-    params.set('h', activeSlot.hRad.toFixed(4));
+    params.set('pos', cur.pos.map((v) => v.toFixed(3)).join(','));
+    params.set('ra', ra1.toFixed(4));
+    params.set('dec', dec1.toFixed(4));
+    params.set('roll', cur.w1.roll.toFixed(4));
+    params.set('h', cur.w1.hRad.toFixed(4));
+    if (cur.w1.bestMag != null && cur.w1.worstMag != null) {
+      params.set('mag', `${cur.w1.bestMag.toFixed(2)},${cur.w1.worstMag.toFixed(2)}`);
+    }
+    if (cur.w2 && cur.word2) {
+      const [ra2, dec2] = dirToRadec(cur.w2.dir);
+      params.set('w2', cur.word2);
+      params.set('ra2', ra2.toFixed(4));
+      params.set('dec2', dec2.toFixed(4));
+      params.set('roll2', cur.w2.roll.toFixed(4));
+      params.set('h2', cur.w2.hRad.toFixed(4));
+      if (cur.w2.bestMag != null && cur.w2.worstMag != null) {
+        params.set('mag2', `${cur.w2.bestMag.toFixed(2)},${cur.w2.worstMag.toFixed(2)}`);
+      }
+      if (cur.viewTab && cur.viewTab !== 'w1') params.set('tab', cur.viewTab);
+    }
     params.set('star', cur.starName);
+    if (state.catalogMode === 'deep') params.set('cat', 'deep');
   }
-  params.set('lines', Math.round(state.lineOpacity * 100));
+  const effectiveLines = state.linesEnabled ? Math.round(state.lineOpacity * 100) : 0;
+  params.set('lines', String(effectiveLines));
+  const rawTitle = $('displayTitleInput').value;
+  if (rawTitle.length > 0) params.set('title', rawTitle);
+  const dedication = $('dedicationInput').value.trim();
+  if (dedication) params.set('ded', dedication);
+  if (state.posterRatio === '3:2') params.set('ratio', '3:2');
+  return params;
+}
+
+function syncUrlState() {
+  if (state._restoringHash) return;
+  const params = buildPermalinkParams();
+  if (!params) return;
+  const nextHash = '#' + params.toString();
+  if (location.hash !== nextHash) {
+    history.replaceState(null, '', nextHash);
+  }
+}
+
+function copyPermalink() {
+  const params = buildPermalinkParams();
+  if (!params) return;
   const url = `${location.origin}${location.pathname}#${params.toString()}`;
   navigator.clipboard?.writeText(url).catch(() => {});
   history.replaceState(null, '', '#' + params.toString());
   toast('Shareable star link copied!');
 }
 
-async function loadFromHashIfAny() {
-  if (!location.hash || location.hash.length < 2) return;
-  const p = new URLSearchParams(location.hash.slice(1));
+function applyHashUiParams(p) {
+  let hasLines = false;
   if (p.has('lines')) {
-    state.lineOpacity = Math.max(0, Math.min(1, parseInt(p.get('lines'), 10) / 100));
-    state.linesEnabled = state.lineOpacity > 0.005;
+    hasLines = true;
+    const pct = Math.max(0, Math.min(100, parseInt(p.get('lines'), 10) || 0));
+    state.lineOpacity = pct / 100;
+    state.linesEnabled = pct > 0;
     if (state.linesEnabled) state.lastNonZeroLineOpacity = state.lineOpacity;
     syncLinesUI();
   }
-  if (p.has('preset')) {
-    const found = state.hof.find((h) => h.id === p.get('preset'));
-    if (found) loadHofPreset(found);
-    return;
+  if (p.has('title')) {
+    $('displayTitleInput').value = p.get('title') || '';
   }
-  if (p.has('pos') && p.has('w') && state.workers.length) {
-    const pos = p.get('pos').split(',').map(Number);
-    const ra = parseFloat(p.get('ra') || '0');
-    const dec = parseFloat(p.get('dec') || '0');
-    const roll = parseFloat(p.get('roll') || '0');
-    const hRad = parseFloat(p.get('h') || '0.18');
-    const dir = radecToDir(ra, dec);
-    const hit = {
-      vantageIdx: -1,
-      customName: p.get('star') || 'Shared Star',
-      pos,
-      score: 0,
-      w1: { dir, roll, hRad, score: 0, prec: 0, gap: 0, bestMag: 2.5, worstMag: 4.4, matchedV: 0, totalV: 0 },
-      w2: null,
-    };
-    await displayLiveHit(hit, p.get('w').toUpperCase(), null, 'w1');
+  if (p.has('ded')) {
+    $('dedicationInput').value = p.get('ded') || '';
+  }
+  if (p.has('ratio')) {
+    setPosterRatio(p.get('ratio'), true);
+  }
+  return hasLines;
+}
+
+async function loadFromHashIfAny() {
+  if (!location.hash || location.hash.length < 2) return false;
+  const p = new URLSearchParams(location.hash.slice(1));
+  state._restoringHash = true;
+  try {
+    const hasLines = applyHashUiParams(p);
+    if (p.has('preset')) {
+      const found = state.hof.find((h) => h.id === p.get('preset'));
+      if (found) {
+        loadHofPreset(found, { preserveLines: hasLines, skipUrlSync: true });
+        $('word1Input').value = found.word;
+        $('w1Len').textContent = `${Array.from(found.word).length}/8`;
+        $('word2Input').value = '';
+        return true;
+      }
+      return false;
+    }
+    if (p.has('pos') && p.has('w')) {
+      const w1 = normalizeWord(p.get('w'));
+      const w2 = p.has('w2') ? normalizeWord(p.get('w2')) : '';
+      $('word1Input').value = w1;
+      $('w1Len').textContent = `${Array.from(w1).length}/8`;
+      $('word2Input').value = w2;
+      const wantCat = p.get('cat') === 'deep' ? 'deep' : 'web';
+      if (wantCat !== state.catalogMode && !state.catalogLoading) {
+        $('catalogSelect').value = wantCat;
+        state._hashChecked = false;
+        initCatalogAndWorkers(wantCat);
+        return true;
+      }
+      if (!state.workers.length) return false;
+
+      const pos = p.get('pos').split(',').map(Number);
+      if (pos.length !== 3 || pos.some((v) => !Number.isFinite(v))) return false;
+      const ra = parseFloat(p.get('ra') || '0');
+      const dec = parseFloat(p.get('dec') || '0');
+      const roll = parseFloat(p.get('roll') || '0');
+      const hRad = parseFloat(p.get('h') || '0.18');
+      const [bMag1, wMag1] = (p.get('mag') || '2.4,4.3').split(',').map(Number);
+      const dir = radecToDir(ra, dec);
+
+      let w2Slot = null;
+      if (w2 && p.has('ra2') && p.has('dec2')) {
+        const ra2 = parseFloat(p.get('ra2') || '0');
+        const dec2 = parseFloat(p.get('dec2') || '0');
+        const roll2 = parseFloat(p.get('roll2') || '0');
+        const hRad2 = parseFloat(p.get('h2') || '0.18');
+        const [bMag2, wMag2] = (p.get('mag2') || '2.4,4.3').split(',').map(Number);
+        w2Slot = {
+          dir: radecToDir(ra2, dec2),
+          roll: roll2,
+          hRad: hRad2,
+          score: 0,
+          prec: 0,
+          gap: 0,
+          bestMag: Number.isFinite(bMag2) ? bMag2 : 2.4,
+          worstMag: Number.isFinite(wMag2) ? wMag2 : 4.3,
+          matchedV: 0,
+          totalV: 0,
+        };
+      }
+
+      const hit = {
+        vantageIdx: -1,
+        customName: p.get('star') || 'Shared Star',
+        pos,
+        score: 0,
+        w1: {
+          dir,
+          roll,
+          hRad,
+          score: 0,
+          prec: 0,
+          gap: 0,
+          bestMag: Number.isFinite(bMag1) ? bMag1 : 2.4,
+          worstMag: Number.isFinite(wMag1) ? wMag1 : 4.3,
+          matchedV: 0,
+          totalV: 0,
+        },
+        w2: w2Slot,
+      };
+      const tab = (w2Slot && ['w1', 'w2', 'both'].includes(p.get('tab'))) ? p.get('tab') : 'w1';
+      await displayLiveHit(hit, w1, w2 || null, tab, { skipUrlSync: true });
+      return true;
+    }
+    return false;
+  } finally {
+    state._restoringHash = false;
   }
 }
 
@@ -1437,16 +1674,18 @@ async function boot() {
   $('word1Input').addEventListener('input', () => {
     $('w1Len').textContent = `${$('word1Input').value.length}/8`;
   });
-  $('insertHeartBtn').addEventListener('click', () => {
+  const insertSymbol = (sym) => {
     const inp = $('word1Input');
     const s = inp.selectionStart ?? inp.value.length;
     const e = inp.selectionEnd ?? inp.value.length;
-    if (inp.value.length - (e - s) >= 8) return;
-    inp.value = inp.value.slice(0, s) + '♥' + inp.value.slice(e);
+    if (Array.from(inp.value).length - (e - s) >= 8) return;
+    inp.value = inp.value.slice(0, s) + sym + inp.value.slice(e);
     inp.focus();
-    inp.setSelectionRange(s + 1, s + 1);
-    $('w1Len').textContent = `${inp.value.length}/8`;
-  });
+    inp.setSelectionRange(s + sym.length, s + sym.length);
+    $('w1Len').textContent = `${Array.from(inp.value).length}/8`;
+  };
+  $('insertHeartBtn').addEventListener('click', () => insertSymbol('♥'));
+  $('insertHornsBtn').addEventListener('click', () => insertSymbol('🤘'));
   const onEnterSearch = (e) => {
     if (e.key === 'Enter' && !$('searchBtn').disabled) startSearch();
   };
@@ -1463,6 +1702,7 @@ async function boot() {
     }
     syncLinesUI();
     redraw();
+    syncUrlState();
   });
 
   $('lineOpacity').addEventListener('input', (e) => {
@@ -1472,6 +1712,18 @@ async function boot() {
     if (state.linesEnabled) state.lastNonZeroLineOpacity = v;
     syncLinesUI();
     redraw();
+    syncUrlState();
+  });
+
+  $('displayTitleInput').addEventListener('input', () => {
+    updateHeaderUI();
+    refreshPosterPreviewIfOpen();
+    syncUrlState();
+  });
+
+  $('dedicationInput').addEventListener('input', () => {
+    refreshPosterPreviewIfOpen();
+    syncUrlState();
   });
 
   $('skyMagSlider').addEventListener('input', (e) => {
@@ -1483,10 +1735,15 @@ async function boot() {
   $('resetViewBtn').addEventListener('click', focusCameraOnActiveSlot);
   $('searchBtn').addEventListener('click', startSearch);
   $('stopBtn').addEventListener('click', stopSearch);
+  $('closeResultsBtn').addEventListener('click', () => setResultsPanelOpen(false));
+  $('reopenResultsBtn').addEventListener('click', () => setResultsPanelOpen(true));
   $('fly3dBtn').addEventListener('click', runFly3DOnCurrent);
   $('previewPosterBtn').addEventListener('click', openPosterPreview);
   $('posterBtn').addEventListener('click', exportPosterPng);
   $('modalDownloadBtn').addEventListener('click', exportPosterPng);
+  document.querySelectorAll('.ratio-toggle button').forEach((btn) => {
+    btn.addEventListener('click', () => setPosterRatio(btn.dataset.ratio));
+  });
   $('closePosterModal').addEventListener('click', () => $('posterModal').classList.remove('open'));
   $('posterModal').addEventListener('click', (e) => {
     if (e.target === $('posterModal')) $('posterModal').classList.remove('open');
@@ -1515,6 +1772,7 @@ async function boot() {
       const tab = btn.dataset.tab;
       state.current.viewTab = tab;
       focusCameraOnActiveSlot(true);
+      syncUrlState();
     });
   });
 
@@ -1523,16 +1781,25 @@ async function boot() {
     if (!state.current || !state.current.w2 || !tab) return;
     state.current.viewTab = tab;
     focusCameraOnActiveSlot(true);
+    syncUrlState();
   });
 
   $('skyRadar').addEventListener('click', () => {
     if (!state.current || !state.current.w2) return;
     state.current.viewTab = state.current.viewTab === 'w1' ? 'w2' : 'w1';
     focusCameraOnActiveSlot(true);
+    syncUrlState();
+  });
+
+  window.addEventListener('hashchange', () => {
+    loadFromHashIfAny();
   });
 
   setupCanvasInteraction();
   window.addEventListener('resize', redraw);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => redraw()).observe($('canvasWrap'));
+  }
 
   $('catalogSelect').addEventListener('change', (e) => {
     const mode = e.target.value;
@@ -1547,7 +1814,7 @@ async function boot() {
   });
 
   // 1. Load Instant Hall of Fame first (0ms wait, zero CPU fan!, bypass browser cache)
-  const hofRes = await fetch('hall_of_fame.json?v=4', { cache: 'no-store' });
+  const hofRes = await fetch('hall_of_fame.json?v=5', { cache: 'no-store' });
   state.hof = await hofRes.json();
   // Enable Search button right away so hidden hot-searches (like LAIA) work even before WASM finishes booting!
   $('searchBtn').disabled = false;
@@ -1568,10 +1835,53 @@ async function boot() {
     btn.onclick = () => loadHofPreset(p);
     hofList.appendChild(btn);
   }
-  if (visibleHof.length) loadHofPreset(visibleHof[0]);
+  const hashParams = (location.hash && location.hash.length > 1)
+    ? new URLSearchParams(location.hash.slice(1))
+    : null;
+  let initialCatalog = 'web';
+  if (hashParams && hashParams.get('cat') === 'deep') {
+    initialCatalog = 'deep';
+    $('catalogSelect').value = 'deep';
+  }
 
-  // 2. Load compact 3.9MB binary star catalog & WASM worker in background
-  initCatalogAndWorkers();
+  let loadedFromHash = false;
+  if (hashParams && hashParams.has('preset')) {
+    loadedFromHash = await loadFromHashIfAny();
+  } else if (hashParams && hashParams.has('pos') && hashParams.has('w')) {
+    // Pre-fill inputs immediately; full sky restores as soon as WASM worker finishes indexing
+    applyHashUiParams(hashParams);
+    const w1 = normalizeWord(hashParams.get('w'));
+    const w2 = hashParams.has('w2') ? normalizeWord(hashParams.get('w2')) : '';
+    $('word1Input').value = w1;
+    $('w1Len').textContent = `${Array.from(w1).length}/8`;
+    $('word2Input').value = w2;
+    const initOverride = getDisplayTitleOverride();
+    const initLabel = initOverride === null ? w1 : initOverride;
+    $('viewTitle').textContent = initLabel ? `${initLabel} — Restoring shared star…` : 'Restoring shared star…';
+    loadedFromHash = true;
+  }
+
+  if (!loadedFromHash && visibleHof.length) {
+    const cycleIds = ['42-gaia', 'wtf-gaia-2675', 'lol-gaia'];
+    const cyclePool = cycleIds.map((id) => visibleHof.find((p) => p.id === id)).filter(Boolean);
+    let initial = visibleHof[0];
+    if (cyclePool.length) {
+      let idx = 0;
+      try {
+        idx = parseInt(localStorage.getItem('fcuk_landing_idx') || '0', 10) || 0;
+        localStorage.setItem('fcuk_landing_idx', String((idx + 1) % cyclePool.length));
+      } catch (_) {
+        idx = Math.floor(Math.random() * cyclePool.length);
+      }
+      initial = cyclePool[idx % cyclePool.length];
+    }
+    loadHofPreset(initial, { skipUrlSync: true });
+    $('word1Input').value = initial.word;
+    $('w1Len').textContent = `${Array.from(initial.word).length}/8`;
+  }
+
+  // 2. Load binary star catalog & WASM worker in background
+  initCatalogAndWorkers(initialCatalog);
 }
 
 boot();

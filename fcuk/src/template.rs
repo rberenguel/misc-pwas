@@ -2,7 +2,7 @@ use std::f32::consts::PI;
 
 use crate::catalog::{Basis, Catalog, SkyStar, Vec3};
 use crate::fft::{C32, FftPlan};
-use crate::font::{LetterLayout, WordLayout};
+use crate::font::{GlyphVariant, LetterLayout, WordLayout};
 
 /// Grid resolution for coarse matched-filter FFT on each overlapping cubemap face.
 pub const GRID_N: usize = 64;
@@ -244,11 +244,11 @@ fn eye_flux(app_mag: f32, ref_mag: f32) -> f32 {
     10.0_f32.powf(-0.30 * (app_mag - ref_mag)).clamp(0.015, 4.5)
 }
 
-/// Evaluate a single letter at a given `LetterFlex` against `active` stars (<= m_cut) and full `local` list.
-/// Returns `(letter_score, coverage, matched_count, l_best_mag, l_worst_mag, kp_star)`.
+/// Evaluate a single glyph variant at a given `LetterFlex`.
 #[allow(clippy::too_many_arguments)]
-fn eval_single_letter(
+fn eval_glyph_variant(
     letter: &LetterLayout,
+    variant: &GlyphVariant,
     flex: LetterFlex,
     active: &[(f32, f32, f32, usize)],
     local: &[(f32, f32, f32, usize)],
@@ -259,7 +259,7 @@ fn eval_single_letter(
 ) -> (f32, f32, usize, f32, f32, Vec<Option<usize>>) {
     let cx = 0.5 * (letter.x_min + letter.x_max);
     let cy = 0.5 * (letter.y_min + letter.y_max);
-    let n_kp = letter.keypoints.len();
+    let n_kp = variant.keypoints.len();
     let max_kp_dist = (sigma * 2.8).max(0.24);
     let max_kp_dist2 = max_kp_dist * max_kp_dist;
     let inv_2sig2 = 1.0 / (2.0 * sigma * sigma);
@@ -267,7 +267,7 @@ fn eval_single_letter(
     let clutter_thresh = on_stroke_thresh + 0.03;
 
     let mut pairs: Vec<(f32, usize, usize)> = Vec::with_capacity(n_kp * 4);
-    for (ki, kp) in letter.keypoints.iter().enumerate() {
+    for (ki, kp) in variant.keypoints.iter().enumerate() {
         let (kx, ky) = flex.apply(kp.x, kp.y, cx, cy);
         for (si, &(lx, ly, mag, _)) in active.iter().enumerate() {
             if used_in_word[si] {
@@ -330,10 +330,10 @@ fn eval_single_letter(
     };
     let mut gabriel_edges = 0usize;
     let mut gabriel_clean = 0.0_f32;
-    for stroke in &letter.strokes {
+    for stroke in &variant.strokes {
         for pair in stroke.windows(2) {
             let find_kp = |vx: f32, vy: f32| -> Option<usize> {
-                letter
+                variant
                     .keypoints
                     .iter()
                     .enumerate()
@@ -400,7 +400,7 @@ fn eval_single_letter(
             && uy <= letter.y_max + 0.18
         {
             let mut d2_min = f32::MAX;
-            for seg in &letter.segments {
+            for seg in &variant.segments {
                 let d2 = seg.dist_sq(ux, uy);
                 if d2 < d2_min {
                     d2_min = d2;
@@ -418,6 +418,18 @@ fn eval_single_letter(
     }
 
     let l_prec = l_on_flux / (l_on_flux + 2.4 * l_off_flux + 0.04);
+    // Clean-contour mercy rule: if a letter (e.g. I, T, D, P) misses 1 secondary contour star
+    // in a spotless void (no clutter polluting its contour), soften its completeness penalty!
+    let completeness = if matched_count + 1 == n_kp
+        && n_kp >= 3
+        && l_off_count <= 1
+        && l_prec >= 0.72
+        && gabriel_factor >= 0.85
+    {
+        ((matched_count as f32) / (n_kp as f32)).powf(1.35)
+    } else {
+        completeness
+    };
     let l_crowd_pen = if l_off_count > 3 {
         (3.0 / (l_off_count as f32)).powf(0.95)
     } else {
@@ -453,6 +465,51 @@ fn eval_single_letter(
         if matched_count > 0 { l_worst_mag } else { 9.9 },
         kp_star,
     )
+}
+
+/// Evaluate all visual allograph variants of `letter` and return the highest-scoring one
+/// along with its `variant_idx`.
+#[allow(clippy::too_many_arguments)]
+fn eval_single_letter(
+    letter: &LetterLayout,
+    flex: LetterFlex,
+    active: &[(f32, f32, f32, usize)],
+    local: &[(f32, f32, f32, usize)],
+    used_in_word: &[bool],
+    m_cut: f32,
+    ref_mag: f32,
+    sigma: f32,
+) -> (f32, f32, usize, f32, f32, Vec<Option<usize>>, usize) {
+    let mut best = eval_glyph_variant(
+        letter,
+        &letter.variants[0],
+        flex,
+        active,
+        local,
+        used_in_word,
+        m_cut,
+        ref_mag,
+        sigma,
+    );
+    let mut best_vi = 0usize;
+    for (vi, var) in letter.variants.iter().enumerate().skip(1) {
+        let cand = eval_glyph_variant(
+            letter,
+            var,
+            flex,
+            active,
+            local,
+            used_in_word,
+            m_cut,
+            ref_mag,
+            sigma,
+        );
+        if cand.0 > best.0 {
+            best = cand;
+            best_vi = vi;
+        }
+    }
+    (best.0, best.1, best.2, best.3, best.4, best.5, best_vi)
 }
 
 /// Strict Cassiopeia-Criterion scorer with optional per-letter handwriting flex.
@@ -612,9 +669,11 @@ fn eval_at_cutoff(
     let mut total_vertices = 0usize;
     let mut all_complete = true;
 
+    let mut chosen_variants: Vec<usize> = Vec::with_capacity(layout.letters.len());
+
     for (li, letter) in layout.letters.iter().enumerate() {
         let flex = flexes[li];
-        let (l_score, cov, matched_count, l_best, l_worst, kp_star) = eval_single_letter(
+        let (l_score, cov, matched_count, l_best, l_worst, kp_star, vi) = eval_single_letter(
             letter,
             flex,
             active,
@@ -624,8 +683,10 @@ fn eval_at_cutoff(
             ref_mag,
             sigma,
         );
+        chosen_variants.push(vi);
+        let variant = &letter.variants[vi];
 
-        let n_kp = letter.keypoints.len();
+        let n_kp = variant.keypoints.len();
         total_vertices += n_kp;
         matched_vertices += matched_count;
         if matched_count < n_kp {
@@ -652,7 +713,7 @@ fn eval_at_cutoff(
         sum_letter += l_score;
 
         let lines = if compute_lines {
-            snap_letter_lines_strict(letter, active, &kp_star)
+            snap_letter_lines_strict(variant, active, &kp_star)
         } else {
             Vec::new()
         };
@@ -662,7 +723,7 @@ fn eval_at_cutoff(
             score: l_score,
             coverage: cov,
             distinct_stars: matched_count,
-            needed_stars: letter.keypoints.len(),
+            needed_stars: variant.keypoints.len(),
             worst_mag: l_worst,
             best_mag: l_best,
             flex,
@@ -692,7 +753,7 @@ fn eval_at_cutoff(
             let cx = 0.5 * (letter.x_min + letter.x_max);
             let cy = 0.5 * (letter.y_min + letter.y_max);
             let (ux, uy) = flexes[li].invert(lx, ly, cx, cy);
-            for seg in &letter.segments {
+            for seg in &letter.variants[chosen_variants[li]].segments {
                 let d2 = seg.dist_sq(ux, uy);
                 if d2 < d_min {
                     d_min = d2;
@@ -752,22 +813,27 @@ fn eval_at_cutoff(
     let letter_blend = 0.55 * min_letter + 0.45 * geo_mean;
 
     // Strict vertex completeness bonus/gate:
-    // Any 100%-complete constellation (e.g. 18/18 vertices for FUCK!) gets full credit;
-    // missing even 1 vertex on F or K gets hit heavily (and 2+ missing vertices is crushed)!
-    let missing = total_vertices.saturating_sub(matched_vertices);
-    let complete_mult = match missing {
-        0 => 1.0,
-        1 => 0.35,
-        2 => 0.12,
-        _ => 0.03,
-    };
-
     // Explicit brightness-gap bonus: reward positive gap between our dimmest constellation star
     // and the brightest off-stroke clutter star inside the core word box!
     let bg_gap = if brightest_off_mag < 90.0 {
         brightest_off_mag - word_worst_mag
     } else {
         1.5
+    };
+    // Any 100%-complete constellation gets full credit; if missing 1 secondary vertex in a
+    // spotless dark sky (bg_gap >= +0.35 and almost zero clutter), apply a gentler penalty!
+    let missing = total_vertices.saturating_sub(matched_vertices);
+    let complete_mult = match missing {
+        0 => 1.0,
+        1 => {
+            if bg_gap >= 0.35 && off_star_count <= layout.letters.len() + 1 {
+                0.68
+            } else {
+                0.35
+            }
+        }
+        2 => 0.12,
+        _ => 0.03,
     };
     // Maps bg_gap: -1.0 -> 0.55, 0.0 -> 1.0, +0.8 -> 1.45 (Cassiopeia-style pop!)
     let gap_bonus = (1.0 + 0.55 * bg_gap.clamp(-0.9, 1.2)).clamp(0.45, 1.65);
@@ -827,17 +893,17 @@ fn empty_score(center_dir: Vec3, roll: f32, letter_height_rad: f32) -> DetailedS
 /// anchors on the matched keypoints AND cleanly threads through any bright on-stroke star
 /// sitting between two consecutive keypoints (just like real star-chart constellations!).
 fn snap_letter_lines_strict(
-    letter: &LetterLayout,
+    variant: &GlyphVariant,
     active: &[(f32, f32, f32, usize)],
     kp_star: &[Option<usize>],
 ) -> Vec<Vec<usize>> {
     let mut polylines = Vec::new();
-    for stroke in &letter.strokes {
+    for stroke in &variant.strokes {
         let mut pts: Vec<usize> = Vec::new();
         // Resolve each stroke vertex to its matched active star index
         let mut v_stars: Vec<Option<usize>> = Vec::with_capacity(stroke.len());
         for &(vx, vy) in stroke {
-            let si = letter
+            let si = variant
                 .keypoints
                 .iter()
                 .enumerate()

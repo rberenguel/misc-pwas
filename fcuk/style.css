@@ -54,6 +54,9 @@ html, body {
   height: 100vh;
   overflow: hidden;
 }
+.app-shell.has-results {
+  grid-template-columns: 350px 320px 1fr;
+}
 
 /* Sidebar */
 .sidebar {
@@ -422,12 +425,106 @@ button.danger {
   justify-content: space-between;
   gap: 6px;
 }
+/* Dedicated Search Results Column */
+.results-panel {
+  display: none;
+  flex-direction: column;
+  background: #091020;
+  border-right: 1px solid var(--border);
+  height: 100vh;
+  overflow: hidden;
+  min-width: 0;
+}
+.app-shell.has-results .results-panel {
+  display: flex;
+}
+.results-head {
+  padding: 16px 14px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(11, 18, 36, 0.94);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.results-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.results-heading {
+  margin: 0;
+  font-size: 0.84rem;
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.results-count {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(94, 194, 255, 0.16);
+  border: 1px solid rgba(94, 194, 255, 0.4);
+  color: var(--accent);
+  letter-spacing: 0.03em;
+}
+.results-sub {
+  margin-top: 3px;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.icon-close-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  flex-shrink: 0;
+}
+.icon-close-btn:hover {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(94, 194, 255, 0.14);
+}
+.results-actions {
+  display: flex;
+  gap: 8px;
+}
+.results-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 12px 20px;
+}
 .live-hits {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  max-height: 170px;
-  overflow-y: auto;
+  gap: 8px;
+}
+.live-hits .hof-btn {
+  padding: 10px 11px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.live-hits .hof-btn.active {
+  border-color: var(--accent);
+  background: rgba(94, 194, 255, 0.16);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.live-hits .hof-meta {
+  margin-top: 4px;
+  line-height: 1.4;
 }
 
 /* Main Viewport */
@@ -557,6 +654,36 @@ button.danger {
   font-variant-numeric: tabular-nums;
   min-width: 32px;
   text-align: right;
+}
+
+/* Poster Aspect Ratio Toggle */
+.ratio-toggle {
+  display: inline-flex;
+  background: #070c1a;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  gap: 2px;
+}
+.ratio-toggle button {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 0.67rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ratio-toggle button:hover {
+  color: #fff;
+}
+.ratio-toggle button.active {
+  background: rgba(94, 194, 255, 0.22);
+  color: #e0f2fe;
 }
 
 /* Poster Preview Modal */
@@ -732,7 +859,7 @@ canvas#sky {
   position: absolute;
   left: 14px;
   bottom: 14px;
-  max-width: 560px;
+  max-width: min(560px, calc(100% - 340px));
   background: rgba(7, 11, 24, 0.84);
   backdrop-filter: blur(8px);
   border: 1px solid rgba(94, 194, 255, 0.22);
@@ -742,6 +869,10 @@ canvas#sky {
   line-height: 1.45;
   color: #cfdcf5;
   pointer-events: none;
+}
+.app-shell.has-results .blurb-bar {
+  bottom: 46px;
+  max-width: min(560px, calc(100% - 28px));
 }
 
 .controls-legend {
@@ -787,19 +918,27 @@ canvas#sky {
   z-index: 50;
 }
 
-@media (max-width: 900px) {
-  .app-shell {
+@media (max-width: 1060px) {
+  .app-shell,
+  .app-shell.has-results {
     grid-template-columns: 1fr;
-    grid-template-rows: 52vh 1fr;
+    grid-template-rows: auto;
     height: auto;
     min-height: 100vh;
     overflow: auto;
   }
   .sidebar {
-    order: 2;
+    order: 3;
     border-right: none;
     border-top: 1px solid var(--border);
     overflow: visible;
+  }
+  .results-panel {
+    order: 2;
+    height: auto;
+    max-height: 46vh;
+    border-right: none;
+    border-top: 1px solid var(--border);
   }
   .viewport {
     order: 1;

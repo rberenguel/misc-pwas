@@ -93,8 +93,8 @@ def extract_patch_stars(stars, names, pos, ra_h, dec_deg, fov_deg, mag_limit=6.3
     fx = math.cos(dec_r) * math.cos(ra_r)
     fy = math.cos(dec_r) * math.sin(ra_r)
     fz = math.sin(dec_r)
-    # Include generous 1.4x half-FOV cone so user can pan & zoom smoothly!
-    cos_min = math.cos(math.radians(min(78.0, fov_deg * 1.15)))
+    # Include generous cone so user can pan & zoom smoothly (even on compact 1-glyph presets)!
+    cos_min = math.cos(math.radians(min(78.0, max(28.0, fov_deg * 1.25))))
 
     out = []
     sol_entry = None
@@ -273,23 +273,43 @@ def build_hall_of_fame():
         },
         {
             "id": "42-gaia",
-            "title": "42 — Near Gaia 00677376",
-            "badge": "9/9v · prec 64% · mag 1.3–2.5 · GAP +0.7",
+            "title": "42 — Near Gaia 35170304",
+            "badge": "11/11v · open 4 + curved 2 · mag 1.2–2.6 · GAP +1.5",
             "blurb": (
-                "Zero-line blazing Hitchhiker's Guide 42: 9/9 bright mag 1.3–2.5 beacons spanning just 16° "
-                "(smaller than Orion!) with zero clutter (GAP +0.7, prec 64%)."
+                "Multi-variant Hitchhiker's Guide 42 (451 ly from Earth): blazing open-top 4 and 6-star curved 2 "
+                "shining at mag 1.2–2.6 in a pitch-black 22° sky (GAP +1.5 — readable even with Lines OFF!)."
             ),
             "word": "42",
-            "star_name": "NEAR Gaia 00677376 (+16.4pc)",
+            "star_name": "Near Gaia 35170304 (+11.6 pc)",
             "spectral": "Gaia DR3 3D parallax vantage",
-            "pos": [-84.4123, -154.3167, -68.6150],
-            "ra_h": 4.82396,
-            "dec_deg": -2.30027,
-            "roll": 5.40599,
-            "h_rad": 0.18112,
-            "fov_deg": 16.2,
-            "default_line_opacity": 0.0,
-            "mag_range": "1.3–2.5",
+            "pos": [-77.8418, -97.6584, -59.5193],
+            "ra_h": 6.34757,
+            "dec_deg": -27.77959,
+            "roll": 5.31099,
+            "h_rad": 0.24750,
+            "fov_deg": 22.1,
+            "default_line_opacity": 0.22,
+            "mag_range": "1.2–2.6",
+        },
+        {
+            "id": "horns-gaia-2226",
+            "title": "🤘 — Near Gaia 22263040",
+            "badge": "7/7v · prec 86% · mag 1.5–2.7 · GAP +1.5",
+            "blurb": (
+                "Cosmic metal horns (783 ly from Earth): 7 blazing mag 1.5–2.7 beacons spanning just 10.3° "
+                "with 86% precision and zero clutter (GAP +1.5). \\m/"
+            ),
+            "word": "🤘",
+            "star_name": "Near Gaia 22263040 (+33.8 pc)",
+            "spectral": "Gaia DR3 3D parallax vantage",
+            "pos": [-157.0258, 38.0478, -177.5404],
+            "ra_h": 6.91138,
+            "dec_deg": -71.00140,
+            "roll": 2.69799,
+            "h_rad": 0.25000,
+            "fov_deg": 10.3,
+            "default_line_opacity": 0.24,
+            "mag_range": "1.5–2.7",
         },
         {
             "id": "lol-gaia",
@@ -310,6 +330,26 @@ def build_hall_of_fame():
             "fov_deg": 33.2,
             "default_line_opacity": 0.22,
             "mag_range": "1.7–3.1",
+        },
+        {
+            "id": "love-gaia-8817",
+            "title": "LOVE — Near Gaia 88170880",
+            "badge": "18/19v · prec 49% · mag 2.6–4.2 · GAP +0.6",
+            "blurb": (
+                "Found by a calibrated 1M Gaia DR3 search (942 ly from Earth): "
+                "all four letters L, O, V, E sit cleanly in a spotless 31° dark sky with zero clutter inside the word (GAP +0.6)."
+            ),
+            "word": "LOVE",
+            "star_name": "Near Gaia 88170880 (+2.8 pc)",
+            "spectral": "Gaia DR3 3D parallax vantage",
+            "pos": [130.0488, -233.0183, 110.6622],
+            "ra_h": 17.91493,
+            "dec_deg": 79.92036,
+            "roll": 1.08220,
+            "h_rad": 0.15648,
+            "fov_deg": 30.8,
+            "default_line_opacity": 0.30,
+            "mag_range": "2.6–4.2",
         },
         {
             "id": "laia-gaia-1647",
@@ -333,25 +373,46 @@ def build_hall_of_fame():
             "mag_range": "2.2–3.8",
         },
         {
-            "id": "laia-gaia-0846",
+            "id": "laia-gaia-3552",
             "hidden": True,
-            "title": "LAIA — Near Gaia 08463232",
-            "badge": "17/17v · prec 49% · mag 1.6–3.6",
+            "title": "LAIA — Near Gaia 35525376 (Compact 26°)",
+            "badge": "17/17v · prec 49% · mag 1.7–3.7 · GAP +0.6 · 25.8° span",
             "blurb": (
-                "Deep 200,000-star / 1M Gaia DR3 discovery (569 ly from Earth): "
-                "bright 17/17v LAIA at mag 1.6–3.6."
+                "Compact Big-Dipper-sized (25.8°) 1M Gaia DR3 discovery (863 ly from Earth): "
+                "all 17/17 stars of LAIA shine at mag 1.7–3.7 (GAP +0.6) beneath a bright ruby-orange giant."
             ),
             "word": "LAIA",
-            "star_name": "Near Gaia 08463232 (+34.3 pc)",
+            "star_name": "Near Gaia 35525376 (+5.8 pc)",
             "spectral": "Gaia DR3 3D parallax vantage",
-            "pos": [-121.1100, 68.1195, -105.6890],
-            "ra_h": 19.91668,
-            "dec_deg": 4.21937,
-            "roll": 0.27500,
-            "h_rad": 0.22014,
-            "fov_deg": 38.1,
+            "pos": [-116.2857, -232.2405, -49.8603],
+            "ra_h": 4.60857,
+            "dec_deg": -11.65654,
+            "roll": 3.96379,
+            "h_rad": 0.14920,
+            "fov_deg": 25.8,
             "default_line_opacity": 0.28,
-            "mag_range": "1.6–3.6",
+            "mag_range": "1.7–3.7",
+        },
+        {
+            "id": "laia-gaia-3085",
+            "hidden": True,
+            "title": "LAIA — Near Gaia 30854016 (Crispest Letters)",
+            "badge": "17/17v · score 0.035 · prec 54% · mag 2.4–3.7 · Δ1.3",
+            "blurb": (
+                "Allograph-era 1M Gaia DR3 discovery (1,069 ly from Earth): highest-scoring balanced geometry yet "
+                "(all 17/17 stars of L, A, I, A crisp at uniform mag 2.4–3.7, tight Δ1.3 mag spread)."
+            ),
+            "word": "LAIA",
+            "star_name": "Near Gaia 30854016 (+29.7 pc)",
+            "spectral": "Gaia DR3 3D parallax vantage",
+            "pos": [-8.2305, 327.1452, -18.7104],
+            "ra_h": 3.27951,
+            "dec_deg": -10.48875,
+            "roll": 2.65299,
+            "h_rad": 0.25000,
+            "fov_deg": 43.3,
+            "default_line_opacity": 0.26,
+            "mag_range": "2.4–3.7",
         },
     ])
 

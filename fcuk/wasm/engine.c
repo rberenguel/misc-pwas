@@ -22,8 +22,9 @@
 #define GRID_NN (GRID_N * GRID_N)
 #define FACE_HALF_EXTENT 1.40f
 #define MAX_LETTERS 12
-#define MAX_SEGS 96
-#define MAX_KPS 96
+#define MAX_VARS 4
+#define MAX_SEGS 384
+#define MAX_KPS 384
 #define MAX_TEMPLATES 48
 #define MAX_SCALES 4
 #define MAX_VISIBLE 8192
@@ -380,8 +381,8 @@ static int visible_from_pos(Vec3 pos, float cutoff, SkyStar* out, int max_out) {
 
 /* ======================== WORD LAYOUT & TEMPLATE BANK (2 SLOTS!) ======================== */
 
-typedef struct { float x0, y0, x1, y1; int letter_idx; } Seg;
-typedef struct { float x, y; int letter_idx; } Kp;
+typedef struct { float x0, y0, x1, y1; int letter_idx; int var_idx; } Seg;
+typedef struct { float x, y; int letter_idx; int var_idx; } Kp;
 
 typedef struct {
     int active;
@@ -389,12 +390,14 @@ typedef struct {
     int n_letters;
     int n_segs;
     int n_kps;
+    int primary_kps;
     Seg segs[MAX_SEGS];
     Kp kps[MAX_KPS];
-    int letter_kp_start[MAX_LETTERS];
-    int letter_kp_count[MAX_LETTERS];
-    int letter_seg_start[MAX_LETTERS];
-    int letter_seg_count[MAX_LETTERS];
+    int letter_n_vars[MAX_LETTERS];
+    int var_kp_start[MAX_LETTERS][MAX_VARS];
+    int var_kp_count[MAX_LETTERS][MAX_VARS];
+    int var_seg_start[MAX_LETTERS][MAX_VARS];
+    int var_seg_count[MAX_LETTERS][MAX_VARS];
     float lx_min[MAX_LETTERS], lx_max[MAX_LETTERS], ly_min[MAX_LETTERS], ly_max[MAX_LETTERS];
 
     int n_scales;
@@ -422,7 +425,12 @@ static inline float seg_dist_sq(const Seg* s, float px, float py) {
 
 static float min_dist_word(const WordSlot* w, float x, float y) {
     float best = 1e30f;
+    /* Keep Stage 1 FFT razor-sharp on multi-letter words by anchoring to primary strokes
+       (all allographs are still evaluated at full precision in Stage 2!); on 1-2 char words
+       like "42", blend alt topologies into Stage 1 as well. */
+    int primary_only = (w->n_letters >= 3);
     for (int i = 0; i < w->n_segs; i++) {
+        if (primary_only && w->segs[i].var_idx != 0) continue;
         float d2 = seg_dist_sq(&w->segs[i], x, y);
         if (d2 < best) best = d2;
     }
@@ -461,30 +469,47 @@ void fcuk_set_word(
         ws->lx_max[l] = lbounds[l*4 + 1];
         ws->ly_min[l] = lbounds[l*4 + 2];
         ws->ly_max[l] = lbounds[l*4 + 3];
-        ws->letter_kp_start[l] = -1;
-        ws->letter_seg_start[l] = -1;
+        ws->letter_n_vars[l] = 0;
+        for (int v = 0; v < MAX_VARS; v++) {
+            ws->var_kp_start[l][v] = -1;
+            ws->var_kp_count[l][v] = 0;
+            ws->var_seg_start[l][v] = -1;
+            ws->var_seg_count[l][v] = 0;
+        }
     }
     for (int i = 0; i < n_segs; i++) {
-        int li = (int)segs_flat[i*5 + 4];
+        int code = (int)segs_flat[i*5 + 4];
+        int li = code >> 2;
+        int vi = code & 3;
         ws->segs[i].x0 = segs_flat[i*5 + 0];
         ws->segs[i].y0 = segs_flat[i*5 + 1];
         ws->segs[i].x1 = segs_flat[i*5 + 2];
         ws->segs[i].y1 = segs_flat[i*5 + 3];
         ws->segs[i].letter_idx = li;
-        if (li >= 0 && li < n_letters) {
-            if (ws->letter_seg_start[li] < 0) ws->letter_seg_start[li] = i;
-            ws->letter_seg_count[li]++;
+        ws->segs[i].var_idx = vi;
+        if (li >= 0 && li < n_letters && vi >= 0 && vi < MAX_VARS) {
+            if (ws->var_seg_start[li][vi] < 0) ws->var_seg_start[li][vi] = i;
+            ws->var_seg_count[li][vi]++;
+            if (vi + 1 > ws->letter_n_vars[li]) ws->letter_n_vars[li] = vi + 1;
         }
     }
     for (int i = 0; i < n_kps; i++) {
-        int li = (int)kps_flat[i*3 + 2];
+        int code = (int)kps_flat[i*3 + 2];
+        int li = code >> 2;
+        int vi = code & 3;
         ws->kps[i].x = kps_flat[i*3 + 0];
         ws->kps[i].y = kps_flat[i*3 + 1];
         ws->kps[i].letter_idx = li;
-        if (li >= 0 && li < n_letters) {
-            if (ws->letter_kp_start[li] < 0) ws->letter_kp_start[li] = i;
-            ws->letter_kp_count[li]++;
+        ws->kps[i].var_idx = vi;
+        if (li >= 0 && li < n_letters && vi >= 0 && vi < MAX_VARS) {
+            if (ws->var_kp_start[li][vi] < 0) ws->var_kp_start[li][vi] = i;
+            ws->var_kp_count[li][vi]++;
+            if (vi + 1 > ws->letter_n_vars[li]) ws->letter_n_vars[li] = vi + 1;
         }
+    }
+    ws->primary_kps = 0;
+    for (int l = 0; l < n_letters; l++) {
+        ws->primary_kps += ws->var_kp_count[l][0];
     }
 
     float pixel_tan = (2.0f * FACE_HALF_EXTENT) / (float)GRID_N;
@@ -639,116 +664,144 @@ static ExactScore eval_at_cutoff(
     float min_letter = 1.0f, prod_letter = 1.0f;
     float word_worst = -10.0f, word_best = 99.0f, word_mag_sum = 0.0f;
     int word_stars = 0, matched_v = 0, total_v = 0;
+    int chosen_vi[MAX_LETTERS];
 
     for (int li = 0; li < ws->n_letters; li++) {
-        int kp0 = ws->letter_kp_start[li], n_kp = ws->letter_kp_count[li];
-        int sg0 = ws->letter_seg_start[li], n_sg = ws->letter_seg_count[li];
-        if (kp0 < 0 || n_kp <= 0) continue;
-        total_v += n_kp;
+        int n_vars = ws->letter_n_vars[li];
+        if (n_vars <= 0) { chosen_vi[li] = 0; continue; }
 
         Flex flx = out.flex[li];
         float cx = 0.5f * (ws->lx_min[li] + ws->lx_max[li]);
         float cy = 0.5f * (ws->ly_min[li] + ws->ly_max[li]);
         float sf = sinf(flx.angle), cf = cosf(flx.angle), inv_sc = 1.0f / flx.scale;
 
-        /* Greedy 1-to-1 matching between keypoints and active stars */
-        float kp_hit[16];
-        int kp_star[16];
-        uint8_t star_taken[MAX_LOCAL];
-        memset(star_taken, 0, active_len);
-        for (int k = 0; k < n_kp; k++) { kp_hit[k] = 0.0f; kp_star[k] = -1; }
+        float best_ls = -1.0f;
+        int best_vi = 0, best_l_matched = 0, best_n_kp = 0;
+        int best_kp_star[16];
+        float best_kp_hit[16];
+        for (int k = 0; k < 16; k++) { best_kp_star[k] = -1; best_kp_hit[k] = 0.0f; }
 
-        /* Iterative greedy best pair (n_kp <= 10 so O(n_kp * active_len) is tiny) */
-        for (int round = 0; round < n_kp; round++) {
-            float best_q = 0.0f;
-            int best_k = -1, best_s = -1;
-            for (int k = 0; k < n_kp; k++) {
-                if (kp_star[k] >= 0) continue;
-                float rx = (ws->kps[kp0 + k].x - cx) * flx.scale;
-                float ry = (ws->kps[kp0 + k].y - cy) * flx.scale;
-                float kx = cx + flx.dx + rx * cf - ry * sf;
-                float ky = cy + flx.dy + rx * sf + ry * cf;
-                for (int si = 0; si < active_len; si++) {
-                    if (used_word[si] || star_taken[si]) continue;
-                    float dx = local[si].lx - kx, dy = local[si].ly - ky;
-                    float d2 = dx*dx + dy*dy;
-                    if (d2 <= max_kp_dist2) {
-                        float sp = expf(-d2 * inv_2sig2);
-                        float dm = local[si].mag - ref_mag; if (dm < 0.0f) dm = 0.0f;
-                        float rb = 1.0f - dm / 2.8f; if (rb < 0.20f) rb = 0.20f; else if (rb > 1.0f) rb = 1.0f;
-                        float q = sp * (0.45f + 0.55f * rb);
-                        if (q > best_q) { best_q = q; best_k = k; best_s = si; }
+        for (int vi = 0; vi < n_vars; vi++) {
+            int kp0 = ws->var_kp_start[li][vi], n_kp = ws->var_kp_count[li][vi];
+            int sg0 = ws->var_seg_start[li][vi], n_sg = ws->var_seg_count[li][vi];
+            if (kp0 < 0 || n_kp <= 0) continue;
+
+            float kp_hit[16];
+            int kp_star[16];
+            uint8_t star_taken[MAX_LOCAL];
+            memset(star_taken, 0, active_len);
+            for (int k = 0; k < n_kp; k++) { kp_hit[k] = 0.0f; kp_star[k] = -1; }
+
+            for (int round = 0; round < n_kp; round++) {
+                float best_q = 0.0f;
+                int best_k = -1, best_s = -1;
+                for (int k = 0; k < n_kp; k++) {
+                    if (kp_star[k] >= 0) continue;
+                    float rx = (ws->kps[kp0 + k].x - cx) * flx.scale;
+                    float ry = (ws->kps[kp0 + k].y - cy) * flx.scale;
+                    float kx = cx + flx.dx + rx * cf - ry * sf;
+                    float ky = cy + flx.dy + rx * sf + ry * cf;
+                    for (int si = 0; si < active_len; si++) {
+                        if (used_word[si] || star_taken[si]) continue;
+                        float dx = local[si].lx - kx, dy = local[si].ly - ky;
+                        float d2 = dx*dx + dy*dy;
+                        if (d2 <= max_kp_dist2) {
+                            float sp = expf(-d2 * inv_2sig2);
+                            float dm = local[si].mag - ref_mag; if (dm < 0.0f) dm = 0.0f;
+                            float rb = 1.0f - dm / 2.8f; if (rb < 0.20f) rb = 0.20f; else if (rb > 1.0f) rb = 1.0f;
+                            float q = sp * (0.45f + 0.55f * rb);
+                            if (q > best_q) { best_q = q; best_k = k; best_s = si; }
+                        }
                     }
                 }
+                if (best_k < 0) break;
+                kp_star[best_k] = best_s;
+                kp_hit[best_k] = best_q;
+                star_taken[best_s] = 1;
             }
-            if (best_k < 0) break;
-            kp_star[best_k] = best_s;
-            kp_hit[best_k] = best_q;
-            star_taken[best_s] = 1;
+
+            float psum = 0.0f, l_worst = -10.0f, l_best = 99.0f;
+            int l_matched = 0;
+            for (int k = 0; k < n_kp; k++) {
+                float h = kp_hit[k];
+                float fl = h + 0.035f; if (fl > 1.035f) fl = 1.035f;
+                psum += powf(fl, -1.8f);
+                int si = kp_star[k];
+                if (si >= 0 && h > 0.18f) {
+                    l_matched++;
+                    float mg = local[si].mag;
+                    if (mg > l_worst) l_worst = mg;
+                    if (mg < l_best) l_best = mg;
+                }
+            }
+
+            float cov = powf(psum / (float)n_kp, -1.0f / 1.8f) - 0.035f;
+            if (cov < 0.0f) cov = 0.0f; else if (cov > 1.0f) cov = 1.0f;
+            float comp_r = (float)l_matched / (float)n_kp;
+            float completeness = comp_r * comp_r * comp_r;
+
+            float amb_lim = (l_matched > 0) ? (l_worst + 0.80f) : 4.5f;
+            if (amb_lim > 5.75f) amb_lim = 5.75f;
+            float l_on = 0.0f, l_off = 0.0f;
+            int l_off_cnt = 0;
+            for (int i = 0; i < n_local; i++) {
+                if (local[i].mag > amb_lim) break;
+                float tx = local[i].lx - (cx + flx.dx);
+                float ty = local[i].ly - (cy + flx.dy);
+                float ux = cx + (tx * cf + ty * sf) * inv_sc;
+                float uy = cy + (-tx * sf + ty * cf) * inv_sc;
+                if (ux >= ws->lx_min[li] - 0.18f && ux <= ws->lx_max[li] + 0.18f &&
+                    uy >= ws->ly_min[li] - 0.18f && uy <= ws->ly_max[li] + 0.18f) {
+                    float d2m = 1e30f;
+                    for (int s = 0; s < n_sg; s++) {
+                        float d2 = seg_dist_sq(&ws->segs[sg0 + s], ux, uy);
+                        if (d2 < d2m) d2m = d2;
+                    }
+                    float d = sqrtf(d2m);
+                    float ef = eye_flux(local[i].mag, ref_mag);
+                    if (d <= on_thresh) l_on += ef;
+                    else if (d >= clut_thresh) { l_off += ef; l_off_cnt++; }
+                }
+            }
+            float l_prec = l_on / (l_on + 2.4f * l_off + 0.04f);
+            if (l_matched + 1 == n_kp && n_kp >= 3 && l_off_cnt <= 1 && l_prec >= 0.72f) {
+                completeness = powf(comp_r, 1.35f);
+            }
+            float l_crowd = (l_off_cnt > 3) ? powf(3.0f / (float)l_off_cnt, 0.95f) : 1.0f;
+            float l_delta = (l_matched >= 2) ? (l_worst - l_best) : 3.0f;
+            if (l_delta < 0.0f) l_delta = 0.0f;
+            float l_unif = 1.0f - ((l_delta > 1.1f ? l_delta - 1.1f : 0.0f) / 1.4f);
+            if (l_unif < 0.10f) l_unif = 0.10f; else if (l_unif > 1.0f) l_unif = 1.0f;
+            float fpen = 1.0f - 0.25f*(fabsf(flx.dx)+fabsf(flx.dy)) - 0.20f*fabsf(flx.scale-1.0f) - 0.15f*fabsf(flx.angle);
+            if (fpen < 0.75f) fpen = 0.75f; else if (fpen > 1.0f) fpen = 1.0f;
+
+            float ls = cov * completeness * powf(l_prec, 0.95f) * l_crowd * (0.30f + 0.70f * l_unif) * fpen;
+            if (ls > best_ls) {
+                best_ls = ls;
+                best_vi = vi;
+                best_l_matched = l_matched;
+                best_n_kp = n_kp;
+                for (int k = 0; k < n_kp; k++) { best_kp_star[k] = kp_star[k]; best_kp_hit[k] = kp_hit[k]; }
+            }
         }
 
-        float psum = 0.0f, l_worst = -10.0f, l_best = 99.0f;
-        int l_matched = 0;
-        for (int k = 0; k < n_kp; k++) {
-            float h = kp_hit[k];
-            float fl = h + 0.035f; if (fl > 1.035f) fl = 1.035f;
-            psum += powf(fl, -1.8f);
-            int si = kp_star[k];
-            if (si >= 0 && h > 0.18f) {
-                l_matched++;
+        chosen_vi[li] = best_vi;
+        total_v += best_n_kp;
+        matched_v += best_l_matched;
+        for (int k = 0; k < best_n_kp; k++) {
+            int si = best_kp_star[k];
+            if (si >= 0 && best_kp_hit[k] > 0.18f) {
                 used_word[si] = 1;
                 float mg = local[si].mag;
-                if (mg > l_worst) l_worst = mg;
-                if (mg < l_best) l_best = mg;
                 if (mg > word_worst) word_worst = mg;
                 if (mg < word_best) word_best = mg;
                 word_mag_sum += mg;
                 word_stars++;
             }
         }
-        matched_v += l_matched;
-
-        float cov = powf(psum / (float)n_kp, -1.0f / 1.8f) - 0.035f;
-        if (cov < 0.0f) cov = 0.0f; else if (cov > 1.0f) cov = 1.0f;
-        float comp_r = (float)l_matched / (float)n_kp;
-        float completeness = comp_r * comp_r * comp_r;
-
-        /* Per-letter exclusivity + Gabriel-like clutter check */
-        float amb_lim = (l_matched > 0) ? (l_worst + 0.80f) : 4.5f;
-        if (amb_lim > 5.75f) amb_lim = 5.75f;
-        float l_on = 0.0f, l_off = 0.0f;
-        int l_off_cnt = 0;
-        for (int i = 0; i < n_local; i++) {
-            if (local[i].mag > amb_lim) break;
-            float tx = local[i].lx - (cx + flx.dx);
-            float ty = local[i].ly - (cy + flx.dy);
-            float ux = cx + (tx * cf + ty * sf) * inv_sc;
-            float uy = cy + (-tx * sf + ty * cf) * inv_sc;
-            if (ux >= ws->lx_min[li] - 0.18f && ux <= ws->lx_max[li] + 0.18f &&
-                uy >= ws->ly_min[li] - 0.18f && uy <= ws->ly_max[li] + 0.18f) {
-                float d2m = 1e30f;
-                for (int s = 0; s < n_sg; s++) {
-                    float d2 = seg_dist_sq(&ws->segs[sg0 + s], ux, uy);
-                    if (d2 < d2m) d2m = d2;
-                }
-                float d = sqrtf(d2m);
-                float ef = eye_flux(local[i].mag, ref_mag);
-                if (d <= on_thresh) l_on += ef;
-                else if (d >= clut_thresh) { l_off += ef; l_off_cnt++; }
-            }
-        }
-        float l_prec = l_on / (l_on + 2.4f * l_off + 0.04f);
-        float l_crowd = (l_off_cnt > 3) ? powf(3.0f / (float)l_off_cnt, 0.95f) : 1.0f;
-        float l_delta = (l_matched >= 2) ? (l_worst - l_best) : 3.0f;
-        if (l_delta < 0.0f) l_delta = 0.0f;
-        float l_unif = 1.0f - ((l_delta > 1.1f ? l_delta - 1.1f : 0.0f) / 1.4f);
-        if (l_unif < 0.10f) l_unif = 0.10f; else if (l_unif > 1.0f) l_unif = 1.0f;
-        float fpen = 1.0f - 0.25f*(fabsf(flx.dx)+fabsf(flx.dy)) - 0.20f*fabsf(flx.scale-1.0f) - 0.15f*fabsf(flx.angle);
-        if (fpen < 0.75f) fpen = 0.75f; else if (fpen > 1.0f) fpen = 1.0f;
-
-        float ls = cov * completeness * powf(l_prec, 0.95f) * l_crowd * (0.30f + 0.70f * l_unif) * fpen;
-        if (ls < min_letter) min_letter = ls;
-        prod_letter *= (ls > 1e-5f ? ls : 1e-5f);
+        if (best_ls < 0.0f) best_ls = 0.0f;
+        if (best_ls < min_letter) min_letter = best_ls;
+        prod_letter *= (best_ls > 1e-5f ? best_ls : 1e-5f);
     }
 
     if (word_stars < 3) return out;
@@ -769,7 +822,8 @@ static ExactScore eval_at_cutoff(
             float tx = local[i].lx - (cx + flx.dx), ty = local[i].ly - (cy + flx.dy);
             float ux = cx + (tx * cf + ty * sf) * inv_sc;
             float uy = cy + (-tx * sf + ty * cf) * inv_sc;
-            int sg0 = ws->letter_seg_start[li], n_sg = ws->letter_seg_count[li];
+            int vi = chosen_vi[li];
+            int sg0 = ws->var_seg_start[li][vi], n_sg = ws->var_seg_count[li][vi];
             for (int s = 0; s < n_sg; s++) {
                 float d2 = seg_dist_sq(&ws->segs[sg0 + s], ux, uy);
                 if (d2 < d2m) d2m = d2;
@@ -801,10 +855,11 @@ static ExactScore eval_at_cutoff(
     float pb_gap = word_best - brightest_off; if (pb_gap < 0.0f) pb_gap = 0.0f;
     float pb_pen = (pb_gap > 0.3f) ? fmaxf(0.25f, 1.0f - (pb_gap - 0.3f) / 1.8f) : 1.0f;
 
-    int missing = (total_v > matched_v) ? (total_v - matched_v) : 0;
-    float comp_mult = (missing == 0) ? 1.0f : (missing == 1 ? 0.35f : (missing == 2 ? 0.12f : 0.03f));
-
     float bg_gap = (brightest_off < 90.0f) ? (brightest_off - word_worst) : 1.5f;
+    int missing = (total_v > matched_v) ? (total_v - matched_v) : 0;
+    float comp_mult = (missing == 0) ? 1.0f : (missing == 1
+        ? ((bg_gap >= 0.35f && off_cnt <= ws->n_letters + 1) ? 0.68f : 0.35f)
+        : (missing == 2 ? 0.12f : 0.03f));
     float gap_c = bg_gap < -0.9f ? -0.9f : (bg_gap > 1.2f ? 1.2f : bg_gap);
     float gap_bonus = 1.0f + 0.55f * gap_c;
     if (gap_bonus < 0.45f) gap_bonus = 0.45f; else if (gap_bonus > 1.65f) gap_bonus = 1.65f;
@@ -851,7 +906,7 @@ static ExactScore score_exact(
             }
         }
     }
-    if (n_loc < ws->n_kps) return best;
+    if (n_loc < ws->primary_kps) return best;
     sort_local_by_mag(local, n_loc);
 
     float core_mags[MAX_LOCAL];
@@ -861,14 +916,14 @@ static ExactScore score_exact(
             core_mags[n_core++] = local[i].mag;
         }
     }
-    int min_c = ws->n_kps - 3; if (min_c < 3) min_c = 3;
+    int min_c = ws->primary_kps - 3; if (min_c < 3) min_c = 3;
     if (n_core < min_c) return best;
 
     float ref_mag = (n_core >= 3) ? core_mags[1] : core_mags[0];
     float max_cut = ref_mag + 2.05f;
     if (max_cut > max_star_mag) max_cut = max_star_mag;
 
-    int ks[3] = { ws->n_kps, (ws->n_kps * 5)/4 + 2, (ws->n_kps * 7)/4 + 2 };
+    int ks[3] = { ws->primary_kps, (ws->primary_kps * 5)/4 + 2, (ws->primary_kps * 7)/4 + 2 };
     int prev_act = 0;
     for (int ki = 0; ki < 3; ki++) {
         int ic = ks[ki] < n_core ? ks[ki] : n_core;

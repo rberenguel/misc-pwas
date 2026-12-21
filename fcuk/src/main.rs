@@ -223,7 +223,12 @@ fn main() {
     let safe_word: String = layout
         .word
         .chars()
-        .map(|c| if c == '♥' { "heart".to_string() } else if c.is_ascii_alphanumeric() { c.to_string() } else { String::new() })
+        .map(|c| match c {
+            '♥' => "heart".to_string(),
+            '🤘' => "horns".to_string(),
+            _ if c.is_ascii_alphanumeric() => c.to_string(),
+            _ => String::new(),
+        })
         .collect();
 
     println!("\n=== TOP {} MATCHES FOR \"{}\" ===", hits.len(), layout.word);

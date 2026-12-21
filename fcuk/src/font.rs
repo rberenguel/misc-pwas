@@ -52,18 +52,28 @@ pub struct SamplePoint {
 }
 
 #[derive(Clone, Debug)]
+pub struct GlyphVariant {
+    /// Polylines defining the strokes of this variant.
+    pub strokes: Vec<Vec<(f32, f32)>>,
+    /// Flattened segments for exact point-to-stroke distance queries.
+    pub segments: Vec<Segment>,
+    /// Structural keypoints required to recognize this variant.
+    pub keypoints: Vec<SamplePoint>,
+}
+
+#[derive(Clone, Debug)]
 pub struct LetterLayout {
     pub ch: char,
     pub x_min: f32,
     pub x_max: f32,
     pub y_min: f32,
     pub y_max: f32,
-    /// Polylines defining the strokes of the letter.
+    /// Primary variant's strokes/segments/keypoints (also stored at `variants[0]`).
     pub strokes: Vec<Vec<(f32, f32)>>,
-    /// Flattened segments for exact point-to-stroke distance queries.
     pub segments: Vec<Segment>,
-    /// Minimal structural keypoints required to unambiguously recognize this letter (4-7 per letter).
     pub keypoints: Vec<SamplePoint>,
+    /// All acceptable visual allographs for this character (e.g., open vs closed `4`, arched vs step `2`).
+    pub variants: Vec<GlyphVariant>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,11 +100,10 @@ fn glyph_strokes(ch: char) -> (f32, Vec<Vec<(f32, f32)>>) {
             vec![(0.0, 0.02), (0.60, -0.24), (0.48, -0.5), (0.0, -0.5)],
         ],
         'C' => vec![vec![
-            (w, 0.38),
-            (0.20, 0.50),
-            (0.0, 0.0),
-            (0.20, -0.50),
-            (w, -0.38),
+            (w, 0.34),
+            (0.14, 0.44),
+            (0.06, -0.42),
+            (w, -0.34),
         ]],
         'D' => vec![vec![
             (0.0, -0.5),
@@ -194,7 +203,7 @@ fn glyph_strokes(ch: char) -> (f32, Vec<Vec<(f32, f32)>>) {
             (w - 0.02, -0.22),
             (w, 0.50),
         ]],
-        'V' => vec![vec![(0.0, 0.5), (0.15, 0.0), (hw, -0.5), (w - 0.15, 0.0), (w, 0.5)]],
+        'V' => vec![vec![(0.0, 0.5), (hw, -0.5), (w, 0.5)]],
         'W' => return (0.82, vec![vec![
             (0.0, 0.5),
             (0.205, -0.5),
@@ -210,22 +219,25 @@ fn glyph_strokes(ch: char) -> (f32, Vec<Vec<(f32, f32)>>) {
             vec![(0.0, 0.5), (hw, 0.0), (w, 0.5)],
             vec![(hw, 0.0), (hw, -0.5)],
         ],
-        'Z' => vec![vec![(0.0, 0.5), (w, 0.5), (hw, 0.0), (0.0, -0.5), (w, -0.5)]],
+        'Z' => vec![vec![(0.0, 0.5), (w, 0.5), (0.0, -0.5), (w, -0.5)]],
         '0' => vec![vec![
             (hw, 0.5), (0.0, 0.25), (0.0, -0.25), (hw, -0.5),
             (w, -0.25), (w, 0.25), (hw, 0.5),
         ]],
-        '1' => return (0.36, vec![vec![(0.04, 0.34), (0.20, 0.5), (0.20, -0.5)], vec![(0.0, -0.5), (0.36, -0.5)]]),
+        '1' => return (0.38, vec![vec![(0.06, 0.32), (0.24, 0.5), (0.24, 0.0), (0.24, -0.5)]]),
         '2' => vec![vec![(0.0, 0.34), (hw, 0.5), (w, 0.28), (0.0, -0.5), (w, -0.5)]],
         '3' => vec![vec![(0.0, 0.42), (w, 0.42), (0.28, 0.02), (w, -0.36), (0.0, -0.44)]],
-        '4' => vec![vec![(0.48, -0.5), (0.48, 0.5), (0.0, -0.14), (w, -0.14)]],
+        '4' => vec![
+            vec![(0.0, 0.5), (0.0, -0.06), (w, -0.06)],
+            vec![(w, 0.5), (w, -0.06), (w, -0.5)],
+        ],
         '5' => vec![vec![(w, 0.5), (0.0, 0.5), (0.0, 0.06), (w, -0.16), (0.38, -0.5), (0.0, -0.42)]],
         '6' => vec![vec![(w, 0.44), (0.14, 0.44), (0.0, 0.0), (0.0, -0.42), (w, -0.42), (w, 0.0), (0.0, 0.0)]],
         '7' => vec![vec![(0.0, 0.5), (w, 0.5), (0.38, 0.0), (0.18, -0.5)]],
-        '8' => vec![vec![
-            (hw, 0.02), (0.04, 0.34), (hw, 0.5), (w - 0.04, 0.34), (hw, 0.02),
-            (0.04, -0.34), (hw, -0.5), (w - 0.04, -0.34), (hw, 0.02),
-        ]],
+        '8' => vec![
+            vec![(0.0, 0.5), (w, 0.5), (w, 0.0), (w, -0.5), (0.0, -0.5), (0.0, 0.0), (0.0, 0.5)],
+            vec![(0.0, 0.0), (w, 0.0)],
+        ],
         '9' => vec![vec![(0.0, -0.44), (w, -0.44), (w, 0.02), (w, 0.48), (0.0, 0.48), (0.0, 0.02), (w, 0.02)]],
         '♥' | '♡' | '❤' => return (0.72, vec![vec![
             (0.36, -0.50),
@@ -236,9 +248,222 @@ fn glyph_strokes(ch: char) -> (f32, Vec<Vec<(f32, f32)>>) {
             (0.72, 0.14),
             (0.36, -0.50),
         ]]),
+        '🤘' => return (0.72, vec![
+            vec![(0.02, 0.50), (0.06, 0.00), (0.14, -0.50), (0.58, -0.50), (0.66, 0.00), (0.70, 0.50)],
+            vec![(0.06, 0.00), (0.36, 0.08), (0.66, 0.00)],
+        ]),
         _ => return (0.40, vec![]),
     };
     (w, strokes)
+}
+
+/// Returns `(width, all_variants)` where each variant is a valid visual allograph of `ch`.
+fn glyph_variants(ch: char) -> (f32, Vec<Vec<Vec<(f32, f32)>>>) {
+    let w = 0.62_f32;
+    let hw = w * 0.5;
+    let (gw, primary) = glyph_strokes(ch);
+    if primary.is_empty() {
+        return (gw, vec![]);
+    }
+    let mut vars = vec![primary];
+    match ch {
+        'A' => {
+            // Lower-bar wide A (5★) + higher-bar A (5★)
+            vars.push(vec![
+                vec![(0.0, -0.5), (0.11, -0.20), (hw, 0.5), (w - 0.11, -0.20), (w, -0.5)],
+                vec![(0.11, -0.20), (w - 0.11, -0.20)],
+            ]);
+            vars.push(vec![
+                vec![(0.0, -0.5), (0.18, 0.08), (hw, 0.5), (w - 0.18, 0.08), (w, -0.5)],
+                vec![(0.18, 0.08), (w - 0.18, 0.08)],
+            ]);
+        }
+        'C' => {
+            // Curved 5★ C (alongside primary splayed 4★ C)
+            vars.push(vec![vec![
+                (w, 0.38), (0.20, 0.50), (0.0, 0.0), (0.20, -0.50), (w, -0.38),
+            ]]);
+        }
+        'D' => {
+            // Crisp 5★ D (flat spine + 2 right-edge curve stars)
+            vars.push(vec![vec![
+                (0.0, -0.5), (0.0, 0.0), (0.0, 0.5), (w, 0.24), (w, -0.24), (0.0, -0.5),
+            ]]);
+        }
+        'E' => {
+            // Equal-width mid-bar E (6★)
+            vars.push(vec![
+                vec![(w, 0.5), (0.0, 0.5), (0.0, 0.0), (0.0, -0.5), (w, -0.5)],
+                vec![(0.0, 0.0), (w, 0.0)],
+            ]);
+        }
+        'F' => {
+            // Lower-midbar F (5★)
+            vars.push(vec![
+                vec![(0.0, -0.5), (0.0, -0.10), (0.0, 0.5), (w, 0.5)],
+                vec![(0.0, -0.10), (0.52, -0.10)],
+            ]);
+        }
+        'G' => {
+            // Crisp boxy 6★ G
+            vars.push(vec![vec![
+                (w, 0.44), (0.0, 0.44), (0.0, -0.44), (w, -0.44), (w, 0.0), (0.30, 0.0),
+            ]]);
+        }
+        'I' => {
+            // Classic 6★ serif I (alongside primary 3★ pillar)
+            vars.push(vec![
+                vec![(0.10, -0.5), (0.10, 0.5)],
+                vec![(-0.08, 0.5), (0.28, 0.5)],
+                vec![(-0.08, -0.5), (0.28, -0.5)],
+            ]);
+        }
+        'J' => {
+            // Wide top-bar J (5★)
+            vars.push(vec![vec![
+                (0.0, 0.5), (w, 0.5), (0.48, -0.26), (0.26, -0.5), (0.0, -0.24),
+            ]]);
+        }
+        'K' => {
+            // Slightly offset arm junction K (5★)
+            vars.push(vec![
+                vec![(0.0, -0.5), (0.0, -0.06), (0.0, 0.5)],
+                vec![(w, 0.46), (0.0, -0.06), (w, -0.5)],
+            ]);
+        }
+        'L' => {
+            // Slightly wider foot L (4★)
+            vars.push(vec![vec![(0.0, 0.5), (0.0, 0.04), (0.0, -0.5), (w + 0.08, -0.5)]]);
+        }
+        'M' => {
+            // Deep-valley splayed M (5★) + high-valley M (5★)
+            vars.push(vec![vec![
+                (-0.04, -0.5), (0.06, 0.5), (0.38, -0.34), (0.70, 0.5), (0.80, -0.5),
+            ]]);
+            vars.push(vec![vec![
+                (0.0, -0.5), (0.0, 0.5), (0.38, 0.14), (0.76, 0.5), (0.76, -0.5),
+            ]]);
+        }
+        'N' => {
+            // 5★ N with diagonal midpoint
+            vars.push(vec![vec![(0.0, -0.5), (0.0, 0.5), (hw, 0.0), (w, -0.5), (w, 0.5)]]);
+        }
+        'O' => {
+            // 5★ pentagon O (alongside primary 6★ hexagon)
+            vars.push(vec![vec![
+                (hw, 0.5), (0.0, 0.14), (0.14, -0.5), (w - 0.14, -0.5), (w, 0.14), (hw, 0.5),
+            ]]);
+        }
+        'P' => {
+            // Crisp 5★ angular P
+            vars.push(vec![
+                vec![(0.0, -0.5), (0.0, 0.0), (0.0, 0.5)],
+                vec![(0.0, 0.5), (w, 0.44), (w, 0.04), (0.0, 0.0)],
+            ]);
+        }
+        'Q' => {
+            // 5★ pentagon + tail Q
+            vars.push(vec![
+                vec![(hw, 0.5), (0.0, 0.14), (0.14, -0.5), (w - 0.14, -0.5), (w, 0.14), (hw, 0.5)],
+                vec![(0.36, -0.22), (w + 0.06, -0.52)],
+            ]);
+        }
+        'R' => {
+            // Crisp 6★ angular R
+            vars.push(vec![
+                vec![(0.0, -0.5), (0.0, 0.0), (0.0, 0.5)],
+                vec![(0.0, 0.5), (w, 0.44), (w, 0.06), (0.0, 0.0)],
+                vec![(0.0, 0.0), (w, -0.5)],
+            ]);
+        }
+        'S' => {
+            // Crisp 6★ digital/angular S
+            vars.push(vec![vec![
+                (w, 0.48), (0.0, 0.48), (0.0, 0.04), (w, -0.04), (w, -0.48), (0.0, -0.48),
+            ]]);
+        }
+        'T' => {
+            // Slightly wider crossbar T (5★)
+            vars.push(vec![
+                vec![(-0.06, 0.5), (hw, 0.5), (w + 0.06, 0.5)],
+                vec![(hw, 0.5), (hw, 0.0), (hw, -0.5)],
+            ]);
+        }
+        'U' => {
+            // Wider low-corner bowl U (5★; corners low so it never reads like a V)
+            vars.push(vec![vec![
+                (-0.04, 0.50), (0.02, -0.36), (hw, -0.50), (w - 0.02, -0.36), (w + 0.04, 0.50),
+            ]]);
+        }
+        'W' => {
+            // Tall Cassiopeia peak W (5★) + low-peak splayed W (5★)
+            vars.push(vec![vec![
+                (0.0, 0.5), (0.205, -0.5), (0.41, 0.36), (0.615, -0.5), (0.82, 0.5),
+            ]]);
+            vars.push(vec![vec![
+                (-0.04, 0.5), (0.20, -0.5), (0.41, -0.08), (0.62, -0.5), (0.86, 0.5),
+            ]]);
+        }
+        'Y' => {
+            // High-fork Y (4★) + low-fork Y (4★)
+            vars.push(vec![
+                vec![(0.0, 0.5), (hw, 0.16), (w, 0.5)],
+                vec![(hw, 0.16), (hw, -0.5)],
+            ]);
+            vars.push(vec![
+                vec![(0.0, 0.5), (hw, -0.14), (w, 0.5)],
+                vec![(hw, -0.14), (hw, -0.5)],
+            ]);
+        }
+        '♥' | '♡' | '❤' => {
+            // Rounder wide-cheek 6★ heart
+            vars.push(vec![vec![
+                (0.36, -0.50), (-0.04, 0.06), (0.14, 0.46), (0.36, 0.16),
+                (0.58, 0.46), (0.76, 0.06), (0.36, -0.50),
+            ]]);
+        }
+        '1' => {
+            // Serif 1 (5★)
+            vars.push(vec![
+                vec![(0.04, 0.34), (0.20, 0.5), (0.20, -0.5)],
+                vec![(0.0, -0.5), (0.36, -0.5)],
+            ]);
+        }
+        '2' => {
+            // Digital-step 2 (6★) + curved-leg 2 (6★)
+            vars.push(vec![vec![
+                (0.0, 0.5), (w, 0.5), (w, 0.0), (0.0, 0.0), (0.0, -0.5), (w, -0.5),
+            ]]);
+            vars.push(vec![vec![
+                (0.0, 0.34), (hw, 0.5), (w, 0.28), (hw, -0.10), (0.0, -0.5), (w, -0.5),
+            ]]);
+        }
+        '3' => {
+            // Digital-step 3 (6★)
+            vars.push(vec![
+                vec![(0.0, 0.5), (w, 0.5), (w, 0.0), (0.18, 0.0)],
+                vec![(w, 0.0), (w, -0.5), (0.0, -0.5)],
+            ]);
+        }
+        '4' => {
+            // Closed-kite 4 (4★) + closed-with-junction 4 (5★)
+            vars.push(vec![vec![
+                (0.48, -0.5), (0.48, 0.5), (0.0, -0.14), (w, -0.14),
+            ]]);
+            vars.push(vec![vec![
+                (0.46, -0.5), (0.46, -0.12), (0.46, 0.5), (0.0, -0.12), (0.46, -0.12), (w, -0.12),
+            ]]);
+        }
+        '8' => {
+            // Bowtie 8 (7★)
+            vars.push(vec![vec![
+                (hw, 0.02), (0.04, 0.34), (hw, 0.5), (w - 0.04, 0.34), (hw, 0.02),
+                (0.04, -0.34), (hw, -0.5), (w - 0.04, -0.34), (hw, 0.02),
+            ]]);
+        }
+        _ => {}
+    }
+    (gw, vars)
 }
 
 impl WordLayout {
@@ -247,24 +472,25 @@ impl WordLayout {
             .trim()
             .to_uppercase()
             .replace("<3", "♥")
+            .replace("\\M/", "🤘")
             .replace(['❤', '♡'], "♥");
         let letter_gap = 0.32_f32;
 
-        let mut raw_letters: Vec<(char, f32, Vec<Vec<(f32, f32)>>)> = Vec::new();
+        let mut raw_letters: Vec<(char, f32, Vec<Vec<Vec<(f32, f32)>>>)> = Vec::new();
         let mut cursor_x = 0.0_f32;
         for ch in word.chars() {
             if ch == ' ' {
                 cursor_x += 0.45;
                 continue;
             }
-            let (gw, strokes) = glyph_strokes(ch);
-            if strokes.is_empty() {
+            let (gw, variants) = glyph_variants(ch);
+            if variants.is_empty() {
                 continue;
             }
             if !raw_letters.is_empty() {
                 cursor_x += letter_gap;
             }
-            raw_letters.push((ch, cursor_x, strokes));
+            raw_letters.push((ch, cursor_x, variants));
             cursor_x += gw;
         }
 
@@ -274,62 +500,75 @@ impl WordLayout {
         let mut letters = Vec::with_capacity(raw_letters.len());
         let mut all_segments = Vec::new();
 
-        for (ch, start_x, strokes_local) in raw_letters {
-            let mut strokes = Vec::with_capacity(strokes_local.len());
-            let mut segments = Vec::new();
-            let mut keypoints: Vec<SamplePoint> = Vec::new();
-
+        for (ch, start_x, variants_local) in raw_letters {
             let mut x_min = f32::MAX;
             let mut x_max = f32::MIN;
             let mut y_min = f32::MAX;
             let mut y_max = f32::MIN;
+            let mut built_variants = Vec::with_capacity(variants_local.len());
 
-            for poly in strokes_local {
-                let shifted: Vec<(f32, f32)> = poly
-                    .into_iter()
-                    .map(|(x, y)| (x + start_x + shift_x, y))
-                    .collect();
+            for (vi, strokes_local) in variants_local.into_iter().enumerate() {
+                let include_in_fft = vi == 0 || matches!(ch, '2' | '4' | '8');
+                let mut strokes = Vec::with_capacity(strokes_local.len());
+                let mut segments = Vec::new();
+                let mut keypoints: Vec<SamplePoint> = Vec::new();
 
-                for &(x, y) in &shifted {
-                    x_min = x_min.min(x);
-                    x_max = x_max.max(x);
-                    y_min = y_min.min(y);
-                    y_max = y_max.max(y);
-                    if !keypoints
-                        .iter()
-                        .any(|kp| (kp.x - x).powi(2) + (kp.y - y).powi(2) < 0.02)
-                    {
-                        keypoints.push(SamplePoint {
-                            x,
-                            y,
-                            is_vertex: true,
-                        });
+                for poly in strokes_local {
+                    let shifted: Vec<(f32, f32)> = poly
+                        .into_iter()
+                        .map(|(x, y)| (x + start_x + shift_x, y))
+                        .collect();
+
+                    for &(x, y) in &shifted {
+                        x_min = x_min.min(x);
+                        x_max = x_max.max(x);
+                        y_min = y_min.min(y);
+                        y_max = y_max.max(y);
+                        if !keypoints
+                            .iter()
+                            .any(|kp| (kp.x - x).powi(2) + (kp.y - y).powi(2) < 0.02)
+                        {
+                            keypoints.push(SamplePoint {
+                                x,
+                                y,
+                                is_vertex: true,
+                            });
+                        }
                     }
-                }
 
-                for pair in shifted.windows(2) {
-                    let seg = Segment {
-                        x0: pair[0].0,
-                        y0: pair[0].1,
-                        x1: pair[1].0,
-                        y1: pair[1].1,
-                    };
-                    all_segments.push(seg.clone());
-                    segments.push(seg);
-                }
+                    for pair in shifted.windows(2) {
+                        let seg = Segment {
+                            x0: pair[0].0,
+                            y0: pair[0].1,
+                            x1: pair[1].0,
+                            y1: pair[1].1,
+                        };
+                        if include_in_fft {
+                            all_segments.push(seg.clone());
+                        }
+                        segments.push(seg);
+                    }
 
-                strokes.push(shifted);
+                    strokes.push(shifted);
+                }
+                built_variants.push(GlyphVariant {
+                    strokes,
+                    segments,
+                    keypoints,
+                });
             }
 
+            let primary = built_variants[0].clone();
             letters.push(LetterLayout {
                 ch,
                 x_min,
                 x_max,
                 y_min,
                 y_max,
-                strokes,
-                segments,
-                keypoints,
+                strokes: primary.strokes,
+                segments: primary.segments,
+                keypoints: primary.keypoints,
+                variants: built_variants,
             });
         }
 

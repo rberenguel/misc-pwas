@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <meta name="theme-color" content="#0b1124">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <div class="app-shell">
@@ -63,7 +63,7 @@
         <div class="input-row">
           <div class="field">
             <label for="word1Input">
-              <span>Word 1 <button id="insertHeartBtn" class="heart-chip" type="button" title="Insert constellation heart (or type <3)">+ ♥</button></span>
+              <span>Word 1 <button id="insertHeartBtn" class="heart-chip" type="button" title="Insert constellation heart (or type <3)">+ ♥</button><button id="insertHornsBtn" class="heart-chip" type="button" title="Insert metal horns (or type \m/)">+ 🤘</button></span>
               <span id="w1Len">2/8</span>
             </label>
             <input id="word1Input" type="text" maxlength="8" value="FU" placeholder="FU or A♥B" autocomplete="off">
@@ -108,25 +108,24 @@
           <button id="stopBtn" class="danger" disabled>Stop</button>
         </div>
 
-        <div id="progressWrap" class="progress-wrap" style="display:none">
-          <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
-          <div class="stat-line">
-            <span id="progressText">0 / 0 stars</span>
-            <span id="rateText">0 stars/s</span>
-          </div>
-        </div>
-
-        <div id="liveHitsWrap" style="display:none">
-          <div class="card-title" style="margin-bottom:6px">
-            <span>Live Discoveries (click to view)</span>
-            <button id="fly3dBtn" class="secondary" style="padding:3px 8px;font-size:0.7rem" disabled>Fly 3D Parallax</button>
-          </div>
-          <div id="liveHits" class="live-hits"></div>
-        </div>
+        <button id="reopenResultsBtn" class="secondary" type="button" style="display:none;width:100%">Show Search Results →</button>
       </section>
 
       <section class="card">
-        <h2 class="card-title"><span>Gift Poster &amp; Share</span></h2>
+        <h2 class="card-title">
+          <span>Gift Poster &amp; Share</span>
+          <span class="ratio-toggle" id="posterRatioToggle" role="group" aria-label="Poster aspect ratio">
+            <button type="button" data-ratio="4:3" class="active" title="Classic 4:3 wall poster (2400×1800)">4:3</button>
+            <button type="button" data-ratio="3:2" title="3:2 postcard photo print · 4×6″ / 10×15 cm with print-safe margin (2400×1600)">3:2 Postcard</button>
+          </span>
+        </h2>
+        <div class="field">
+          <label for="displayTitleInput">
+            <span>Display Title Override</span>
+            <span style="opacity:.7">card &amp; poster</span>
+          </label>
+          <input id="displayTitleInput" type="text" maxlength="48" placeholder="Blank = word · Space = hide · or custom text" style="text-transform:none;letter-spacing:normal;font-weight:400;font-size:0.82rem">
+        </div>
         <div class="field">
           <label for="dedicationInput">Optional Poster Dedication</label>
           <input id="dedicationInput" type="text" maxlength="64" placeholder="e.g. Under our stars — 2026" style="text-transform:none;letter-spacing:normal;font-weight:400;font-size:0.82rem">
@@ -137,6 +136,37 @@
           <button id="shareBtn" class="secondary">Link</button>
         </div>
       </section>
+    </aside>
+
+    <aside id="resultsPanel" class="results-panel" aria-label="Search discoveries">
+      <div class="results-head">
+        <div class="results-title-row">
+          <div>
+            <h2 class="results-heading">
+              <span>Discoveries</span>
+              <span id="resultsCountBadge" class="results-count">0</span>
+            </h2>
+            <div id="resultsQuerySub" class="results-sub">Click any star system to inspect</div>
+          </div>
+          <button id="closeResultsBtn" class="icon-close-btn" type="button" title="Hide results column">×</button>
+        </div>
+
+        <div id="progressWrap" class="progress-wrap" style="display:none">
+          <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+          <div class="stat-line">
+            <span id="progressText">0 / 0 stars</span>
+            <span id="rateText">0 stars/s</span>
+          </div>
+        </div>
+
+        <div class="results-actions">
+          <button id="fly3dBtn" class="secondary" type="button" style="flex:1" disabled>Fly 3D Parallax</button>
+        </div>
+      </div>
+
+      <div id="liveHitsWrap" class="results-body">
+        <div id="liveHits" class="live-hits"></div>
+      </div>
     </aside>
 
     <main class="viewport">
@@ -193,8 +223,14 @@
   <div id="posterModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Poster preview">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Observatory Star-Chart Poster (2400 × 1800)</h3>
-        <button id="closePosterModal" class="secondary" type="button">Close</button>
+        <h3 id="posterModalTitle">Observatory Star-Chart Poster (2400 × 1800 · 4:3)</h3>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="ratio-toggle" id="modalRatioToggle" role="group" aria-label="Poster aspect ratio">
+            <button type="button" data-ratio="4:3" class="active">4:3 Poster</button>
+            <button type="button" data-ratio="3:2">3:2 Postcard</button>
+          </span>
+          <button id="closePosterModal" class="secondary" type="button">Close</button>
+        </div>
       </div>
       <div class="modal-body">
         <img id="posterPreviewImg" alt="Generated star-chart poster preview">
@@ -206,6 +242,6 @@
   </div>
 
   <div id="toast" class="toast"></div>
-  <script type="module" src="app.js?v=6"></script>
+  <script type="module" src="app.js?v=16"></script>
 </body>
 </html>
