@@ -2,6 +2,8 @@
 
 A lightweight, private Chrome Extension (Manifest V3) for `youtube.com` that adds a fast, keyboard-friendly full-screen triage workspace for managing **Watch Later (`WL`)** and splitting large playlists into smaller slash-hierarchical ones (e.g., `yoyo` → `yoyo/combos`, `yoyo/tutorials`, `yoyo/freestyles`).
 
+![Tubing playlist organizer UI](screenshot.png)
+
 ## Features
 
 - **Direct InnerTube API (`/youtubei/v1/`)**: Uses your active YouTube session (`ytcfg` + Web Crypto `SAPISIDHASH`)—no OAuth setup, works on Watch Later, no Data API v3 daily quota.
