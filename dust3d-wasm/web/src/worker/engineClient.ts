@@ -51,6 +51,28 @@ class Dust3DEngineClient {
     return this.call('resetCache');
   }
 
+  setImportedModel(
+    modelId: string,
+    positions: Float32Array,
+    normals: Float32Array,
+    indices: Uint32Array,
+    colors: Float32Array
+  ): Promise<boolean> {
+    return this.call(
+      'setImportedModel',
+      { modelId, positions, normals, indices, colors },
+      [positions.buffer, normals.buffer, indices.buffer, colors.buffer]
+    );
+  }
+
+  removeImportedModel(modelId: string): Promise<boolean> {
+    return this.call('removeImportedModel', { modelId });
+  }
+
+  clearImportedModels(): Promise<boolean> {
+    return this.call('clearImportedModels');
+  }
+
   generate(
     xmlString: string,
     rigXmlString: string,

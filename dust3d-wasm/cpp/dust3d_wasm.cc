@@ -91,6 +91,58 @@ public:
     }
 
 #ifdef __EMSCRIPTEN__
+    void setImportedModel(const std::string& modelId,
+        emscripten::val positionsVal,
+        emscripten::val normalsVal,
+        emscripten::val indicesVal,
+        emscripten::val colorsVal)
+    {
+        auto positions = emscripten::convertJSArrayToNumberVector<float>(positionsVal);
+        auto normals = emscripten::convertJSArrayToNumberVector<float>(normalsVal);
+        auto indices = emscripten::convertJSArrayToNumberVector<uint32_t>(indicesVal);
+        auto colors = emscripten::convertJSArrayToNumberVector<float>(colorsVal);
+
+        dust3d::MeshGenerator::ImportedModelData data;
+        const size_t vCount = positions.size() / 3;
+        data.vertices.reserve(vCount);
+        for (size_t i = 0; i < vCount; ++i) {
+            data.vertices.emplace_back(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
+        }
+        if (normals.size() >= vCount * 3) {
+            data.vertexNormals.reserve(vCount);
+            for (size_t i = 0; i < vCount; ++i) {
+                data.vertexNormals.emplace_back(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]);
+            }
+        }
+        if (colors.size() >= vCount * 3) {
+            data.vertexColors.reserve(vCount);
+            for (size_t i = 0; i < vCount; ++i) {
+                data.vertexColors.emplace_back(colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]);
+            }
+        }
+        const size_t tCount = indices.size() / 3;
+        data.faces.reserve(tCount);
+        for (size_t t = 0; t < tCount; ++t) {
+            uint32_t i0 = indices[t * 3];
+            uint32_t i1 = indices[t * 3 + 1];
+            uint32_t i2 = indices[t * 3 + 2];
+            if (i0 < vCount && i1 < vCount && i2 < vCount) {
+                data.faces.push_back({ i0, i1, i2 });
+            }
+        }
+        m_importedModels[modelId] = std::move(data);
+    }
+
+    void removeImportedModel(const std::string& modelId)
+    {
+        m_importedModels.erase(modelId);
+    }
+
+    void clearImportedModels()
+    {
+        m_importedModels.clear();
+    }
+
     emscripten::val generate(const std::string& xmlString,
         const std::string& rigXmlString,
         bool applyPaintedShading)
@@ -120,6 +172,10 @@ public:
 
         dust3d::MeshGenerator generator(snapshot);
         generator.setGeneratedCacheContext(m_cacheContext.get());
+        if (!m_importedModels.empty()) {
+            auto importedCopy = m_importedModels;
+            generator.setImportedModelData(std::move(importedCopy));
+        }
         generator.generate();
 
         std::unique_ptr<dust3d::Object> object(generator.takeObject());
@@ -524,6 +580,7 @@ private:
     std::vector<uint8_t> m_lastWavBytes;
     std::vector<uint8_t> m_lastDs3Bytes;
     std::vector<uint8_t> m_lastCanvasPng;
+    std::map<std::string, dust3d::MeshGenerator::ImportedModelData> m_importedModels;
 };
 
 #ifdef __EMSCRIPTEN__
@@ -532,6 +589,9 @@ EMSCRIPTEN_BINDINGS(dust3d_wasm)
     emscripten::class_<Dust3DEngine>("Dust3DEngine")
         .constructor<>()
         .function("resetCache", &Dust3DEngine::resetCache)
+        .function("setImportedModel", &Dust3DEngine::setImportedModel)
+        .function("removeImportedModel", &Dust3DEngine::removeImportedModel)
+        .function("clearImportedModels", &Dust3DEngine::clearImportedModels)
         .function("generate", &Dust3DEngine::generate)
         .function("listAnimations", &Dust3DEngine::listAnimations)
         .function("generateAnimation", &Dust3DEngine::generateAnimation)

@@ -361,6 +361,23 @@ export function serializeDustXml(doc: DustDocument): string {
   return lines.join('\n');
 }
 
+export function createEmptyDocument(): DustDocument {
+  return {
+    originX: 0.5,
+    originY: 0.5,
+    originZ: 1.5,
+    rigType: '',
+    headHasEyelids: false,
+    canvasExtra: {},
+    nodes: {},
+    edges: {},
+    parts: {},
+    components: {},
+    rootChildren: [],
+    animationsXml: {},
+  };
+}
+
 export function createStarterDocument(): DustDocument {
   const bodyPartId = createUuid();
   const armPartId = createUuid();

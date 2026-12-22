@@ -21,7 +21,7 @@ import type {
   DustPart,
   MeshPayload,
 } from '../model/types';
-import { COMBINE_MODES, CUT_FACES, PART_PALETTE, RIG_TEMPLATES } from '../model/presets';
+import { COMBINE_MODES, CUT_FACES, PART_PALETTE, PART_TARGETS, RIG_TEMPLATES } from '../model/presets';
 import { getComponentForPart } from '../model/xml';
 
 interface InspectorPanelProps {
@@ -29,14 +29,24 @@ interface InspectorPanelProps {
   mesh: MeshPayload | null;
   appMode: AppMode;
   selectedNodeId: string | null;
+  selectedNodeIds: string[];
   selectedPartId: string | null;
   onSelectPart: (partId: string) => void;
   onUpdateNode: (nodeId: string, patch: Partial<Pick<DustNode, 'x' | 'y' | 'z' | 'radius'>>, commit: boolean) => void;
+  onUpdateNodeExtra: (nodeId: string, key: string, value: string | undefined) => void;
   onDeleteNode: (nodeId: string) => void;
+  onDeleteSelectedNodes: () => void;
+  onScaleSelectedRadius: (factor: number) => void;
+  onCenterSelectedOnAxis: () => void;
+  onConnectSelectedNodes: () => void;
+  onClearSelection: () => void;
   onUpdatePart: (partId: string, patch: Partial<DustPart>) => void;
   onUpdateComponent: (compId: string, patch: Partial<DustComponent>) => void;
   onAddPart: () => void;
   onDeletePart: (partId: string) => void;
+  onCloseLoop: (partId: string) => void;
+  onApplyMirror: (partId: string) => void;
+  onImportGlb: (file: File) => void;
   // Rig props
   rigBonesTemplate: { name: string; parent: string }[];
   selectedBoneName: string | null;
@@ -73,14 +83,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   mesh,
   appMode,
   selectedNodeId,
+  selectedNodeIds,
   selectedPartId,
   onSelectPart,
   onUpdateNode,
+  onUpdateNodeExtra,
   onDeleteNode,
+  onDeleteSelectedNodes,
+  onScaleSelectedRadius,
+  onCenterSelectedOnAxis,
+  onConnectSelectedNodes,
+  onClearSelection,
   onUpdatePart,
   onUpdateComponent,
   onAddPart,
   onDeletePart,
+  onCloseLoop,
+  onApplyMirror,
+  onImportGlb,
   rigBonesTemplate,
   selectedBoneName,
   onSelectBoneName,
@@ -320,9 +340,55 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   }
 
   // MODEL MODE INSPECTOR
+  const multiCount = selectedNodeIds.length;
+  const nodeDeformW = selectedNode?.extra?.deformWidth ? parseFloat(selectedNode.extra.deformWidth) : 1;
+  const nodeDeformT = selectedNode?.extra?.deformThickness ? parseFloat(selectedNode.extra.deformThickness) : 1;
+  const partCutRot = activePart?.extra?.cutRotation ? parseFloat(activePart.extra.cutRotation) : 0;
+  const partDeformUnified = activePart?.extra?.deformUnified === 'true';
+
   return (
     <div className="inspector-scroll">
-      {selectedNode && (
+      {multiCount > 1 && (
+        <section className="insp-section">
+          <div className="insp-row-between">
+            <div className="insp-title">Selected Group ({multiCount})</div>
+            <button className="chip-btn" onClick={onClearSelection}>
+              Clear
+            </button>
+          </div>
+          <div className="toggle-grid">
+            <button className="toggle-pill" onClick={() => onScaleSelectedRadius(0.87)}>
+              Radius -15%
+            </button>
+            <button className="toggle-pill" onClick={() => onScaleSelectedRadius(1.15)}>
+              Radius +15%
+            </button>
+            <button className="toggle-pill" onClick={onCenterSelectedOnAxis}>
+              Center X = 0
+            </button>
+            {multiCount === 2 ? (
+              <button className="toggle-pill" onClick={onConnectSelectedNodes}>
+                Connect 2
+              </button>
+            ) : (
+              <button className="toggle-pill" onClick={onDeleteSelectedNodes} style={{ color: '#ff6b6b' }}>
+                Delete {multiCount}
+              </button>
+            )}
+          </div>
+          {multiCount === 2 && (
+            <button
+              className="chip-btn danger"
+              style={{ width: '100%', justifyContent: 'center', marginTop: 4 }}
+              onClick={onDeleteSelectedNodes}
+            >
+              <Trash2 size={13} /> Delete 2 Nodes
+            </button>
+          )}
+        </section>
+      )}
+
+      {selectedNode && multiCount <= 1 && (
         <section className="insp-section">
           <div className="insp-row-between">
             <div className="insp-title">Selected Node</div>
@@ -350,6 +416,38 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             onPointerUp={() => onUpdateNode(selectedNode.id, {}, true)}
             className="insp-slider"
           />
+          <div className="insp-row-between" style={{ marginTop: 4 }}>
+            <span className="insp-label">Node Width</span>
+            <span className="mono-small">{nodeDeformW.toFixed(2)}</span>
+          </div>
+          <input
+            type="range"
+            min={0.2}
+            max={2.0}
+            step={0.05}
+            value={nodeDeformW}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              onUpdateNodeExtra(selectedNode.id, 'deformWidth', Math.abs(v - 1) < 0.01 ? undefined : v.toFixed(2));
+            }}
+            className="insp-slider"
+          />
+          <div className="insp-row-between" style={{ marginTop: 4 }}>
+            <span className="insp-label">Node Thickness</span>
+            <span className="mono-small">{nodeDeformT.toFixed(2)}</span>
+          </div>
+          <input
+            type="range"
+            min={0.2}
+            max={2.0}
+            step={0.05}
+            value={nodeDeformT}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              onUpdateNodeExtra(selectedNode.id, 'deformThickness', Math.abs(v - 1) < 0.01 ? undefined : v.toFixed(2));
+            }}
+            className="insp-slider"
+          />
           <div className="coord-grid">
             <span>X: {(selectedNode.x - doc.originX).toFixed(3)}</span>
             <span>Y: {(doc.originY - selectedNode.y).toFixed(3)}</span>
@@ -371,14 +469,28 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
           </div>
 
-          <div className="palette-row">
+          <input
+            type="text"
+            className="part-name-input"
+            value={activeComp.name}
+            placeholder="Part name..."
+            onChange={(e) => onUpdateComponent(activeComp.id, { name: e.target.value })}
+            aria-label="Part name"
+          />
+
+          <label className="color-picker-row" title="Open full color picker">
+            <span className="color-picker-swatch" style={{ background: activeComp.color }} />
+            <span className="color-picker-label">Color Picker</span>
+            <span className="mono-small">{activeComp.color.toUpperCase()}</span>
             <input
               type="color"
               value={activeComp.color}
               onChange={(e) => onUpdateComponent(activeComp.id, { color: e.target.value })}
-              className="color-input"
-              title="Part color"
+              className="color-input-hidden"
             />
+          </label>
+
+          <div className="palette-row">
             {PART_PALETTE.map((hex) => (
               <button
                 key={hex}
@@ -397,6 +509,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             >
               <FlipHorizontal2 size={14} /> Mirror X
             </button>
+            {activePart.xMirrored && (
+              <button
+                className="toggle-pill"
+                onClick={() => onApplyMirror(activePart.id)}
+                title="Convert mirrored copy into its own independent editable part"
+              >
+                Apply Mirror
+              </button>
+            )}
             <button
               className={`toggle-pill ${activePart.subdived ? 'active' : ''}`}
               onClick={() => onUpdatePart(activePart.id, { subdived: !activePart.subdived })}
@@ -415,7 +536,67 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             >
               Chamfer
             </button>
+            <button
+              className={`toggle-pill ${partDeformUnified ? 'active' : ''}`}
+              onClick={() =>
+                onUpdatePart(activePart.id, {
+                  extra: {
+                    ...activePart.extra,
+                    deformUnified: partDeformUnified ? 'false' : 'true',
+                  },
+                })
+              }
+              title="Use average/unified base plane for thickness deformation"
+            >
+              Unified Base
+            </button>
           </div>
+
+          <div className="field-row">
+            <span className="insp-label">Target</span>
+            <select
+              className="insp-select compact"
+              value={activePart.target || 'Model'}
+              disabled={activePart.target === 'ImportedModel'}
+              onChange={(e) => onUpdatePart(activePart.id, { target: e.target.value })}
+            >
+              {PART_TARGETS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+              {activePart.target === 'ImportedModel' && (
+                <option value="ImportedModel">Imported GLB</option>
+              )}
+            </select>
+          </div>
+
+          {activePart.target === 'StitchingLoop' && (
+            <div className="toggle-grid" style={{ marginTop: 4 }}>
+              <button
+                className="toggle-pill"
+                onClick={() => onCloseLoop(activePart.id)}
+                title="Connect the open endpoints of this part into a closed loop"
+              >
+                Close Loop
+              </button>
+              <button
+                className={`toggle-pill ${activePart.extra?.fillLoopInterior === 'true' ? 'active' : ''}`}
+                onClick={() =>
+                  onUpdatePart(activePart.id, {
+                    extra: {
+                      ...activePart.extra,
+                      fillLoopInterior:
+                        activePart.extra?.fillLoopInterior === 'true' ? 'false' : 'true',
+                    },
+                  })
+                }
+                title="Fill the inside of this closed stitching loop"
+              >
+                Fill Interior
+              </button>
+            </div>
+          )}
 
           <div className="field-row">
             <span className="insp-label">Combine</span>
@@ -464,15 +645,94 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             }
             className="insp-slider"
           />
+
+          <div className="insp-row-between" style={{ marginTop: 6 }}>
+            <span className="insp-label">Deform Thickness</span>
+            <span className="mono-small">{(activePart.deformThickness ?? 1).toFixed(2)}</span>
+          </div>
+          <input
+            type="range"
+            min={0.2}
+            max={2.0}
+            step={0.05}
+            value={activePart.deformThickness ?? 1}
+            onChange={(e) =>
+              onUpdatePart(activePart.id, {
+                deformThickness:
+                  parseFloat(e.target.value) === 1 ? undefined : parseFloat(e.target.value),
+              })
+            }
+            className="insp-slider"
+          />
+
+          <div className="insp-row-between" style={{ marginTop: 6 }}>
+            <span className="insp-label">Cut Rotation</span>
+            <span className="mono-small">{Math.round(partCutRot * 180)}°</span>
+          </div>
+          <input
+            type="range"
+            min={-1}
+            max={1}
+            step={0.05}
+            value={partCutRot}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              const nextExtra = { ...activePart.extra };
+              if (Math.abs(v) < 0.01) delete nextExtra.cutRotation;
+              else nextExtra.cutRotation = v.toFixed(2);
+              onUpdatePart(activePart.id, { extra: nextExtra });
+            }}
+            className="insp-slider"
+          />
+
+          <div className="insp-row-between" style={{ marginTop: 6 }}>
+            <span className="insp-label">Hollow</span>
+            <span className="mono-small">
+              {(activePart.hollowThickness ?? 0) > 0
+                ? `${Math.round((activePart.hollowThickness ?? 0) * 100)}%`
+                : 'Solid'}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={0.9}
+            step={0.05}
+            value={activePart.hollowThickness ?? 0}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              onUpdatePart(activePart.id, { hollowThickness: v > 0 ? v : undefined });
+            }}
+            className="insp-slider"
+          />
         </section>
       )}
 
       <section className="insp-section">
         <div className="insp-row-between">
           <div className="insp-title">Parts ({partComponents.length})</div>
-          <button className="chip-btn accent" onClick={onAddPart}>
-            <Plus size={13} /> New Part
-          </button>
+          <div style={{ display: 'flex', gap: 5 }}>
+            <label
+              className="chip-btn"
+              style={{ cursor: 'pointer' }}
+              title="Import a .glb / .gltf mesh as a deformable Dust3D part"
+            >
+              Import GLB
+              <input
+                type="file"
+                accept=".glb,.gltf"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onImportGlb(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <button className="chip-btn accent" onClick={onAddPart}>
+              <Plus size={13} /> New Part
+            </button>
+          </div>
         </div>
         <div className="parts-list">
           {partComponents.map(({ part, comp, nodeCount }, idx) => {
@@ -489,7 +749,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 />
                 <span className="part-label">
                   {comp?.name || `Part ${idx + 1}`}
-                  <small> · {nodeCount}n{part.xMirrored ? ' · M' : ''}</small>
+                  <small>
+                    {' '}· {nodeCount}n
+                    {part.xMirrored ? ' · M' : ''}
+                    {part.target === 'StitchingLoop' ? ' · Loop' : ''}
+                    {part.target === 'ImportedModel' ? ' · GLB' : ''}
+                  </small>
                 </span>
                 <button
                   className="icon-mini"
@@ -500,6 +765,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                   title={part.visible ? 'Hide part' : 'Show part'}
                 >
                   {part.visible ? <Eye size={14} /> : <EyeOff size={14} />}
+                </button>
+                <button
+                  className="icon-mini"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeletePart(part.id);
+                  }}
+                  title="Delete part"
+                  style={{ color: '#ff6b6b' }}
+                >
+                  <Trash2 size={13} />
                 </button>
               </div>
             );

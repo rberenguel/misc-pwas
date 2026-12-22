@@ -338,7 +338,10 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
 
       const controls = new OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
-      controls.dampingFactor = 0.08;
+      controls.dampingFactor = 0.1;
+      controls.screenSpacePanning = true;
+      controls.rotateSpeed = 0.85;
+      controls.zoomSpeed = 1.1;
       controls.minDistance = 0.15;
       controls.maxDistance = 15;
       controls.target.set(0, 0.45, 0);
@@ -403,6 +406,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       let lastReport = 0;
       let dampingFrames = 0;
       let isUserInteracting = false;
+      let isUpdatingControls = false;
 
       // Scratch arrays for per-frame blended skinning matrices
       let blendedSkin = new Float32Array(0);
@@ -577,19 +581,26 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         }
 
         const prevPosX = camera.position.x, prevPosY = camera.position.y, prevPosZ = camera.position.z;
+        const prevTgtX = controls.target.x, prevTgtY = controls.target.y, prevTgtZ = controls.target.z;
+        isUpdatingControls = true;
         controls.update();
+        isUpdatingControls = false;
         renderer.render(scene, camera);
 
         const moved =
           Math.abs(camera.position.x - prevPosX) +
           Math.abs(camera.position.y - prevPosY) +
-          Math.abs(camera.position.z - prevPosZ);
+          Math.abs(camera.position.z - prevPosZ) +
+          Math.abs(controls.target.x - prevTgtX) +
+          Math.abs(controls.target.y - prevTgtY) +
+          Math.abs(controls.target.z - prevTgtZ);
 
-        // Only keep scheduling frames while actively animating, dragging camera, or damping hasn't settled!
+        // Keep rendering smoothly while animating, dragging camera, or damping hasn't settled;
+        // drop to literal 0 FPS once still.
         const needsContinuous =
           (animActive && isPlayingRef.current && scrubTimeRef.current === null) ||
           isUserInteracting ||
-          (dampingFrames > 0 && moved > 1e-5);
+          (dampingFrames > 0 && (dampingFrames > 38 || moved > 1e-5));
 
         if (dampingFrames > 0) dampingFrames--;
 
@@ -628,15 +639,18 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
 
       const onControlStart = () => {
         isUserInteracting = true;
+        dampingFrames = 40;
         scheduleRender();
       };
       const onControlEnd = () => {
         isUserInteracting = false;
-        dampingFrames = 45;
+        dampingFrames = 40;
         scheduleRender();
       };
       const onControlChange = () => {
-        if (!isUserInteracting && dampingFrames === 0) dampingFrames = 20;
+        // Ignore events emitted by our own controls.update() inside renderFrame
+        if (isUpdatingControls) return;
+        dampingFrames = 40;
         scheduleRender();
       };
 

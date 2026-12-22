@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import {
+  BoxSelect,
   FlipHorizontal2,
   MousePointer2,
   PenTool,
@@ -70,6 +71,14 @@ export const TouchThumbRail: React.FC<TouchThumbRailProps> = ({
         aria-label="Select tool"
       >
         <MousePointer2 size={20} />
+      </button>
+      <button
+        className={`rail-btn ${toolMode === 'box' ? 'active' : ''}`}
+        onClick={() => onToolModeChange('box')}
+        title="Box Select Multiple Nodes"
+        aria-label="Box select tool"
+      >
+        <BoxSelect size={20} />
       </button>
       <button
         className={`rail-btn ${toolMode === 'add' ? 'active' : ''}`}

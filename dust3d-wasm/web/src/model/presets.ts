@@ -59,6 +59,14 @@ export const CUT_FACES = [
 
 export const COMBINE_MODES = ['Normal', 'Uncombined', 'Inversion'] as const;
 
+export const PART_TARGETS = [
+  { value: 'Model', label: 'Model (Tube)' },
+  { value: 'StitchingLoop', label: 'Stitching Loop (Face)' },
+  { value: 'StitchingLine', label: 'Stitching Line' },
+  { value: 'CutFace', label: 'Cut Face' },
+  { value: 'Hair', label: 'Hair Lock' },
+] as const;
+
 export const PART_PALETTE = [
   '#e4e2dd',
   '#cb9f74',

@@ -2,6 +2,15 @@
 
 interface Dust3DEngineInstance {
   resetCache(): void;
+  setImportedModel(
+    modelId: string,
+    positions: Float32Array,
+    normals: Float32Array,
+    indices: Uint32Array,
+    colors: Float32Array
+  ): void;
+  removeImportedModel(modelId: string): void;
+  clearImportedModels(): void;
   generate(xmlString: string, rigXmlString: string, applyPaintedShading: boolean): any;
   listAnimations(rigType: string): any[];
   generateAnimation(clipName: string, withSound: boolean): any;
@@ -48,6 +57,30 @@ self.onmessage = async (event: MessageEvent) => {
 
     if (type === 'resetCache') {
       eng.resetCache();
+      self.postMessage({ id, ok: true, result: true });
+      return;
+    }
+
+    if (type === 'setImportedModel') {
+      eng.setImportedModel(
+        payload.modelId,
+        payload.positions,
+        payload.normals,
+        payload.indices,
+        payload.colors
+      );
+      self.postMessage({ id, ok: true, result: true });
+      return;
+    }
+
+    if (type === 'removeImportedModel') {
+      eng.removeImportedModel(payload.modelId);
+      self.postMessage({ id, ok: true, result: true });
+      return;
+    }
+
+    if (type === 'clearImportedModels') {
+      eng.clearImportedModels();
       self.postMessage({ id, ok: true, result: true });
       return;
     }

@@ -121,7 +121,7 @@ export interface AnimationPayload {
 }
 
 export type AppMode = 'model' | 'rig' | 'animate';
-export type ToolMode = 'select' | 'add';
+export type ToolMode = 'select' | 'box' | 'add';
 export type ProfileAxis = 'both' | 'front' | 'side';
-export type ViewportLayout = 'split' | 'canvas' | '3d';
+export type ViewportLayout = 'split' | 'pip' | 'canvas' | '3d';
 export type RenderStyle = 'shaded' | 'clay' | 'wireframe';

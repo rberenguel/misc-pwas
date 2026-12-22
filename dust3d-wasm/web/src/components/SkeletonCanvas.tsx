@@ -9,16 +9,33 @@ interface SkeletonCanvasProps {
   profile: ProfileAxis;
   onProfileChange: (p: ProfileAxis) => void;
   selectedNodeId: string | null;
+  selectedNodeIds: string[];
   selectedPartId: string | null;
   selectedBoneName: string | null;
   onSelectNode: (nodeId: string | null) => void;
+  onSelectNodes: (nodeIds: string[], primaryId?: string | null) => void;
   onMoveNode: (
     nodeId: string,
     patch: Partial<Pick<DustNode, 'x' | 'y' | 'z' | 'radius'>>,
     commit: boolean
   ) => void;
+  onMoveNodesDelta: (
+    nodeIds: string[],
+    delta: { dx?: number; dy?: number; dz?: number },
+    commit: boolean
+  ) => void;
   onAddNode: (x: number, y: number, z: number, fromNodeId: string | null) => void;
+  onInsertNodeOnEdge: (edgeId: string, t: number) => void;
+  onDeleteEdge: (edgeId: string) => void;
   onAssignEdgeBone: (edgeId: string, boneName: string) => void;
+  onSelectPartNodes: (partId: string) => void;
+  onSelectConnectedNodes: (nodeId: string) => void;
+  onConnectSelectedNodes: () => void;
+  onCenterSelectedOnAxis: () => void;
+  onScaleSelectedRadius: (factor: number) => void;
+  onDeleteSelectedNodes: () => void;
+  onAddPart: () => void;
+  onApplyMirror: (partId: string) => void;
   turnaroundUrl: string | null;
   turnaroundOpacity: number;
   turnaroundScale: number;
@@ -69,12 +86,25 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
   profile,
   onProfileChange,
   selectedNodeId,
+  selectedNodeIds,
   selectedPartId,
   selectedBoneName,
   onSelectNode,
+  onSelectNodes,
   onMoveNode,
+  onMoveNodesDelta,
   onAddNode,
+  onInsertNodeOnEdge,
+  onDeleteEdge,
   onAssignEdgeBone,
+  onSelectPartNodes,
+  onSelectConnectedNodes,
+  onConnectSelectedNodes,
+  onCenterSelectedOnAxis,
+  onScaleSelectedRadius,
+  onDeleteSelectedNodes,
+  onAddPart,
+  onApplyMirror,
   turnaroundUrl,
   turnaroundOpacity,
   turnaroundScale,
@@ -89,6 +119,19 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
   const [view, setView] = useState<ViewTransform>({ cx: 0.5, cy: 0.5, scale: 420 });
   const bgImageRef = useRef<HTMLImageElement | null>(null);
   const [bgLoadedTick, setBgLoadedTick] = useState(0);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    worldX: number;
+    worldY: number;
+    worldZ: number;
+    hitNodeId: string | null;
+    hitEdge: { edgeId: string; t: number } | null;
+  } | null>(null);
+
+  const selectedSet = new Set(selectedNodeIds);
+  if (selectedNodeId) selectedSet.add(selectedNodeId);
 
   const pointersRef = useRef<Map<number, { x: number; y: number; startX: number; startY: number; pointerType: string }>>(new Map());
   const tapGestureRef = useRef<{ startTime: number; maxTouchCount: number; moved: boolean } | null>(null);
@@ -104,8 +147,18 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
         origCx: number;
         origCy: number;
       }
-    | { kind: 'node'; nodeId: string; hitProfile: SingleProfile; mirrored: boolean; moved: boolean }
+    | {
+        kind: 'node';
+        nodeId: string;
+        groupIds: string[];
+        hitProfile: SingleProfile;
+        mirrored: boolean;
+        lastU: number;
+        lastV: number;
+        moved: boolean;
+      }
     | { kind: 'radius'; nodeId: string; hitProfile: SingleProfile; mirrored: boolean; moved: boolean }
+    | { kind: 'marquee'; startX: number; startY: number; additive: boolean }
   >(null);
 
   const activeProfiles: SingleProfile[] =
@@ -425,7 +478,8 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
           const comp = getComponentForPart(doc, node.partId);
           const [sx, sy] = worldToScreen(getNodeU(node, p), node.y, width, height);
           const rPx = Math.max(4, node.radius * view.scale);
-          const isSel = node.id === selectedNodeId;
+          const isPrimarySel = node.id === selectedNodeId;
+          const isSel = selectedSet.has(node.id);
           const isPartActive = node.partId === selectedPartId;
 
           const baseColor = comp?.color ?? '#74c0fc';
@@ -439,7 +493,7 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
             : isPartActive
             ? baseColor
             : 'rgba(210, 220, 236, 0.55)';
-          ctx.lineWidth = isSel ? 2.4 : isPartActive ? 1.7 : 1.2;
+          ctx.lineWidth = isPrimarySel ? 2.5 : isSel ? 2.1 : isPartActive ? 1.7 : 1.2;
 
           ctx.beginPath();
           ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
@@ -451,7 +505,7 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
           ctx.arc(sx, sy, isSel ? 4.2 : 2.8, 0, Math.PI * 2);
           ctx.fill();
 
-          if (isSel && appMode === 'model') {
+          if (isPrimarySel && appMode === 'model') {
             const hx = sx + rPx;
             const hy = sy;
             ctx.fillStyle = '#181c23';
@@ -463,6 +517,22 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
             ctx.stroke();
           }
         }
+      }
+
+      // Marquee selection box
+      if (marquee) {
+        const mx = Math.min(marquee.x1, marquee.x2);
+        const my = Math.min(marquee.y1, marquee.y2);
+        const mw = Math.abs(marquee.x2 - marquee.x1);
+        const mh = Math.abs(marquee.y2 - marquee.y1);
+        ctx.save();
+        ctx.fillStyle = 'rgba(56, 217, 169, 0.12)';
+        ctx.strokeStyle = '#38d9a9';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 4]);
+        ctx.fillRect(mx, my, mw, mh);
+        ctx.strokeRect(mx, my, mw, mh);
+        ctx.restore();
       }
 
       ctx.restore();
@@ -477,6 +547,7 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     view,
     profile,
     selectedNodeId,
+    selectedNodeIds,
     selectedPartId,
     selectedBoneName,
     appMode,
@@ -484,6 +555,7 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     turnaroundScale,
     touchMode,
     bgLoadedTick,
+    marquee,
   ]);
 
   const findHitNode = (
@@ -545,27 +617,54 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
       : null;
   };
 
-  const findHitEdge = (sx: number, sy: number, width: number, height: number): string | null => {
-    let best: { id: string; d: number } | null = null;
+  const findHitEdge = (
+    sx: number,
+    sy: number,
+    width: number,
+    height: number
+  ): { edgeId: string; t: number } | null => {
+    let bestId: string | null = null;
+    let bestDist = Infinity;
+    let bestT = 0.5;
+    const hitDist = touchMode ? 20 : 14;
     for (const p of activeProfiles) {
+      const originU = getOriginU(doc, p);
       for (const edge of Object.values(doc.edges)) {
         const part = doc.parts[edge.partId];
-        if (part && !part.visible) continue;
+        if (part && (!part.visible || part.locked)) continue;
         const n1 = doc.nodes[edge.from];
         const n2 = doc.nodes[edge.to];
         if (!n1 || !n2) continue;
+
+        const checkSeg = (x1: number, y1: number, x2: number, y2: number) => {
+          const d = distToSegment(sx, sy, x1, y1, x2, y2);
+          if (d <= hitDist && d < bestDist) {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const lenSq = dx * dx + dy * dy;
+            bestId = edge.id;
+            bestDist = d;
+            bestT = lenSq > 1e-6 ? Math.max(0.05, Math.min(0.95, ((sx - x1) * dx + (sy - y1) * dy) / lenSq)) : 0.5;
+          }
+        };
+
         const [x1, y1] = worldToScreen(getNodeU(n1, p), n1.y, width, height);
         const [x2, y2] = worldToScreen(getNodeU(n2, p), n2.y, width, height);
-        const d = distToSegment(sx, sy, x1, y1, x2, y2);
-        if (d <= 16 && (!best || d < best.d)) {
-          best = { id: edge.id, d };
+        checkSeg(x1, y1, x2, y2);
+
+        if (p === 'front' && part?.xMirrored) {
+          const [mx1, my1] = worldToScreen(2 * originU - n1.x, n1.y, width, height);
+          const [mx2, my2] = worldToScreen(2 * originU - n2.x, n2.y, width, height);
+          checkSeg(mx1, my1, mx2, my2);
         }
       }
     }
-    return best ? best.id : null;
+    return bestId ? { edgeId: bestId, t: bestT } : null;
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button === 2) return; // Handled by onContextMenu
+    if (contextMenu) setContextMenu(null);
     const canvas = canvasRef.current;
     if (!canvas) return;
     canvas.setPointerCapture(e.pointerId);
@@ -642,14 +741,15 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     }
 
     if (appMode === 'rig' && selectedBoneName) {
-      const hitEdgeId = findHitEdge(sx, sy, rect.width, rect.height);
-      if (hitEdgeId) {
-        onAssignEdgeBone(hitEdgeId, selectedBoneName);
+      const hitEdge = findHitEdge(sx, sy, rect.width, rect.height);
+      if (hitEdge) {
+        onAssignEdgeBone(hitEdge.edgeId, selectedBoneName);
         return;
       }
     }
 
     const hit = findHitNode(sx, sy, rect.width, rect.height);
+    const [worldU, worldV] = screenToWorld(sx, sy, rect.width, rect.height);
 
     if (toolMode === 'add' && appMode === 'model') {
       if (hit) {
@@ -657,11 +757,19 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
         dragStateRef.current = {
           kind: 'node',
           nodeId: hit.nodeId,
+          groupIds: [hit.nodeId],
           hitProfile: hit.hitProfile,
           mirrored: hit.mirrored,
+          lastU: worldU,
+          lastV: worldV,
           moved: false,
         };
       } else {
+        const hitEdge = findHitEdge(sx, sy, rect.width, rect.height);
+        if (hitEdge) {
+          onInsertNodeOnEdge(hitEdge.edgeId, hitEdge.t);
+          return;
+        }
         const [u, v] = screenToWorld(sx, sy, rect.width, rect.height);
         const refNode = selectedNodeId ? doc.nodes[selectedNodeId] : null;
         const targetProfile: SingleProfile =
@@ -678,10 +786,43 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     }
 
     if (hit) {
-      onSelectNode(hit.nodeId);
+      if (e.shiftKey && !hit.isRadiusHandle) {
+        const nextSet = new Set(selectedSet);
+        if (nextSet.has(hit.nodeId)) {
+          nextSet.delete(hit.nodeId);
+        } else {
+          nextSet.add(hit.nodeId);
+        }
+        const nextArr = Array.from(nextSet);
+        onSelectNodes(nextArr, nextArr.includes(hit.nodeId) ? hit.nodeId : nextArr[0] ?? null);
+        return;
+      }
+
+      const alreadyInGroup = selectedSet.has(hit.nodeId) && selectedSet.size > 1;
+      const groupIds = alreadyInGroup ? Array.from(selectedSet) : [hit.nodeId];
+      if (!alreadyInGroup) {
+        onSelectNode(hit.nodeId);
+      }
       dragStateRef.current = hit.isRadiusHandle
         ? { kind: 'radius', nodeId: hit.nodeId, hitProfile: hit.hitProfile, mirrored: hit.mirrored, moved: false }
-        : { kind: 'node', nodeId: hit.nodeId, hitProfile: hit.hitProfile, mirrored: hit.mirrored, moved: false };
+        : {
+            kind: 'node',
+            nodeId: hit.nodeId,
+            groupIds,
+            hitProfile: hit.hitProfile,
+            mirrored: hit.mirrored,
+            lastU: worldU,
+            lastV: worldV,
+            moved: false,
+          };
+    } else if (toolMode === 'box' || e.shiftKey) {
+      dragStateRef.current = {
+        kind: 'marquee',
+        startX: sx,
+        startY: sy,
+        additive: e.shiftKey,
+      };
+      setMarquee({ x1: sx, y1: sy, x2: sx, y2: sy });
     } else {
       dragStateRef.current = {
         kind: 'pan',
@@ -736,14 +877,31 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
       return;
     }
 
+    if (drag.kind === 'marquee') {
+      setMarquee({ x1: drag.startX, y1: drag.startY, x2: sx, y2: sy });
+      return;
+    }
+
     if (drag.kind === 'node') {
       const [u, v] = screenToWorld(sx, sy, rect.width, rect.height);
+      const du = u - drag.lastU;
+      const dv = v - drag.lastV;
+      drag.lastU = u;
+      drag.lastV = v;
       drag.moved = true;
-      if (drag.hitProfile === 'front') {
-        const nextX = drag.mirrored ? 2 * doc.originX - u : u;
-        onMoveNode(drag.nodeId, { x: nextX, y: v }, false);
+      if (drag.groupIds.length > 1) {
+        if (drag.hitProfile === 'front') {
+          onMoveNodesDelta(drag.groupIds, { dx: drag.mirrored ? -du : du, dy: dv }, false);
+        } else {
+          onMoveNodesDelta(drag.groupIds, { dz: du, dy: dv }, false);
+        }
       } else {
-        onMoveNode(drag.nodeId, { z: u, y: v }, false);
+        if (drag.hitProfile === 'front') {
+          const nextX = drag.mirrored ? 2 * doc.originX - u : u;
+          onMoveNode(drag.nodeId, { x: nextX, y: v }, false);
+        } else {
+          onMoveNode(drag.nodeId, { z: u, y: v }, false);
+        }
       }
       return;
     }
@@ -764,7 +922,47 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     pointersRef.current.delete(e.pointerId);
     const drag = dragStateRef.current;
-    if (drag && (drag.kind === 'node' || drag.kind === 'radius') && drag.moved) {
+    if (drag && drag.kind === 'marquee') {
+      const canvas = canvasRef.current;
+      if (canvas && marquee) {
+        const rect = canvas.getBoundingClientRect();
+        const minX = Math.min(marquee.x1, marquee.x2);
+        const maxX = Math.max(marquee.x1, marquee.x2);
+        const minY = Math.min(marquee.y1, marquee.y2);
+        const maxY = Math.max(marquee.y1, marquee.y2);
+        const nextSet = new Set<string>(drag.additive ? selectedSet : []);
+        if (maxX - minX > 4 || maxY - minY > 4) {
+          for (const p of activeProfiles) {
+            const originU = getOriginU(doc, p);
+            for (const node of Object.values(doc.nodes)) {
+              const part = doc.parts[node.partId];
+              if (part && (!part.visible || part.locked)) continue;
+              const [nsx, nsy] = worldToScreen(getNodeU(node, p), node.y, rect.width, rect.height);
+              if (nsx >= minX && nsx <= maxX && nsy >= minY && nsy <= maxY) {
+                nextSet.add(node.id);
+              } else if (p === 'front' && part?.xMirrored) {
+                const [msx, msy] = worldToScreen(2 * originU - node.x, node.y, rect.width, rect.height);
+                if (msx >= minX && msx <= maxX && msy >= minY && msy <= maxY) {
+                  nextSet.add(node.id);
+                }
+              }
+            }
+          }
+          const arr = Array.from(nextSet);
+          onSelectNodes(arr, arr[0] ?? null);
+          if (arr.length > 0) onGestureToast?.(`Selected ${arr.length} node${arr.length > 1 ? 's' : ''}`);
+        } else if (!drag.additive) {
+          onSelectNodes([], null);
+        }
+      }
+      setMarquee(null);
+    } else if (drag && drag.kind === 'node' && drag.moved) {
+      if (drag.groupIds.length > 1) {
+        onMoveNodesDelta(drag.groupIds, {}, true);
+      } else {
+        onMoveNode(drag.nodeId, {}, true);
+      }
+    } else if (drag && drag.kind === 'radius' && drag.moved) {
       onMoveNode(drag.nodeId, {}, true);
     }
     if (pointersRef.current.size === 0) {
@@ -812,6 +1010,47 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     });
   };
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const hit = findHitNode(sx, sy, rect.width, rect.height);
+    const hitEdge = hit ? null : findHitEdge(sx, sy, rect.width, rect.height);
+    if (hit && !selectedSet.has(hit.nodeId)) {
+      onSelectNode(hit.nodeId);
+    }
+    const [u, v] = screenToWorld(sx, sy, rect.width, rect.height);
+    const refNode = selectedNodeId ? doc.nodes[selectedNodeId] : null;
+    const targetProfile: SingleProfile =
+      profile === 'both'
+        ? u < (doc.originX + doc.originZ) * 0.5
+          ? 'front'
+          : 'side'
+        : profile;
+    const worldX = targetProfile === 'front' ? u : refNode ? refNode.x : doc.originX;
+    const worldZ = targetProfile === 'side' ? u : refNode ? refNode.z : doc.originZ;
+    setContextMenu({
+      x: Math.min(sx, Math.max(8, rect.width - 210)),
+      y: Math.min(sy, Math.max(8, rect.height - 280)),
+      worldX,
+      worldY: v,
+      worldZ,
+      hitNodeId: hit?.nodeId ?? null,
+      hitEdge,
+    });
+  };
+
+  const canConnectTwo = (() => {
+    if (selectedSet.size !== 2) return false;
+    const [aId, bId] = Array.from(selectedSet);
+    const a = doc.nodes[aId];
+    const b = doc.nodes[bId];
+    return Boolean(a && b && a.partId === b.partId);
+  })();
+
   return (
     <div ref={wrapRef} className="skeleton-canvas-wrap">
       <canvas
@@ -822,7 +1061,167 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
+        onContextMenu={handleContextMenu}
       />
+      {contextMenu && (
+        <div
+          className="canvas-context-menu"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {contextMenu.hitEdge && (
+            <>
+              <button
+                onClick={() => {
+                  onInsertNodeOnEdge(contextMenu.hitEdge!.edgeId, contextMenu.hitEdge!.t);
+                  setContextMenu(null);
+                }}
+              >
+                Insert Node on Edge
+              </button>
+              <button
+                className="danger"
+                onClick={() => {
+                  onDeleteEdge(contextMenu.hitEdge!.edgeId);
+                  setContextMenu(null);
+                }}
+              >
+                Break Edge
+              </button>
+              <div className="ctx-divider" />
+            </>
+          )}
+          {contextMenu.hitNodeId && (
+            <>
+              <button
+                onClick={() => {
+                  onSelectConnectedNodes(contextMenu.hitNodeId!);
+                  setContextMenu(null);
+                }}
+              >
+                Select Connected Chain
+              </button>
+              <button
+                onClick={() => {
+                  const n = doc.nodes[contextMenu.hitNodeId!];
+                  if (n) onSelectPartNodes(n.partId);
+                  setContextMenu(null);
+                }}
+              >
+                Select All in Part
+              </button>
+              {(() => {
+                const n = doc.nodes[contextMenu.hitNodeId!];
+                const p = n ? doc.parts[n.partId] : null;
+                if (!p?.xMirrored) return null;
+                return (
+                  <button
+                    onClick={() => {
+                      onApplyMirror(p.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    Apply Mirror (Split Part)
+                  </button>
+                );
+              })()}
+            </>
+          )}
+          {!contextMenu.hitNodeId && selectedPartId && (
+            <button
+              onClick={() => {
+                onSelectPartNodes(selectedPartId);
+                setContextMenu(null);
+              }}
+            >
+              Select All in Active Part
+            </button>
+          )}
+          {canConnectTwo && (
+            <button
+              onClick={() => {
+                onConnectSelectedNodes();
+                setContextMenu(null);
+              }}
+            >
+              Connect 2 Selected Nodes
+            </button>
+          )}
+          {selectedSet.size > 0 && (
+            <>
+              <button
+                onClick={() => {
+                  onCenterSelectedOnAxis();
+                  setContextMenu(null);
+                }}
+              >
+                Center on Symmetry Axis (X = 0)
+              </button>
+              <button
+                onClick={() => {
+                  onScaleSelectedRadius(1.15);
+                  setContextMenu(null);
+                }}
+              >
+                Scale Radius +15%
+              </button>
+              <button
+                onClick={() => {
+                  onScaleSelectedRadius(0.87);
+                  setContextMenu(null);
+                }}
+              >
+                Scale Radius -15%
+              </button>
+              <div className="ctx-divider" />
+              <button
+                className="danger"
+                onClick={() => {
+                  onDeleteSelectedNodes();
+                  setContextMenu(null);
+                }}
+              >
+                Delete Selected ({selectedSet.size})
+              </button>
+              <div className="ctx-divider" />
+            </>
+          )}
+          <button
+            onClick={() => {
+              onAddNode(contextMenu.worldX, contextMenu.worldY, contextMenu.worldZ, selectedNodeId);
+              setContextMenu(null);
+            }}
+          >
+            Add Node Here
+          </button>
+          <button
+            onClick={() => {
+              onAddPart();
+              setContextMenu(null);
+            }}
+          >
+            New Part
+          </button>
+          {selectedSet.size > 0 && (
+            <button
+              onClick={() => {
+                onSelectNodes([], null);
+                setContextMenu(null);
+              }}
+            >
+              Clear Selection
+            </button>
+          )}
+          <button
+            onClick={() => {
+              fitView();
+              setContextMenu(null);
+            }}
+          >
+            Fit View
+          </button>
+        </div>
+      )}
       <div className="canvas-overlay-top">
         <div className="segmented-mini">
           <button
@@ -858,9 +1257,11 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
           ? 'Pencil edits nodes · Finger pans · 2-tap Undo · 3-tap Redo'
           : touchMode
           ? 'Drag node · Left rail = Radius · 2-tap Undo · 3-tap Redo'
+          : toolMode === 'box'
+          ? 'Drag a box to select multiple nodes · Drag any selected node to move group'
           : toolMode === 'add'
-          ? 'Tap canvas to extrude a new connected node'
-          : 'Drag node · Drag orange ring for radius · Drop image for reference sheet'}
+          ? 'Tap empty canvas to extrude · Tap any edge to insert a node between'
+          : 'Drag node · Shift+Drag = Box select · Right-click = Menu'}
       </div>
     </div>
   );

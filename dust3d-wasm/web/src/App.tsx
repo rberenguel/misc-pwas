@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bone,
   Box,
+  BoxSelect,
   Columns2,
   Download,
   Eye,
@@ -46,6 +47,7 @@ import type {
   ViewportLayout,
 } from './model/types';
 import {
+  createEmptyDocument,
   createStarterDocument,
   createUuid,
   fixEdgeIds,
@@ -54,6 +56,7 @@ import {
   parseRigTemplateBones,
   serializeDustXml,
 } from './model/xml';
+import { parseGlbFile } from './model/glbImport';
 import { engineClient } from './worker/engineClient';
 
 const MAX_HISTORY = 40;
@@ -104,7 +107,10 @@ export function App() {
   const [appMode, setAppMode] = useState<AppMode>('model');
   const [toolMode, setToolMode] = useState<ToolMode>('select');
   const [profile, setProfile] = useState<ProfileAxis>('front');
-  const [layout, setLayout] = useState<ViewportLayout>('split');
+  const [layout, setLayout] = useState<ViewportLayout>('pip');
+  const [pipPos, setPipPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [pipLarge, setPipLarge] = useState(false);
+  const pipDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const [renderStyle, setRenderStyle] = useState<RenderStyle>('shaded');
   const [showWireframe, setShowWireframe] = useState(false);
   const [showBones, setShowBones] = useState(false);
@@ -130,6 +136,7 @@ export function App() {
 
   // Selection
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(null);
   const [selectedBoneName, setSelectedBoneName] = useState<string | null>(null);
 
@@ -377,26 +384,39 @@ export function App() {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && document.activeElement?.tagName !== 'INPUT') {
+        if (doc && selectedPartId) {
+          e.preventDefault();
+          handleSelectPartNodes(selectedPartId);
+        }
       } else if (e.key === 'a' && !e.metaKey && !e.ctrlKey && document.activeElement?.tagName !== 'INPUT') {
         setToolMode('add');
+      } else if (e.key === 'b' && !e.metaKey && !e.ctrlKey && document.activeElement?.tagName !== 'INPUT') {
+        setToolMode('box');
       } else if (e.key === 'v' && !e.metaKey && !e.ctrlKey && document.activeElement?.tagName !== 'INPUT') {
         setToolMode('select');
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNodeId && document.activeElement?.tagName !== 'INPUT') {
-        handleDeleteNode(selectedNodeId);
+      } else if (e.key === 'Escape') {
+        setSelectedNodeIds(selectedNodeId ? [selectedNodeId] : []);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedNodeIds.length > 0 || selectedNodeId) && document.activeElement?.tagName !== 'INPUT') {
+        handleDeleteSelectedNodes();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [history, future, doc, selectedNodeId]);
+  }, [history, future, doc, selectedNodeId, selectedNodeIds, selectedPartId]);
 
   // Preset loading
   const handleLoadPreset = async (presetId: string) => {
     setActivePresetId(presetId);
     setActiveAnim(null);
     setActiveAnimName(null);
+    await engineClient.clearImportedModels();
     await engineClient.resetCache();
     let nextDoc: DustDocument;
-    if (presetId === 'starter') {
+    if (presetId === 'empty') {
+      nextDoc = createEmptyDocument();
+      setToolMode('add');
+    } else if (presetId === 'starter') {
       nextDoc = fixEdgeIds(createStarterDocument());
     } else {
       const preset = EXAMPLE_MODELS.find((m) => m.id === presetId);
@@ -413,6 +433,7 @@ export function App() {
     setSelectedPartId(firstPartId);
     const firstNode = Object.values(nextDoc.nodes).find((n) => n.partId === firstPartId);
     setSelectedNodeId(firstNode?.id ?? null);
+    setSelectedNodeIds(firstNode ? [firstNode.id] : []);
   };
 
   // Node & Part editing handlers
@@ -451,6 +472,179 @@ export function App() {
     },
     []
   );
+
+  const handleMoveNodesDelta = useCallback(
+    (nodeIds: string[], delta: { dx?: number; dy?: number; dz?: number }, commit: boolean) => {
+      const hasDelta = Boolean(delta.dx || delta.dy || delta.dz);
+      setDoc((prev) => {
+        if (!prev) return prev;
+        if (!dragStartDocRef.current && hasDelta) {
+          dragStartDocRef.current = prev;
+        }
+        let next = prev;
+        if (hasDelta && nodeIds.length > 0) {
+          const nodes = { ...prev.nodes };
+          for (const nid of nodeIds) {
+            const n = nodes[nid];
+            if (!n) continue;
+            nodes[nid] = {
+              ...n,
+              x: n.x + (delta.dx ?? 0),
+              y: n.y + (delta.dy ?? 0),
+              z: n.z + (delta.dz ?? 0),
+            };
+          }
+          next = { ...prev, nodes };
+        }
+        if (commit) {
+          if (dragStartDocRef.current) {
+            const snapshotBefore = dragStartDocRef.current;
+            dragStartDocRef.current = null;
+            setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), snapshotBefore]);
+            setFuture([]);
+          }
+          setBuildSeq((n) => n + 1);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleUpdateNodeExtra = (nodeId: string, key: string, value: string | undefined) => {
+    commitDoc((prev) => {
+      const existing = prev.nodes[nodeId];
+      if (!existing) return prev;
+      const extra = { ...existing.extra };
+      if (value === undefined) delete extra[key];
+      else extra[key] = value;
+      return {
+        ...prev,
+        nodes: { ...prev.nodes, [nodeId]: { ...existing, extra } },
+      };
+    });
+  };
+
+  const handleSelectNodes = (ids: string[], primaryId?: string | null) => {
+    setSelectedNodeIds(ids);
+    const prim = primaryId !== undefined ? primaryId : ids[0] ?? null;
+    setSelectedNodeId(prim);
+    if (prim && doc?.nodes[prim]) {
+      setSelectedPartId(doc.nodes[prim].partId);
+    }
+  };
+
+  const handleSelectPartNodes = (partId: string) => {
+    if (!doc) return;
+    const ids = Object.values(doc.nodes)
+      .filter((n) => n.partId === partId)
+      .map((n) => n.id);
+    setSelectedPartId(partId);
+    setSelectedNodeIds(ids);
+    setSelectedNodeId(ids[0] ?? null);
+    showToast(`Selected ${ids.length} node${ids.length !== 1 ? 's' : ''} in part`);
+  };
+
+  const handleSelectConnectedNodes = (startNodeId: string) => {
+    if (!doc || !doc.nodes[startNodeId]) return;
+    const visited = new Set<string>([startNodeId]);
+    const queue = [startNodeId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const e of Object.values(doc.edges)) {
+        if (e.from === cur && !visited.has(e.to)) {
+          visited.add(e.to);
+          queue.push(e.to);
+        } else if (e.to === cur && !visited.has(e.from)) {
+          visited.add(e.from);
+          queue.push(e.from);
+        }
+      }
+    }
+    const ids = Array.from(visited);
+    setSelectedNodeIds(ids);
+    setSelectedNodeId(startNodeId);
+    setSelectedPartId(doc.nodes[startNodeId].partId);
+    showToast(`Selected ${ids.length} connected node${ids.length !== 1 ? 's' : ''}`);
+  };
+
+  const handleConnectSelectedNodes = () => {
+    if (!doc) return;
+    const ids = Array.from(new Set(selectedNodeIds.length > 0 ? selectedNodeIds : selectedNodeId ? [selectedNodeId] : []));
+    if (ids.length !== 2) return;
+    const [aId, bId] = ids;
+    const a = doc.nodes[aId];
+    const b = doc.nodes[bId];
+    if (!a || !b || a.partId !== b.partId) {
+      showToast('Nodes must belong to the same part');
+      return;
+    }
+    const already = Object.values(doc.edges).some(
+      (e) => (e.from === aId && e.to === bId) || (e.from === bId && e.to === aId)
+    );
+    if (already) {
+      showToast('Nodes are already connected');
+      return;
+    }
+    const aHasOut = Object.values(doc.edges).some((e) => e.partId === a.partId && e.from === aId);
+    const bHasOut = Object.values(doc.edges).some((e) => e.partId === a.partId && e.from === bId);
+    const fromId = aHasOut && !bHasOut ? bId : aId;
+    const toId = fromId === aId ? bId : aId;
+    commitDoc((prev) => {
+      const edgeId = createUuid();
+      return {
+        ...prev,
+        edges: {
+          ...prev.edges,
+          [edgeId]: { id: edgeId, partId: a.partId, from: fromId, to: toId, extra: {} },
+        },
+      };
+    });
+    showToast('Connected 2 nodes');
+  };
+
+  const handleCenterSelectedOnAxis = () => {
+    const ids = Array.from(new Set(selectedNodeIds.length > 0 ? selectedNodeIds : selectedNodeId ? [selectedNodeId] : []));
+    if (ids.length === 0) return;
+    commitDoc((prev) => {
+      const nodes = { ...prev.nodes };
+      for (const nid of ids) {
+        if (nodes[nid]) nodes[nid] = { ...nodes[nid], x: prev.originX };
+      }
+      return { ...prev, nodes };
+    });
+    showToast(`Centered ${ids.length} node${ids.length > 1 ? 's' : ''} on X = 0`);
+  };
+
+  const handleScaleSelectedRadius = (factor: number) => {
+    const ids = Array.from(new Set(selectedNodeIds.length > 0 ? selectedNodeIds : selectedNodeId ? [selectedNodeId] : []));
+    if (ids.length === 0) return;
+    commitDoc((prev) => {
+      const nodes = { ...prev.nodes };
+      for (const nid of ids) {
+        const n = nodes[nid];
+        if (!n) continue;
+        nodes[nid] = { ...n, radius: Math.max(0.005, Math.min(0.6, n.radius * factor)) };
+      }
+      return { ...prev, nodes };
+    });
+  };
+
+  const handleDeleteSelectedNodes = () => {
+    const ids = new Set(selectedNodeIds.length > 0 ? selectedNodeIds : selectedNodeId ? [selectedNodeId] : []);
+    if (ids.size === 0) return;
+    commitDoc((prev) => {
+      const nodes = { ...prev.nodes };
+      for (const nid of ids) delete nodes[nid];
+      const edges: typeof prev.edges = {};
+      for (const [eid, e] of Object.entries(prev.edges)) {
+        if (!ids.has(e.from) && !ids.has(e.to)) edges[eid] = e;
+      }
+      return { ...prev, nodes, edges };
+    });
+    setSelectedNodeIds([]);
+    setSelectedNodeId(null);
+  };
 
   const handleAddNode = (x: number, y: number, z: number, fromNodeId: string | null) => {
     commitDoc((prev) => {
@@ -504,17 +698,91 @@ export function App() {
 
       const edges = { ...prev.edges };
       if (fromNode && fromNode.partId === partId) {
+        const hasOutgoing = Object.values(edges).some(
+          (e) => e.partId === partId && e.from === fromNode.id
+        );
+        const hasIncoming = Object.values(edges).some(
+          (e) => e.partId === partId && e.to === fromNode.id
+        );
+        if (hasOutgoing && hasIncoming) {
+          // Middle node already has 2 connections — Dust3D parts are linear tubes,
+          // so start a new overlapping branch part that boolean-unions seamlessly.
+          const branchPartId = createUuid();
+          const branchCompId = createUuid();
+          const anchorNodeId = createUuid();
+          const branchEdgeId = createUuid();
+          const parentComp = getComponentForPart(prev, partId);
+          parts[branchPartId] = {
+            id: branchPartId,
+            visible: true,
+            locked: false,
+            disabled: false,
+            xMirrored: false,
+            subdived: true,
+            rounded: true,
+            chamfered: false,
+            cutFace: 'Quad',
+            target: 'Model',
+            extra: {},
+          };
+          components[branchCompId] = {
+            id: branchCompId,
+            name: `Branch ${Object.keys(parts).length}`,
+            linkData: branchPartId,
+            linkDataType: 'partId',
+            color: parentComp?.color ?? PART_PALETTE[Object.keys(parts).length % PART_PALETTE.length],
+            combineMode: 'Normal',
+            smoothCutoffDegrees: 120,
+            expanded: false,
+            children: [],
+            extra: {},
+          };
+          rootChildren.push(branchCompId);
+          newNode.partId = branchPartId;
+          const anchorNode: DustNode = {
+            id: anchorNodeId,
+            partId: branchPartId,
+            x: fromNode.x,
+            y: fromNode.y,
+            z: fromNode.z,
+            radius: Math.max(0.01, fromNode.radius * 0.85),
+            extra: {},
+          };
+          edges[branchEdgeId] = {
+            id: branchEdgeId,
+            partId: branchPartId,
+            from: anchorNodeId,
+            to: newNodeId,
+            extra: {},
+          };
+          setSelectedNodeId(newNodeId);
+          setSelectedNodeIds([newNodeId]);
+          setSelectedPartId(branchPartId);
+          showToast('Started new branch part');
+          return {
+            ...prev,
+            nodes: { ...prev.nodes, [anchorNodeId]: anchorNode, [newNodeId]: newNode },
+            edges,
+            parts,
+            components,
+            rootChildren,
+          };
+        }
+        // Dust3D's MeshGenerator stores part chains as directed map[from] = to.
+        // If fromNode already has an outgoing edge (it's the head of the chain),
+        // prepend the new node (newNode -> fromNode) so we don't overwrite its link!
         const edgeId = createUuid();
         edges[edgeId] = {
           id: edgeId,
           partId,
-          from: fromNode.id,
-          to: newNodeId,
+          from: hasOutgoing ? newNodeId : fromNode.id,
+          to: hasOutgoing ? fromNode.id : newNodeId,
           extra: {},
         };
       }
 
       setSelectedNodeId(newNodeId);
+      setSelectedNodeIds([newNodeId]);
       setSelectedPartId(partId);
 
       return {
@@ -528,6 +796,66 @@ export function App() {
     });
   };
 
+  const handleInsertNodeOnEdge = (edgeId: string, t: number) => {
+    commitDoc((prev) => {
+      const edge = prev.edges[edgeId];
+      if (!edge) return prev;
+      const n1 = prev.nodes[edge.from];
+      const n2 = prev.nodes[edge.to];
+      if (!n1 || !n2) return prev;
+      const clampedT = Math.max(0.05, Math.min(0.95, t));
+      const midId = createUuid();
+      const midNode: DustNode = {
+        id: midId,
+        partId: edge.partId,
+        x: n1.x + (n2.x - n1.x) * clampedT,
+        y: n1.y + (n2.y - n1.y) * clampedT,
+        z: n1.z + (n2.z - n1.z) * clampedT,
+        radius: Math.max(0.005, n1.radius + (n2.radius - n1.radius) * clampedT),
+        extra: {},
+      };
+      const edges = { ...prev.edges };
+      delete edges[edgeId];
+      const e1Id = createUuid();
+      const e2Id = createUuid();
+      edges[e1Id] = {
+        id: e1Id,
+        partId: edge.partId,
+        from: edge.from,
+        to: midId,
+        boneName: edge.boneName,
+        extra: {},
+      };
+      edges[e2Id] = {
+        id: e2Id,
+        partId: edge.partId,
+        from: midId,
+        to: edge.to,
+        boneName: edge.boneName,
+        extra: {},
+      };
+      setSelectedNodeId(midId);
+      setSelectedNodeIds([midId]);
+      setSelectedPartId(edge.partId);
+      return {
+        ...prev,
+        nodes: { ...prev.nodes, [midId]: midNode },
+        edges,
+      };
+    });
+    showToast('Inserted node on edge');
+  };
+
+  const handleDeleteEdge = (edgeId: string) => {
+    commitDoc((prev) => {
+      if (!prev.edges[edgeId]) return prev;
+      const edges = { ...prev.edges };
+      delete edges[edgeId];
+      return { ...prev, edges };
+    });
+    showToast('Broke edge');
+  };
+
   const handleDeleteNode = (nodeId: string) => {
     commitDoc((prev) => {
       const nodes = { ...prev.nodes };
@@ -538,6 +866,7 @@ export function App() {
       }
       return { ...prev, nodes, edges };
     });
+    setSelectedNodeIds((prev) => prev.filter((id) => id !== nodeId));
     setSelectedNodeId(null);
   };
 
@@ -622,6 +951,11 @@ export function App() {
   };
 
   const handleDeletePart = (partId: string) => {
+    const existingPart = doc?.parts[partId];
+    const importedId = existingPart?.extra?.importedModelId;
+    if (importedId) {
+      engineClient.removeImportedModel(importedId).catch(() => {});
+    }
     commitDoc((prev) => {
       const parts = { ...prev.parts };
       delete parts[partId];
@@ -656,6 +990,7 @@ export function App() {
     if (!doc) return;
     const firstNode = Object.values(doc.nodes).find((n) => n.partId === partId);
     setSelectedNodeId(firstNode?.id ?? null);
+    setSelectedNodeIds(firstNode ? [firstNode.id] : []);
   };
 
   // Rigging handlers
@@ -695,9 +1030,237 @@ export function App() {
     }
   };
 
-  // File Import (.ds3, .xml, or turnaround image)
+  const handleApplyMirror = (partId: string) => {
+    if (!doc) return;
+    const srcPart = doc.parts[partId];
+    if (!srcPart || !srcPart.xMirrored) return;
+    const srcComp = getComponentForPart(doc, partId);
+
+    commitDoc((prev) => {
+      const p = prev.parts[partId];
+      if (!p || !p.xMirrored) return prev;
+      const newPartId = createUuid();
+      const newCompId = createUuid();
+
+      const parts = {
+        ...prev.parts,
+        [partId]: { ...p, xMirrored: false },
+        [newPartId]: {
+          ...p,
+          id: newPartId,
+          xMirrored: false,
+          extra: { ...p.extra },
+        },
+      };
+
+      const nodeIdMap: Record<string, string> = {};
+      const nodes = { ...prev.nodes };
+      for (const n of Object.values(prev.nodes)) {
+        if (n.partId !== partId) continue;
+        const nid = createUuid();
+        nodeIdMap[n.id] = nid;
+        nodes[nid] = {
+          ...n,
+          id: nid,
+          partId: newPartId,
+          x: 2 * prev.originX - n.x,
+          extra: { ...n.extra },
+        };
+      }
+
+      const swapSide = (bone?: string) => {
+        if (!bone) return undefined;
+        if (bone.includes('Left')) return bone.replace('Left', 'Right');
+        if (bone.includes('Right')) return bone.replace('Right', 'Left');
+        return bone;
+      };
+
+      const edges = { ...prev.edges };
+      for (const e of Object.values(prev.edges)) {
+        if (e.partId !== partId) continue;
+        const from = nodeIdMap[e.from];
+        const to = nodeIdMap[e.to];
+        if (!from || !to) continue;
+        const eid = createUuid();
+        edges[eid] = {
+          ...e,
+          id: eid,
+          partId: newPartId,
+          from,
+          to,
+          boneName: swapSide(e.boneName),
+          extra: { ...e.extra },
+        };
+      }
+
+      const components = { ...prev.components };
+      const baseName = srcComp?.name || 'Part';
+      components[newCompId] = {
+        id: newCompId,
+        name: `${baseName} (R)`,
+        linkData: newPartId,
+        linkDataType: 'partId',
+        color: srcComp?.color ?? '#e4e2dd',
+        combineMode: srcComp?.combineMode ?? 'Normal',
+        smoothCutoffDegrees: srcComp?.smoothCutoffDegrees,
+        expanded: false,
+        children: [],
+        extra: srcComp ? { ...srcComp.extra } : {},
+      };
+
+      // Insert mirrored component right next to the original in its parent (or root)
+      const rootChildren = [...prev.rootChildren];
+      let inserted = false;
+      if (srcComp) {
+        const rootIdx = rootChildren.indexOf(srcComp.id);
+        if (rootIdx !== -1) {
+          rootChildren.splice(rootIdx + 1, 0, newCompId);
+          inserted = true;
+        } else {
+          for (const [cid, c] of Object.entries(components)) {
+            const idx = c.children.indexOf(srcComp.id);
+            if (idx !== -1) {
+              const nextChildren = [...c.children];
+              nextChildren.splice(idx + 1, 0, newCompId);
+              components[cid] = { ...c, children: nextChildren };
+              inserted = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!inserted) rootChildren.push(newCompId);
+
+      return { ...prev, parts, nodes, edges, components, rootChildren };
+    });
+    showToast('Materialized mirror into separate part');
+  };
+
+  const handleCloseLoop = (partId: string) => {
+    if (!doc) return;
+    const partNodes = Object.values(doc.nodes).filter((n) => n.partId === partId);
+    if (partNodes.length < 3) {
+      showToast('Need at least 3 nodes to close a loop');
+      return;
+    }
+    const outDeg: Record<string, number> = {};
+    const inDeg: Record<string, number> = {};
+    for (const n of partNodes) {
+      outDeg[n.id] = 0;
+      inDeg[n.id] = 0;
+    }
+    for (const e of Object.values(doc.edges)) {
+      if (e.partId === partId) {
+        if (outDeg[e.from] !== undefined) outDeg[e.from]++;
+        if (inDeg[e.to] !== undefined) inDeg[e.to]++;
+      }
+    }
+    const endpoints = partNodes.filter((n) => outDeg[n.id] + inDeg[n.id] === 1);
+    if (endpoints.length !== 2) {
+      showToast(endpoints.length === 0 ? 'Loop is already closed' : 'Connect nodes in a single chain first');
+      return;
+    }
+    // Orient closing edge from tail (outDeg === 0) to head (inDeg === 0)
+    const tail = endpoints.find((n) => outDeg[n.id] === 0) ?? endpoints[0];
+    const head = endpoints.find((n) => n.id !== tail.id) ?? endpoints[1];
+    commitDoc((prev) => {
+      const edgeId = createUuid();
+      return {
+        ...prev,
+        edges: {
+          ...prev.edges,
+          [edgeId]: {
+            id: edgeId,
+            partId,
+            from: tail.id,
+            to: head.id,
+            extra: {},
+          },
+        },
+      };
+    });
+    showToast('Closed stitching loop');
+  };
+
+  const handleImportGlb = async (file: File) => {
+    try {
+      const parsed = await parseGlbFile(file);
+      const modelId = createUuid();
+      await engineClient.setImportedModel(
+        modelId,
+        parsed.positions,
+        parsed.normals,
+        parsed.indices,
+        parsed.colors
+      );
+      commitDoc((prev) => {
+        const partId = createUuid();
+        const compId = createUuid();
+        const n1 = createUuid();
+        const n2 = createUuid();
+        const e1 = createUuid();
+        const halfH = 0.14;
+        const aspectR = Math.max(
+          0.025,
+          Math.min(0.18, (Math.max(parsed.width, parsed.depth) / parsed.height) * halfH)
+        );
+        const part: DustPart = {
+          id: partId,
+          visible: true,
+          locked: false,
+          disabled: false,
+          xMirrored: false,
+          subdived: false,
+          rounded: false,
+          chamfered: false,
+          cutFace: 'Quad',
+          target: 'ImportedModel',
+          extra: { importedModelId: modelId },
+        };
+        const comp: DustComponent = {
+          id: compId,
+          name: parsed.name,
+          linkData: partId,
+          linkDataType: 'partId',
+          color: '#e4e2dd',
+          combineMode: 'Normal',
+          smoothCutoffDegrees: 0,
+          expanded: false,
+          children: [],
+          extra: {},
+        };
+        setSelectedPartId(partId);
+        setSelectedNodeId(n1);
+        setToolMode('select');
+        return {
+          ...prev,
+          nodes: {
+            ...prev.nodes,
+            [n1]: { id: n1, partId, x: prev.originX, y: prev.originY + halfH, z: prev.originZ, radius: aspectR, extra: {} },
+            [n2]: { id: n2, partId, x: prev.originX, y: prev.originY - halfH, z: prev.originZ, radius: aspectR, extra: {} },
+          },
+          edges: {
+            ...prev.edges,
+            [e1]: { id: e1, partId, from: n1, to: n2, extra: {} },
+          },
+          parts: { ...prev.parts, [partId]: part },
+          components: { ...prev.components, [compId]: comp },
+          rootChildren: [...prev.rootChildren, compId],
+        };
+      });
+      showToast(`Imported ${parsed.name} (${parsed.triangleCount} tris)`);
+    } catch (err: any) {
+      alert(`GLB import failed: ${err?.message ?? err}`);
+    }
+  };
+
+  // File Import (.ds3, .xml, .glb, .gltf, or turnaround image)
   const handleImportFile = async (file: File) => {
     try {
+      if (/\.(glb|gltf)$/i.test(file.name)) {
+        await handleImportGlb(file);
+        return;
+      }
       if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
         frontPhotoRef.current = null;
         sidePhotoRef.current = null;
@@ -705,6 +1268,7 @@ export function App() {
         setProfile('both');
         return;
       }
+      await engineClient.clearImportedModels();
       await engineClient.resetCache();
       setActiveAnim(null);
       setActiveAnimName(null);
@@ -820,6 +1384,7 @@ export function App() {
               </option>
             ))}
             <option value="starter">New Blank Starter</option>
+            <option value="empty">Empty Canvas</option>
             {activePresetId === 'custom' && <option value="custom">Imported Model</option>}
           </select>
         </div>
@@ -958,7 +1523,7 @@ export function App() {
           <button
             className="top-btn"
             onClick={() => fileInputRef.current?.click()}
-            title="Import .ds3, .xml, or turnaround image"
+            title="Import .glb, .ds3, .xml, or turnaround image"
           >
             <Upload size={touchMode ? 16 : 14} />
             <span>Import</span>
@@ -966,7 +1531,7 @@ export function App() {
           <input
             ref={fileInputRef}
             type="file"
-            accept=".ds3,.xml,image/*"
+            accept=".glb,.gltf,.ds3,.xml,image/*"
             style={{ display: 'none' }}
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -1073,6 +1638,13 @@ export function App() {
                 <MousePointer2 size={13} /> Select
               </button>
               <button
+                className={`pill-btn ${toolMode === 'box' ? 'active' : ''}`}
+                onClick={() => setToolMode('box')}
+                title="Box Select Multiple Nodes (B)"
+              >
+                <BoxSelect size={13} /> Box
+              </button>
+              <button
                 className={`pill-btn ${toolMode === 'add' ? 'active' : ''}`}
                 onClick={() => setToolMode('add')}
                 title="Add / Extrude Nodes (A)"
@@ -1094,14 +1666,23 @@ export function App() {
               <Columns2 size={13} />
             </button>
             <button
+              className={layout === 'pip' ? 'active' : ''}
+              onClick={() => setLayout('pip')}
+              title="Full 2D canvas with floating mini 3D preview"
+            >
+              Mini 3D
+            </button>
+            <button
               className={layout === 'canvas' ? 'active' : ''}
               onClick={() => setLayout('canvas')}
+              title="2D canvas only (hides 3D render)"
             >
               2D
             </button>
             <button
               className={layout === '3d' ? 'active' : ''}
               onClick={() => setLayout('3d')}
+              title="Full-screen 3D viewport"
             >
               3D
             </button>
@@ -1217,15 +1798,29 @@ export function App() {
                 profile={profile}
                 onProfileChange={setProfile}
                 selectedNodeId={selectedNodeId}
+                selectedNodeIds={selectedNodeIds}
                 selectedPartId={selectedPartId}
                 selectedBoneName={selectedBoneName}
                 onSelectNode={(nid) => {
                   setSelectedNodeId(nid);
+                  setSelectedNodeIds(nid ? [nid] : []);
                   if (nid && doc.nodes[nid]) setSelectedPartId(doc.nodes[nid].partId);
                 }}
+                onSelectNodes={handleSelectNodes}
                 onMoveNode={handleMoveNode}
+                onMoveNodesDelta={handleMoveNodesDelta}
                 onAddNode={handleAddNode}
+                onInsertNodeOnEdge={handleInsertNodeOnEdge}
+                onDeleteEdge={handleDeleteEdge}
                 onAssignEdgeBone={handleAssignEdgeBone}
+                onSelectPartNodes={handleSelectPartNodes}
+                onSelectConnectedNodes={handleSelectConnectedNodes}
+                onConnectSelectedNodes={handleConnectSelectedNodes}
+                onCenterSelectedOnAxis={handleCenterSelectedOnAxis}
+                onScaleSelectedRadius={handleScaleSelectedRadius}
+                onDeleteSelectedNodes={handleDeleteSelectedNodes}
+                onAddPart={handleAddPart}
+                onApplyMirror={handleApplyMirror}
                 turnaroundUrl={turnaroundUrl}
                 turnaroundOpacity={turnaroundOpacity}
                 turnaroundScale={turnaroundScale}
@@ -1271,9 +1866,66 @@ export function App() {
           )}
 
           <div
-            className={`pane-3d ${layout === 'canvas' ? 'pane-hidden' : ''}`}
-            style={{ flex: '1 1 0%' }}
+            className={`pane-3d ${layout === 'canvas' ? 'pane-hidden' : ''} ${layout === 'pip' ? 'pane-3d-pip' : ''} ${layout === 'pip' && pipLarge ? 'large' : ''}`}
+            style={
+              layout === 'pip'
+                ? { transform: `translate(${pipPos.x}px, ${pipPos.y}px)` }
+                : { flex: '1 1 0%' }
+            }
           >
+            {layout === 'pip' && (
+              <div
+                className="pip-header"
+                onPointerDown={(e) => {
+                  if ((e.target as HTMLElement).closest('button')) return;
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  pipDragRef.current = {
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: pipPos.x,
+                    origY: pipPos.y,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const d = pipDragRef.current;
+                  if (!d) return;
+                  setPipPos({
+                    x: d.origX + (e.clientX - d.startX),
+                    y: d.origY + (e.clientY - d.startY),
+                  });
+                }}
+                onPointerUp={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  pipDragRef.current = null;
+                }}
+                onPointerCancel={() => {
+                  pipDragRef.current = null;
+                }}
+                onDoubleClick={() => setPipPos({ x: 0, y: 0 })}
+                title="Drag to move · Double-click to reset position"
+              >
+                <span>⠿ 3D Preview</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    onClick={() => setPipLarge((v) => !v)}
+                    title={pipLarge ? 'Smaller preview' : 'Larger preview'}
+                  >
+                    {pipLarge ? '−' : '+'}
+                  </button>
+                  <button onClick={() => setLayout('split')} title="Return to Split view">
+                    Split
+                  </button>
+                  <button onClick={() => setLayout('3d')} title="Expand to full 3D view">
+                    Full
+                  </button>
+                  <button onClick={() => setLayout('canvas')} title="Hide 3D preview">
+                    ×
+                  </button>
+                </div>
+              </div>
+            )}
             <Viewport3D
               ref={viewportRef}
               mesh={mesh}
@@ -1326,14 +1978,24 @@ export function App() {
             mesh={mesh}
             appMode={appMode}
             selectedNodeId={selectedNodeId}
+            selectedNodeIds={selectedNodeIds}
             selectedPartId={selectedPartId}
             onSelectPart={handleSelectPart}
             onUpdateNode={handleMoveNode}
+            onUpdateNodeExtra={handleUpdateNodeExtra}
             onDeleteNode={handleDeleteNode}
+            onDeleteSelectedNodes={handleDeleteSelectedNodes}
+            onScaleSelectedRadius={handleScaleSelectedRadius}
+            onCenterSelectedOnAxis={handleCenterSelectedOnAxis}
+            onConnectSelectedNodes={handleConnectSelectedNodes}
+            onClearSelection={() => handleSelectNodes([], null)}
             onUpdatePart={handleUpdatePart}
             onUpdateComponent={handleUpdateComponent}
             onAddPart={handleAddPart}
             onDeletePart={handleDeletePart}
+            onCloseLoop={handleCloseLoop}
+            onApplyMirror={handleApplyMirror}
+            onImportGlb={handleImportGlb}
             rigBonesTemplate={rigBonesTemplate}
             selectedBoneName={selectedBoneName}
             onSelectBoneName={setSelectedBoneName}

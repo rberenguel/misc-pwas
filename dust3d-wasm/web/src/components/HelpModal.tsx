@@ -137,6 +137,20 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
                 </div>
                 <ExternalLink size={14} />
               </a>
+
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=9poVBwT5PMQ"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#74c0fc" />
+                <div className="help-link-text">
+                  <strong>Dust3D 1.1.0 — Face Modeling, Blink Animation &amp; GLB Import — Dust3D Official (9:49)</strong>
+                  <span>Covers Stitching Loop mode for face topology, automatic eyelid blink animation, and GLB import</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
             </div>
           </div>
 
