@@ -66,7 +66,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const skinWeightsRef = useRef<Float32Array | null>(null);
     const bonesMetaRef = useRef<RigBone[]>([]);
 
-    // Animation playback refs
+    // Animation playback & on-demand render refs
     const animRef = useRef<AnimationPayload | null>(null);
     const isPlayingRef = useRef(isPlaying);
     const speedRef = useRef(playbackSpeed);
@@ -74,6 +74,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
     const currentTimeRef = useRef(0);
     const lastClockRef = useRef(performance.now());
     const onTimeUpdateRef = useRef(onTimeUpdate);
+    const requestRenderRef = useRef<() => void>(() => {});
 
     // Procedural WAV audio playback
     const audioCtxRef = useRef<AudioContext | null>(null);
@@ -123,6 +124,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       camera.lookAt(center);
       controls.update();
       setCameraPreset(preset);
+      requestRenderRef.current();
     };
 
     useImperativeHandle(ref, () => ({
@@ -317,11 +319,17 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       camera.position.set(1.4, 0.9, 1.8);
       cameraRef.current = camera;
 
-      const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      const isCoarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: isCoarsePointer ? 'low-power' : 'default',
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.5 : 2));
       renderer.setSize(container.clientWidth, container.clientHeight);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = true;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.06;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -344,7 +352,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       const keyLight = new THREE.DirectionalLight('#fff7eb', 1.65);
       keyLight.position.set(2.8, 4.5, 3.2);
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
+      const shadowSize = isCoarsePointer ? 512 : 1024;
+      keyLight.shadow.mapSize.set(shadowSize, shadowSize);
       keyLight.shadow.camera.near = 0.5;
       keyLight.shadow.camera.far = 15;
       const d = 2.2;
@@ -386,11 +395,14 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        requestRenderRef.current();
       });
       ro.observe(container);
 
       let rafId = 0;
       let lastReport = 0;
+      let dampingFrames = 0;
+      let isUserInteracting = false;
 
       // Scratch arrays for per-frame blended skinning matrices
       let blendedSkin = new Float32Array(0);
@@ -536,13 +548,15 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         }
       };
 
-      const animate = (now: number) => {
-        rafId = requestAnimationFrame(animate);
+      const renderFrame = (now: number) => {
+        rafId = 0;
+        if (document.hidden) return;
         const dt = Math.min(0.1, (now - lastClockRef.current) / 1000);
         lastClockRef.current = now;
 
         const anim = animRef.current;
-        if (anim && anim.success && anim.frameCount > 0) {
+        const animActive = Boolean(anim && anim.success && anim.frameCount > 0);
+        if (animActive && anim) {
           if (scrubTimeRef.current !== null) {
             currentTimeRef.current = scrubTimeRef.current;
           } else if (isPlayingRef.current) {
@@ -554,6 +568,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
             }
           }
           applySkinningAtTime(anim, currentTimeRef.current);
+          renderer.shadowMap.needsUpdate = true;
 
           if (onTimeUpdateRef.current && now - lastReport > 50) {
             lastReport = now;
@@ -561,16 +576,88 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           }
         }
 
+        const prevPosX = camera.position.x, prevPosY = camera.position.y, prevPosZ = camera.position.z;
         controls.update();
         renderer.render(scene, camera);
+
+        const moved =
+          Math.abs(camera.position.x - prevPosX) +
+          Math.abs(camera.position.y - prevPosY) +
+          Math.abs(camera.position.z - prevPosZ);
+
+        // Only keep scheduling frames while actively animating, dragging camera, or damping hasn't settled!
+        const needsContinuous =
+          (animActive && isPlayingRef.current && scrubTimeRef.current === null) ||
+          isUserInteracting ||
+          (dampingFrames > 0 && moved > 1e-5);
+
+        if (dampingFrames > 0) dampingFrames--;
+
+        if (needsContinuous) {
+          rafId = requestAnimationFrame(renderFrame);
+        }
       };
 
-      rafId = requestAnimationFrame(animate);
+      const scheduleRender = () => {
+        if (document.hidden) return;
+        if (rafId === 0) {
+          lastClockRef.current = performance.now();
+          rafId = requestAnimationFrame(renderFrame);
+        }
+      };
+      requestRenderRef.current = scheduleRender;
+
+      const onVisibilityChange = () => {
+        if (document.hidden) {
+          if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+          if (audioSourceRef.current) {
+            try {
+              audioSourceRef.current.stop();
+            } catch {}
+            audioSourceRef.current = null;
+          }
+        } else {
+          lastClockRef.current = performance.now();
+          scheduleRender();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      const onControlStart = () => {
+        isUserInteracting = true;
+        scheduleRender();
+      };
+      const onControlEnd = () => {
+        isUserInteracting = false;
+        dampingFrames = 45;
+        scheduleRender();
+      };
+      const onControlChange = () => {
+        if (!isUserInteracting && dampingFrames === 0) dampingFrames = 20;
+        scheduleRender();
+      };
+
+      controls.addEventListener('start', onControlStart);
+      controls.addEventListener('end', onControlEnd);
+      controls.addEventListener('change', onControlChange);
+
+      scheduleRender();
 
       return () => {
-        cancelAnimationFrame(rafId);
+        if (rafId) cancelAnimationFrame(rafId);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        controls.removeEventListener('start', onControlStart);
+        controls.removeEventListener('end', onControlEnd);
+        controls.removeEventListener('change', onControlChange);
         ro.disconnect();
         controls.dispose();
+        shadowPlane.geometry.dispose();
+        (shadowPlane.material as THREE.Material).dispose();
+        grid.geometry.dispose();
+        (grid.material as THREE.Material).dispose();
         renderer.dispose();
         if (renderer.domElement.parentNode === container) {
           container.removeChild(renderer.domElement);
@@ -598,8 +685,27 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         (wireObjRef.current.material as THREE.Material).dispose();
         wireObjRef.current = null;
       }
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
       while (bonesGroup.children.length > 0) {
         const child = bonesGroup.children[0];
+        child.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (obj.geometry && !disposedGeos.has(obj.geometry)) {
+              disposedGeos.add(obj.geometry);
+              obj.geometry.dispose();
+            }
+            if (obj.material) {
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const m of mats) {
+                if (!disposedMats.has(m)) {
+                  disposedMats.add(m);
+                  m.dispose();
+                }
+              }
+            }
+          }
+        });
         bonesGroup.remove(child);
       }
 
@@ -609,6 +715,8 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         skinIndicesRef.current = null;
         skinWeightsRef.current = null;
         bonesMetaRef.current = [];
+        if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
+        requestRenderRef.current();
         return;
       }
 
@@ -699,9 +807,13 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
         gridRef.current.position.y = mesh.hasRig ? 0 : minY;
       }
 
+      if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
+
       if (lastFittedSeqRef.current !== modelLoadSeq) {
         lastFittedSeqRef.current = modelLoadSeq;
         fitCameraToBounds('persp');
+      } else {
+        requestRenderRef.current();
       }
     }, [mesh, modelLoadSeq]);
 
@@ -728,7 +840,9 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
       if (bonesGroupRef.current) {
         bonesGroupRef.current.visible = showBones;
       }
-    }, [renderStyle, showWireframe, showBones, xrayMode, animation]);
+      if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
+      requestRenderRef.current();
+    }, [renderStyle, showWireframe, showBones, xrayMode, animation, isPlaying, scrubTime]);
 
     // Highlight selected bone in 3D without rebuilding mesh
     useEffect(() => {
@@ -746,6 +860,7 @@ export const Viewport3D = React.forwardRef<Viewport3DHandle, Viewport3DProps>(
           }
         });
       });
+      requestRenderRef.current();
     }, [selectedBoneName]);
 
     return (

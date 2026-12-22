@@ -53,6 +53,9 @@ self.onmessage = async (event: MessageEvent) => {
     }
 
     if (type === 'generate') {
+      // Reset MeshGenerator cache each build because XML edits don't carry Dust3D's
+      // internal __dirty flags; avoids stale meshes when moving/adding/mirroring nodes.
+      eng.resetCache();
       const raw = eng.generate(
         payload.xmlString,
         payload.rigXmlString ?? '',

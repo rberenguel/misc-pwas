@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dust3d-wasm-v2';
+const CACHE_NAME = 'dust3d-wasm-v5';
 
 const PRECACHE_URLS = [
   './',
@@ -10,8 +10,8 @@ const PRECACHE_URLS = [
   './apple-touch-icon.png',
   './wasm/dust3d_wasm.js',
   './wasm/dust3d_wasm.wasm',
-    './assets/dust3d.worker-CfJ9c47h.js',
-  './assets/index-Cr8FpB1G.js',
+    './assets/dust3d.worker-C_yZA5ls.js',
+  './assets/index-BfbW30gF.js',
   './assets/index-DDYIBjGf.css',
   './assets/preview_model_first.xml',
   './assets/preview_model_second.xml',

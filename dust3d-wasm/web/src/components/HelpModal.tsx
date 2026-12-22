@@ -42,22 +42,154 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
           </div>
 
           <div className="credit-block">
-            <div className="insp-title">Official Dust3D Docs &amp; Video Tutorials</div>
+            <div className="insp-title">1. Quick Orientation &amp; Mental Model</div>
             <div className="help-link-list">
               <a
                 className="help-link-card"
-                href="https://www.youtube.com/@dust3d"
+                href="https://www.youtube.com/watch?v=-tSzPkMvkNo"
                 target="_blank"
                 rel="noreferrer"
               >
                 <PlayCircle size={18} color="#38d9a9" />
                 <div className="help-link-text">
-                  <strong>Official Dust3D YouTube Channel (@dust3d)</strong>
-                  <span>Creator walkthroughs, Modeling Fundamentals, timelapses &amp; rigging demos by Jeremy HU</span>
+                  <strong>Dust3d, easy low poly modeling — BrianPansky (4:02)</strong>
+                  <span>Fast, practical primer covering the node modeling tool, cross-sections, and reference images</span>
                 </div>
                 <ExternalLink size={14} />
               </a>
 
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=MytN8t4guuM"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#38d9a9" />
+                <div className="help-link-text">
+                  <strong>Dust3D — Incredibly Unique, Easy and Free Open Source 3D Modeller — Gamefromscratch (13:05)</strong>
+                  <span>High-level feature tour showing how modeling, texturing, and rigging fit together</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=6hf2yJ8CiW4"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#38d9a9" />
+                <div className="help-link-text">
+                  <strong>EASILY MAKE 3D MODELS FROM SCRATCH! — askNK (21:58)</strong>
+                  <span>Accessible walkthrough explaining how Dust3D differs from traditional box modeling</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+            </div>
+          </div>
+
+          <div className="credit-block">
+            <div className="insp-title">2. Core Modeling Engine Deep Dive</div>
+            <div className="help-link-list">
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=SZFVhbDtGhU"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#ffa94d" />
+                <div className="help-link-text">
+                  <strong>Dust3D Tutorial - Modeling Fundamentals — Dust3D Official (50:58)</strong>
+                  <span>Comprehensive creator reference: front/side nodes, reference sheets, cut faces, hollowing, booleans, chamfering, remeshing, and export trade-offs</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+            </div>
+          </div>
+
+          <div className="credit-block">
+            <div className="insp-title">3. Auto-Rigging, Procedural Animation &amp; Export</div>
+            <div className="help-link-list">
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=9KZi9LRs3Iw"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#74c0fc" />
+                <div className="help-link-text">
+                  <strong>What&apos;s new in Dust3D 1.0 — Dust3D Official (6:09)</strong>
+                  <span>Concise walkthrough of the 7 creature rig templates, bone edge-painting, procedural animations, footstep SFX, and GLB/FBX export</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=O5X_e9FBYKs"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#74c0fc" />
+                <div className="help-link-text">
+                  <strong>Dust3D 1.0.2 Release: Hair Physics + Biped Attack Animations — Dust3D Official (7:30)</strong>
+                  <span>Covers Verlet-integrated hair bones (stiffness, damping, gravity) and procedural biped attack animations</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+            </div>
+          </div>
+
+          <div className="credit-block">
+            <div className="insp-title">4. End-to-End &ldquo;From Scratch&rdquo; Builds</div>
+            <div className="help-link-list">
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=yZmnFiMi3mA"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#38d9a9" />
+                <div className="help-link-text">
+                  <strong>Low poly wildebeest model created from scratch — Dust3D Official (1:11:27)</strong>
+                  <span>Full modern quadruped pipeline: modeling, rigging, and procedural animation from start to finish</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=Q4DTeX48r8E"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#38d9a9" />
+                <div className="help-link-text">
+                  <strong>How to make low poly penguin head and wings — Dust3D Official (26:17)</strong>
+                  <span>Focused demonstration on shaping organic bird anatomy (head and wings) cleanly</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+
+              <a
+                className="help-link-card"
+                href="https://www.youtube.com/watch?v=wQerDObDjOs"
+                target="_blank"
+                rel="noreferrer"
+              >
+                <PlayCircle size={18} color="#38d9a9" />
+                <div className="help-link-text">
+                  <strong>Make a 3D model from scratch (Mosquito) — Dust3D Official (23:17)</strong>
+                  <span>Classic reference-sheet build illustrating multi-limbed structures and part organization</span>
+                </div>
+                <ExternalLink size={14} />
+              </a>
+            </div>
+          </div>
+
+          <div className="credit-block">
+            <div className="insp-title">Official Docs &amp; Project Links</div>
+            <div className="help-link-list">
               <a
                 className="help-link-card"
                 href="https://docs.dust3d.org/"
@@ -68,20 +200,6 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
                 <div className="help-link-text">
                   <strong>Official Dust3D Documentation (docs.dust3d.org)</strong>
                   <span>Reference manual covering modeling, cut faces, rigging, UV unwrapping &amp; exports</span>
-                </div>
-                <ExternalLink size={14} />
-              </a>
-
-              <a
-                className="help-link-card"
-                href="https://www.youtube.com/results?search_query=Dust3D+Tutorial+Modeling+Fundamentals"
-                target="_blank"
-                rel="noreferrer"
-              >
-                <PlayCircle size={18} color="#ffa94d" />
-                <div className="help-link-text">
-                  <strong>YouTube: Dust3D Modeling Fundamentals &amp; Beginner Guides</strong>
-                  <span>Search community beginner walkthroughs (including askNK &amp; Gamefromscratch overviews)</span>
                 </div>
                 <ExternalLink size={14} />
               </a>

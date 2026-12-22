@@ -1,4 +1,4 @@
-const CACHE_NAME = 'dust3d-wasm-v2';
+const CACHE_NAME = 'dust3d-wasm-v5';
 
 const PRECACHE_URLS = [
   './',

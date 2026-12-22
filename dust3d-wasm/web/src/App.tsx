@@ -90,6 +90,7 @@ export function App() {
   const [isBuilding, setIsBuilding] = useState(false);
 
   const [doc, setDoc] = useState<DustDocument | null>(null);
+  const [buildSeq, setBuildSeq] = useState(0);
   const [modelLoadSeq, setModelLoadSeq] = useState(0);
   const [activePresetId, setActivePresetId] = useState<string>('bird');
   const [history, setHistory] = useState<DustDocument[]>([]);
@@ -284,6 +285,7 @@ export function App() {
         if (cancelled) return;
         const parsed = parseDustXml(xmlText);
         setDoc(parsed);
+        setBuildSeq((n) => n + 1);
         setModelLoadSeq((n) => n + 1);
         const firstPartId = Object.keys(parsed.parts)[0] ?? null;
         setSelectedPartId(firstPartId);
@@ -298,11 +300,14 @@ export function App() {
     };
   }, []);
 
-  // Re-run WASM mesh generation whenever doc or paintedShading changes
+  // Re-run WASM mesh generation only on committed edits (buildSeq) or shading toggle —
+  // NOT on every pointermove frame while dragging, keeping iPad cool and responsive!
+  const docRef = useRef<DustDocument | null>(null);
+  docRef.current = doc;
   useEffect(() => {
-    if (!engineReady || !doc) return;
-    triggerBuild(doc, paintedShading);
-  }, [doc, paintedShading, engineReady, triggerBuild]);
+    if (!engineReady || !docRef.current || buildSeq === 0) return;
+    triggerBuild(docRef.current, paintedShading);
+  }, [buildSeq, paintedShading, engineReady, triggerBuild]);
 
   // Mode transitions: auto-toggle helpful overlays
   const handleModeChange = async (mode: AppMode) => {
@@ -335,7 +340,7 @@ export function App() {
     }
   };
 
-  // Document mutation helper with undo history
+  // Document mutation helper with undo history (triggers 3D WASM rebuild)
   const commitDoc = useCallback((updater: (prev: DustDocument) => DustDocument) => {
     setDoc((prev) => {
       if (!prev) return prev;
@@ -344,6 +349,7 @@ export function App() {
       setFuture([]);
       return next;
     });
+    setBuildSeq((n) => n + 1);
   }, []);
 
   const handleUndo = () => {
@@ -352,6 +358,7 @@ export function App() {
     setHistory((h) => h.slice(0, -1));
     setFuture((f) => [doc, ...f.slice(0, MAX_HISTORY - 1)]);
     setDoc(prev);
+    setBuildSeq((n) => n + 1);
   };
 
   const handleRedo = () => {
@@ -360,6 +367,7 @@ export function App() {
     setFuture((f) => f.slice(1));
     setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), doc]);
     setDoc(next);
+    setBuildSeq((n) => n + 1);
   };
 
   // Keyboard shortcuts
@@ -399,6 +407,7 @@ export function App() {
     setHistory([]);
     setFuture([]);
     setDoc(nextDoc);
+    setBuildSeq((n) => n + 1);
     setModelLoadSeq((n) => n + 1);
     const firstPartId = Object.keys(nextDoc.parts)[0] ?? null;
     setSelectedPartId(firstPartId);
@@ -428,11 +437,14 @@ export function App() {
                 },
               }
             : prev;
-        if (commit && dragStartDocRef.current) {
-          const snapshotBefore = dragStartDocRef.current;
-          dragStartDocRef.current = null;
-          setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), snapshotBefore]);
-          setFuture([]);
+        if (commit) {
+          if (dragStartDocRef.current) {
+            const snapshotBefore = dragStartDocRef.current;
+            dragStartDocRef.current = null;
+            setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), snapshotBefore]);
+            setFuture([]);
+          }
+          setBuildSeq((n) => n + 1);
         }
         return next;
       });
@@ -705,6 +717,7 @@ export function App() {
         }
         const parsed = parseDustXml(res.modelXml);
         setDoc(parsed);
+        setBuildSeq((n) => n + 1);
         setModelLoadSeq((n) => n + 1);
         setActivePresetId('custom');
         if (res.canvasPng && res.canvasPng.byteLength > 0) {
@@ -715,6 +728,7 @@ export function App() {
         const text = await file.text();
         const parsed = parseDustXml(text);
         setDoc(parsed);
+        setBuildSeq((n) => n + 1);
         setModelLoadSeq((n) => n + 1);
         setActivePresetId('custom');
       }

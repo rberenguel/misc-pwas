@@ -104,8 +104,8 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
         origCx: number;
         origCy: number;
       }
-    | { kind: 'node'; nodeId: string; hitProfile: SingleProfile; moved: boolean }
-    | { kind: 'radius'; nodeId: string; hitProfile: SingleProfile; moved: boolean }
+    | { kind: 'node'; nodeId: string; hitProfile: SingleProfile; mirrored: boolean; moved: boolean }
+    | { kind: 'radius'; nodeId: string; hitProfile: SingleProfile; mirrored: boolean; moved: boolean }
   >(null);
 
   const activeProfiles: SingleProfile[] =
@@ -491,7 +491,7 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     sy: number,
     width: number,
     height: number
-  ): { nodeId: string; hitProfile: SingleProfile; isRadiusHandle: boolean } | null => {
+  ): { nodeId: string; hitProfile: SingleProfile; mirrored: boolean; isRadiusHandle: boolean } | null => {
     const handleTolerance = touchMode ? 28 : 18;
     const nodeMinTolerance = touchMode ? 28 : 18;
 
@@ -502,29 +502,47 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
           const [nsx, nsy] = worldToScreen(getNodeU(sel, p), sel.y, width, height);
           const rPx = Math.max(4, sel.radius * view.scale);
           if (Math.hypot(sx - (nsx + rPx), sy - nsy) <= handleTolerance) {
-            return { nodeId: sel.id, hitProfile: p, isRadiusHandle: true };
+            return { nodeId: sel.id, hitProfile: p, mirrored: false, isRadiusHandle: true };
           }
         }
       }
     }
 
-    let best: { id: string; hitProfile: SingleProfile; score: number } | null = null;
+    let best: { id: string; hitProfile: SingleProfile; mirrored: boolean; score: number } | null = null;
     for (const p of activeProfiles) {
+      const originU = getOriginU(doc, p);
       for (const node of Object.values(doc.nodes)) {
         const part = doc.parts[node.partId];
         if (part && (!part.visible || part.locked)) continue;
-        const [nsx, nsy] = worldToScreen(getNodeU(node, p), node.y, width, height);
         const rPx = Math.max(nodeMinTolerance, node.radius * view.scale);
+        const maxHit = Math.max(nodeMinTolerance, Math.min(rPx, touchMode ? 52 : 42));
+
+        // Real node
+        const [nsx, nsy] = worldToScreen(getNodeU(node, p), node.y, width, height);
         const d = Math.hypot(sx - nsx, sy - nsy);
-        if (d <= Math.max(nodeMinTolerance, Math.min(rPx, touchMode ? 52 : 42))) {
+        if (d <= maxHit) {
           const score = d - (node.partId === selectedPartId ? 4 : 0);
           if (!best || score < best.score) {
-            best = { id: node.id, hitProfile: p, score };
+            best = { id: node.id, hitProfile: p, mirrored: false, score };
+          }
+        }
+
+        // Mirrored ghost node on Front profile (dragging either side moves both symmetrically!)
+        if (p === 'front' && part?.xMirrored) {
+          const [msx, msy] = worldToScreen(2 * originU - node.x, node.y, width, height);
+          const md = Math.hypot(sx - msx, sy - msy);
+          if (md <= maxHit) {
+            const score = md - (node.partId === selectedPartId ? 3 : 0) + 1;
+            if (!best || score < best.score) {
+              best = { id: node.id, hitProfile: p, mirrored: true, score };
+            }
           }
         }
       }
     }
-    return best ? { nodeId: best.id, hitProfile: best.hitProfile, isRadiusHandle: false } : null;
+    return best
+      ? { nodeId: best.id, hitProfile: best.hitProfile, mirrored: best.mirrored, isRadiusHandle: false }
+      : null;
   };
 
   const findHitEdge = (sx: number, sy: number, width: number, height: number): string | null => {
@@ -640,6 +658,7 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
           kind: 'node',
           nodeId: hit.nodeId,
           hitProfile: hit.hitProfile,
+          mirrored: hit.mirrored,
           moved: false,
         };
       } else {
@@ -661,8 +680,8 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
     if (hit) {
       onSelectNode(hit.nodeId);
       dragStateRef.current = hit.isRadiusHandle
-        ? { kind: 'radius', nodeId: hit.nodeId, hitProfile: hit.hitProfile, moved: false }
-        : { kind: 'node', nodeId: hit.nodeId, hitProfile: hit.hitProfile, moved: false };
+        ? { kind: 'radius', nodeId: hit.nodeId, hitProfile: hit.hitProfile, mirrored: hit.mirrored, moved: false }
+        : { kind: 'node', nodeId: hit.nodeId, hitProfile: hit.hitProfile, mirrored: hit.mirrored, moved: false };
     } else {
       dragStateRef.current = {
         kind: 'pan',
@@ -721,7 +740,8 @@ export const SkeletonCanvas: React.FC<SkeletonCanvasProps> = ({
       const [u, v] = screenToWorld(sx, sy, rect.width, rect.height);
       drag.moved = true;
       if (drag.hitProfile === 'front') {
-        onMoveNode(drag.nodeId, { x: u, y: v }, false);
+        const nextX = drag.mirrored ? 2 * doc.originX - u : u;
+        onMoveNode(drag.nodeId, { x: nextX, y: v }, false);
       } else {
         onMoveNode(drag.nodeId, { z: u, y: v }, false);
       }
