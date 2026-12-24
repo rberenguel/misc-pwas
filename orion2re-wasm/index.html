@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#0b1224" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Orion2RE" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <title>Orion2 Redone — WASM / iPad PWA</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script>
+      // Track all Web Audio contexts created by SDL3/Emscripten so we can resume them on first user gesture (iPad Safari).
+      (function () {
+        const contexts = new Set();
+        window.__orion2AudioContexts = contexts;
+        const NativeAC = window.AudioContext || window.webkitAudioContext;
+        if (!NativeAC) return;
+        function TrackedAudioContext(...args) {
+          const ctx = new NativeAC(...args);
+          contexts.add(ctx);
+          return ctx;
+        }
+        TrackedAudioContext.prototype = NativeAC.prototype;
+        Object.setPrototypeOf(TrackedAudioContext, NativeAC);
+        window.AudioContext = TrackedAudioContext;
+        if (window.webkitAudioContext) {
+          window.webkitAudioContext = TrackedAudioContext;
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Launcher / Asset Upload Overlay -->
+      <div id="launcher" class="overlay">
+        <div class="panel">
+          <header class="panel-header">
+            <img src="./icon.svg" alt="" class="logo" />
+            <div>
+              <h1>Orion2 Redone <span class="badge">WASM</span></h1>
+              <p class="subtitle">Master of Orion II 1.31 &bull; Single-Player Browser &amp; iPad PWA</p>
+            </div>
+          </header>
+
+          <div id="coi-banner" class="banner banner-warn hidden">
+            <strong>Cross-Origin Isolation inactive:</strong>
+            Emscripten pthreads require <code>COOP/COEP</code> headers. Serve via <code>python3 serve.py</code>
+            or reload once the Service Worker activates.
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Original MOO2 1.31 Assets</h2>
+              <span id="asset-summary" class="muted">Checking IndexedDB&hellip;</span>
+            </div>
+            <p class="help">
+              Assets stay 100% local in your browser (IndexedDB). Upload your MOO2 1.31 folder,
+              select <code>.LBX</code> / <code>.SMK</code> files, or drop a <code>.zip</code> archive.
+            </p>
+
+            <div id="dropzone" class="dropzone" tabindex="0">
+              <div class="dropzone-title">Drop MOO2 folder, LBX/SMK files, or .zip here</div>
+              <div class="dropzone-actions">
+                <label class="btn btn-secondary">
+                  Select Folder
+                  <input id="input-folder" type="file" webkitdirectory directory multiple hidden />
+                </label>
+                <label class="btn btn-secondary">
+                  Select Files / ZIP
+                  <input id="input-files" type="file" multiple accept=".lbx,.smk,.ini,.cfg,.zip,.LBX,.SMK,.INI,.CFG,.ZIP" hidden />
+                </label>
+                <button id="btn-clear-assets" class="btn btn-ghost" type="button">Clear</button>
+              </div>
+              <div id="upload-progress" class="progress hidden">
+                <div id="upload-progress-bar" class="progress-bar"></div>
+              </div>
+            </div>
+
+            <div id="validation-chips" class="chips"></div>
+          </section>
+
+          <section class="actions-row">
+            <button id="btn-launch" class="btn btn-primary" type="button" disabled>
+              Launch Orion2 Redone
+            </button>
+            <label class="toggle">
+              <input id="chk-skip-intro" type="checkbox" checked />
+              <span>Skip intro</span>
+            </label>
+          </section>
+
+          <details class="console-box">
+            <summary>Runtime Log</summary>
+            <pre id="boot-log"></pre>
+          </details>
+        </div>
+      </div>
+
+      <!-- Game Viewport -->
+      <main id="stage" class="stage hidden">
+        <canvas id="canvas" oncontextmenu="event.preventDefault()" tabindex="-1"></canvas>
+        <input
+          id="ios-keyboard-proxy"
+          type="text"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-label="Virtual keyboard input"
+        />
+
+        <!-- iPad / Touch Helper Bar -->
+        <div id="touch-bar" class="touch-bar" role="toolbar" aria-label="Game controls">
+          <button type="button" class="tb-btn" data-key="Escape" title="Escape">Esc</button>
+          <button type="button" class="tb-btn" data-key="Enter" title="Enter">Enter</button>
+          <button type="button" class="tb-btn" data-key=" " title="Space">Space</button>
+          <button type="button" class="tb-btn" data-key="Tab" title="Tab">Tab</button>
+          <button type="button" class="tb-btn" data-key="t" title="Next Turn (T)">Turn</button>
+          <button type="button" id="tb-rclick" class="tb-btn" title="Tap sends Right-Click">R-Click</button>
+          <button type="button" id="tb-drag-mode" class="tb-btn" title="Toggle Drag Hover vs Left-Drag">Hover</button>
+          <button type="button" id="tb-kbd" class="tb-btn" title="Show On-Screen Keyboard">Kbd</button>
+          <button type="button" id="tb-sync" class="tb-btn" title="Sync Saves to IndexedDB">Save</button>
+          <button type="button" class="tb-btn" data-key="F10" title="Debug Overlay (F10)">F10</button>
+          <button type="button" id="tb-log" class="tb-btn" title="Toggle Runtime Log">Log</button>
+          <button type="button" id="tb-fs" class="tb-btn" title="Toggle Fullscreen">Full</button>
+          <button type="button" id="tb-collapse" class="tb-btn tb-collapse" title="Collapse bar">&times;</button>
+        </div>
+        <div id="live-log-panel" class="live-log hidden">
+          <div class="live-log-head">
+            <span>Runtime Log</span>
+            <button type="button" id="live-log-close" class="tb-btn">&times;</button>
+          </div>
+          <pre id="live-log-pre"></pre>
+        </div>
+        <button type="button" id="tb-expand" class="tb-expand hidden" title="Show controls">&#9776;</button>
+        <div id="toast" class="toast hidden"></div>
+      </main>
+    </div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

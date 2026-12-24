@@ -1,0 +1,32 @@
+{
+  "name": "Orion2 Redone — WASM",
+  "short_name": "Orion2RE",
+  "description": "Single-player WebAssembly & iPad PWA port of Orion2 Redone (Master of Orion II 1.31 engine).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#060912",
+  "theme_color": "#0b1224",
+  "categories": ["games", "strategy"],
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

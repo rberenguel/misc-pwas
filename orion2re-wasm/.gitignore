@@ -1,0 +1,12 @@
+build/
+vendor/
+.emcache/
+.DS_Store
+node_modules/
+__pycache__/
+*.pyc
+# Never commit copyrighted original MOO2 assets
+*.LBX
+*.lbx
+*.SMK
+*.smk

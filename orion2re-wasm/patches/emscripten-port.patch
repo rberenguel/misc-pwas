@@ -1,0 +1,309 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -120,7 +120,16 @@
+ if(APPLE AND (ORION2RE_BUILD_GAME OR ORION2RE_BUILD_TESTS))
+     enable_language(OBJCXX)
+ endif()
+-if(WIN32)
++if(EMSCRIPTEN)
++    set(ORION2RE_PLATFORM_SOURCE src/startup/platform/emscripten.cpp)
++    set(ORION2RE_PLATFORM_LIBRARIES)
++    # Emscripten pthreads + C++ exceptions (platform::Check_Exit throws process_exit_requested).
++    add_compile_options(-pthread -fexceptions)
++    add_link_options(-pthread -fexceptions)
++    # SDL3 defaults SDL_PTHREADS=OFF on Emscripten; enable it so SDL_CreateThread works.
++    set(SDL_PTHREADS ON CACHE BOOL "" FORCE)
++    set(SDL_PTHREADS_SEM ON CACHE BOOL "" FORCE)
++elseif(WIN32)
+     set(ORION2RE_PLATFORM_SOURCE src/startup/platform/windows.cpp)
+     set(ORION2RE_PLATFORM_LIBRARIES ole32 shell32 advapi32 uuid)
+ elseif(APPLE)
+@@ -520,7 +529,7 @@
+     )
+ endif()
+ 
+-if(NOT ORION2RE_USE_SYSTEM_LIBUV AND
++if(NOT EMSCRIPTEN AND NOT ORION2RE_USE_SYSTEM_LIBUV AND
+    NOT EXISTS "${ORION2RE_VENDORED_LIBUV_DIR}/CMakeLists.txt")
+     message(FATAL_ERROR
+         "The router service requires the libuv submodule at vendors/libuv. "
+@@ -622,7 +631,9 @@
+     add_subdirectory(src/game/scalers)
+ endif()
+ 
+-if(ORION2RE_USE_SYSTEM_LIBUV)
++if(EMSCRIPTEN)
++    set(ORION2RE_LIBUV_TARGET "")
++elseif(ORION2RE_USE_SYSTEM_LIBUV)
+     find_package(PkgConfig REQUIRED)
+     pkg_check_modules(libuv REQUIRED IMPORTED_TARGET libuv)
+     set(ORION2RE_LIBUV_TARGET PkgConfig::libuv)
+@@ -751,6 +762,9 @@
+     list(REMOVE_ITEM ORION2RE_SOURCES ${ORION2RE_SCALER_SOURCES})
+     list(REMOVE_ITEM ORION2RE_SOURCES ${ORION2RE_SMACKER_FFMPEG_SOURCES})
+     list(FILTER ORION2RE_SOURCES EXCLUDE REGEX "/startup/platform/")
++    if(EMSCRIPTEN)
++        list(FILTER ORION2RE_SOURCES EXCLUDE REGEX "/src/network/")
++    endif()
+     list(APPEND ORION2RE_SOURCES ${ORION2RE_CONFIG_GENERATED_FILES})
+     list(REMOVE_ITEM ORION2RE_SOURCES
+         "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
+@@ -955,6 +969,28 @@
+         ${ORION2RE_MINIZ_TARGET}
+     )
+     target_link_libraries(orion2re PRIVATE orion2re_imgui)
++    if(EMSCRIPTEN)
++        set_target_properties(orion2re PROPERTIES SUFFIX ".js")
++        target_link_options(orion2re PRIVATE
++            -pthread
++            -fexceptions
++            -lidbfs.js
++            -sPTHREAD_POOL_SIZE=8
++            -sALLOW_MEMORY_GROWTH=1
++            -sINITIAL_MEMORY=134217728
++            -sMAXIMUM_MEMORY=1073741824
++            -sSTACK_SIZE=4194304
++            -sDEFAULT_PTHREAD_STACK_SIZE=4194304
++            -sMODULARIZE=1
++            -sEXPORT_ES6=1
++            -sEXPORT_NAME=createOrion2Module
++            -sINVOKE_RUN=0
++            -sEXIT_RUNTIME=0
++            -sFORCE_FILESYSTEM=1
++            "-sEXPORTED_RUNTIME_METHODS=['callMain','FS','IDBFS','ccall','cwrap']"
++            "-sEXPORTED_FUNCTIONS=['_main','_orion2re_sync_user_fs']"
++        )
++    endif()
+     if(ORION2RE_USE_SYSTEM_YYJSON)
+         target_link_libraries(orion2re PRIVATE PkgConfig::yyjson)
+     endif()
+@@ -1273,6 +1309,7 @@
+     )
+ endif()
+ 
++if(NOT EMSCRIPTEN)
+ add_executable(orion2re-router
+     tools/router_main.cpp
+     ${ORION2RE_ROUTER_SOURCES}
+@@ -1291,6 +1328,7 @@
+     ${ORION2RE_LIBUV_TARGET}
+     ${ORION2RE_LZ4_TARGET}
+ )
++endif()
+ 
+ if(ORION2RE_LITTLE_ENDIAN_COMPILE_FLAG)
+     if(TARGET orion2re_game_objects)
+@@ -1304,7 +1342,9 @@
+     if(TARGET orion2re)
+         target_compile_options(orion2re PRIVATE "${ORION2RE_LITTLE_ENDIAN_COMPILE_FLAG}")
+     endif()
+-    target_compile_options(orion2re-router PRIVATE "${ORION2RE_LITTLE_ENDIAN_COMPILE_FLAG}")
++    if(TARGET orion2re-router)
++        target_compile_options(orion2re-router PRIVATE "${ORION2RE_LITTLE_ENDIAN_COMPILE_FLAG}")
++    endif()
+ endif()
+ if(TARGET orion2re_game_objects)
+     target_compile_definitions(orion2re_game_objects PRIVATE
+--- a/src/game/netadapter.cpp
++++ b/src/game/netadapter.cpp
+@@ -1,6 +1,80 @@
+ #include "pch.h"
+ 
+ #include "game/netadapter.h"
++
++#if defined(__EMSCRIPTEN__)
++
++namespace network::router {
++    void Router_Copy_String(char* dst, uint32_t dst_size, const char* src) {
++        if (dst == nullptr || dst_size == 0) {
++            return;
++        }
++        if (src == nullptr) {
++            dst[0] = '\0';
++            return;
++        }
++        SDL_strlcpy(dst, src, dst_size);
++    }
++} // namespace network::router
++
++namespace netadapter {
++    struct s_state {
++        s_config config;
++    };
++
++    s_adapter::s_adapter() : state(std::make_unique<s_state>()) {}
++    s_adapter::~s_adapter() = default;
++
++    void Init(s_adapter* adapter, const s_config* config) {
++        if (adapter == nullptr) return;
++        if (!adapter->state) adapter->state = std::make_unique<s_state>();
++        adapter->state->config = config != nullptr ? *config : s_config{};
++    }
++
++    bool Connect(s_adapter*) { return false; }
++    void Shutdown(s_adapter*) {}
++    void Pump(s_adapter*) {}
++
++    bool Is_Connected(const s_adapter*) { return false; }
++    int Last_Error(const s_adapter*) { return -1; }
++    const char* Last_Error_Message(const s_adapter*) {
++        return "Multiplayer networking is disabled in the WebAssembly build.";
++    }
++    uint32_t Local_Network_Id(const s_adapter*) { return 0; }
++    uint32_t Session_Owner_Network_Id(const s_adapter*) { return 0; }
++    uint32_t Session_Id(const s_adapter*) { return 0; }
++    bool Has_Pending_Client_Events(const s_adapter*) { return false; }
++    bool Get_Traffic_Stats(const s_adapter*, s_traffic_stats* stats) {
++        if (stats != nullptr) *stats = {};
++        return false;
++    }
++    e_connect_failure_phase Connect_Failure_Phase(const s_adapter*) {
++        return CONNECT_FAILURE_TCP_CONNECT;
++    }
++
++    bool Refresh_Game_List(s_adapter*) { return false; }
++    uint32_t Game_List_Revision(const s_adapter*) { return 0; }
++    int32_t Game_Count(const s_adapter*) { return 0; }
++    const char* Game_Name(const s_adapter*, uint32_t) { return ""; }
++    uint32_t Game_Session_Id(const s_adapter*, uint32_t) { return 0; }
++
++    bool Create_Game(s_adapter*, const char*, int32_t, const char*) { return false; }
++    bool Join_Game(s_adapter*, uint32_t, const char*) { return false; }
++    bool Leave_Game(s_adapter*) { return false; }
++    bool Set_New_Players_Enabled(s_adapter*, bool) { return false; }
++    bool Accept_Member(s_adapter*, uint32_t) { return false; }
++    bool Reject_Member(s_adapter*, uint32_t, const char*) { return false; }
++    bool Is_Member_Provisional(const s_adapter*, uint32_t) { return false; }
++    bool Is_Session_Member(const s_adapter*, uint32_t) { return false; }
++    bool Is_Member_Accepted(const s_adapter*, uint32_t) { return false; }
++    int32_t Get_Users(const s_adapter*, uint32_t*, int32_t) { return 0; }
++
++    bool Send_Game_Message(s_adapter*, uint32_t, uint16_t, const void*, uint32_t) { return false; }
++    bool Poll_Game_Packet(s_adapter*, s_game_packet*) { return false; }
++    bool Poll_Event(s_adapter*, s_event*) { return false; }
++} // namespace netadapter
++
++#else
+ 
+ #include "network/router_service.h"
+ #include "network/router_session_browser.h"
+@@ -954,4 +1028,6 @@
+         return true;
+     }
+ 
+-} // namespace netadapter
+\ No newline at end of file
++} // namespace netadapter
++
++#endif // defined(__EMSCRIPTEN__)
+--- a/src/game/platform.cpp
++++ b/src/game/platform.cpp
+@@ -1,5 +1,10 @@
+ #include "pch.h"
+ 
++#if defined(__EMSCRIPTEN__)
++#include <emscripten/emscripten.h>
++extern "C" void orion2re_sync_user_fs();
++#endif
++
+ #include "config/config_runtime.h"
+ #include "game/save_load_smoke.h"
+ #include "game/scalers/scaler.h"
+@@ -1619,10 +1624,20 @@
+         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "platform: Run_Main_Loop start cmd='%s'", command_line != nullptr ? command_line : "");
+ 
+         SDL_SetHint(SDL_HINT_APP_ID, "orion2re");
++#if defined(__EMSCRIPTEN__)
++        if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
++            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "platform: SDL_Init(VIDEO|AUDIO) failed (%s), retrying VIDEO only", SDL_GetError());
++            if (!SDL_Init(SDL_INIT_VIDEO)) {
++                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "platform: SDL_Init(SDL_INIT_VIDEO) failed: %s", SDL_GetError());
++                return 0;
++            }
++        }
++#else
+         if (!SDL_Init(SDL_INIT_VIDEO)) {
+             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "platform: SDL_Init(SDL_INIT_VIDEO) failed: %s", SDL_GetError());
+             return 0;
+         }
++#endif
+         config::Register_Commit_Listener(Publish_Present_Scaler_Config);
+         Publish_Present_Scaler_Config();
+         const char* video_driver = SDL_GetCurrentVideoDriver();
+@@ -1766,7 +1781,68 @@
+             return 0;
+         }
+         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "platform: worker thread created");
++
++#if defined(__EMSCRIPTEN__)
++        struct s_emscripten_loop_state {
++            Uint64 last_sync_ticks = 0;
++            bool logged_first_frame = false;
++        };
++        static s_emscripten_loop_state em_loop_state;
++        em_loop_state.last_sync_ticks = SDL_GetTicks();
++        em_loop_state.logged_first_frame = false;
+ 
++        auto emscripten_step = []() {
++            if (!Game_Thread_Exited()) {
++                Service_Pending_Window_Events();
++                Present_Published_Off_Page();
++
++                if (!em_loop_state.logged_first_frame && g_frame_count > 0) {
++                    em_loop_state.logged_first_frame = true;
++                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "platform: first frame presented (frames=%u)", g_frame_count);
++                }
++
++                const Uint64 now = SDL_GetTicks();
++                if (now - em_loop_state.last_sync_ticks >= 5000) {
++                    em_loop_state.last_sync_ticks = now;
++                    orion2re_sync_user_fs();
++                }
++                return;
++            }
++
++            emscripten_cancel_main_loop();
++
++            if (!Exit_Requested()) {
++                Request_Exit();
++            }
++
++            if (g_worker_thread_handle != nullptr) {
++                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "platform: waiting for worker thread");
++                SDL_WaitThread(g_worker_thread_handle, nullptr);
++                g_worker_thread_handle = nullptr;
++            }
++
++            orion2re_sync_user_fs();
++            exitm::Present_Exit_Message(g_main_window);
++
++            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "platform: Run_Main_Loop shutdown (Emscripten)");
++            debug_overlay::Shutdown();
++            Cleanup_Surfaces();
++            Destroy_Main_Window();
++            if (g_input_queue_mutex != nullptr) {
++                SDL_DestroyMutex(g_input_queue_mutex);
++                g_input_queue_mutex = nullptr;
++            }
++            if (g_present_cursor_mutex != nullptr) {
++                SDL_DestroyMutex(g_present_cursor_mutex);
++                g_present_cursor_mutex = nullptr;
++            }
++            Shutdown_Exit();
++            SDL_Quit();
++        };
++
++        emscripten_set_main_loop(emscripten_step, 0, 1);
++        return EXIT_SUCCESS;
++#else
+         while (!Game_Thread_Exited()) {
+             Service_Pending_Window_Events();
+ 
+@@ -1806,6 +1882,7 @@
+         SDL_Quit();
+ 
+         return exit_status;
++#endif
+     }
+ 
+     void __cdecl Pump_Game_Input_Queue() {
