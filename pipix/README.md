@@ -29,6 +29,8 @@ Spell a phrase or draw a pixel icon — **pipix** hunts for its exact binary pat
 
 ## Quick Start
 
+> For a full technical deep dive into the **WebGPU 8-stride register-sharing kernel**, **WASM SIMD L1 cache-blocking & early-exit**, **Fairness Meter math**, and **Bellard BBP verifier**, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+
 Serve the directory over any static HTTP server:
 
 ```bash
