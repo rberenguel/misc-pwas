@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>pipix — Binary π Pattern Finder</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta name="theme-color" content="#0b1121">
+  <link rel="stylesheet" href="style.css?v=20">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Sidebar: Controls & Honesty Meter -->
+    <aside class="sidebar">
+      <div class="brand">
+        <h1>PIPIX</h1>
+        <span class="sub">Binary π Pattern Finder</span>
+      </div>
+      <p class="tagline">
+        Spell a phrase or draw a pixel icon — we hunt for its exact binary pattern hidden inside the digits of π.
+      </p>
+
+      <section class="card">
+        <h2 class="card-title">
+          <span>Search Mode</span>
+          <span id="datasetBadge" class="badge-muted">Loading 4 MB…</span>
+        </h2>
+
+        <div class="seg-toggle" id="appModeToggle" role="group" aria-label="App mode">
+          <button type="button" data-appmode="word" class="active">Find Word (5×7)</button>
+          <button type="button" data-appmode="draw">Draw Pattern</button>
+        </div>
+
+        <!-- Draw Pattern specific controls -->
+        <div id="drawControls" class="mode-section" style="display:none">
+          <div class="mode-pills" id="gridModePills" role="group" aria-label="Grid size">
+            <button type="button" data-mode="8x8" class="active" title="64 pixels — best visual sweet spot, searches live as you draw">8×8 Icon</button>
+            <button type="button" data-mode="6x6" title="36 pixels — small enough to find 100% exact 0-error matches in π">6×6 Exact</button>
+            <button type="button" data-mode="5x7" title="35 pixels — classic pixel-font size for 100% exact 0-error matches">5×7 Glyph</button>
+            <button type="button" data-mode="16x16" title="256 pixels — noisy unless you use the Ignore (?) brush on the background">16×16 Large</button>
+          </div>
+          <div id="modeExplain" class="hint-tiny"></div>
+
+          <div class="preset-row">
+            <span class="preset-label">Presets:</span>
+            <div id="presetBtns" class="preset-btns"></div>
+          </div>
+
+          <div class="field">
+            <label>
+              <span>
+                How π Is Wrapped
+                <span class="info-term" tabindex="0"><span class="info-badge">?</span>
+                  <span class="info-popover" role="tooltip">
+                    <strong>Wrapping Width (Stride)</strong>
+                    <p>Imagine wrapping π's 1D stream of bits into a 2D image of width <code>S</code> pixels. <strong>Contiguous</strong> only checks 1 width (<code>S = grid width</code>) and updates live as you draw. <strong>Multi-Stride</strong> &amp; <strong>∞ Endless</strong> try many widths (<code>S = W, W+1, …</code>) to find your drawing as a normal rectangular crop inside π.</p>
+                  </span>
+                </span>
+              </span>
+            </label>
+            <div class="seg-toggle three" id="projectionToggle" role="group">
+              <button type="button" data-proj="contiguous" class="active" title="1 wrap width (S = grid width) — instant live search on every brushstroke">Contiguous</button>
+              <button type="button" data-proj="multistride" title="Try many 2D wrap widths (strides) for sharper matches">Multi-Stride</button>
+              <button type="button" data-proj="endless" title="Keep widening the 2D wrap forever until you click Stop">∞ Endless</button>
+            </div>
+          </div>
+
+          <div id="strideControls" class="stride-controls" style="display:none">
+            <div class="field-row">
+              <div class="field" id="strideCountWrap" style="flex:1">
+                <label for="strideCountSelect">Wrap Widths</label>
+                <select id="strideCountSelect">
+                  <option value="64">64 widths (fast)</option>
+                  <option value="256" selected>256 widths (balanced)</option>
+                  <option value="1024">1,024 widths (deep)</option>
+                </select>
+              </div>
+              <div class="field" style="flex:1">
+                <label for="bitStepSelect">Step Size</label>
+                <select id="bitStepSelect">
+                  <option value="8" selected>Fast (every 8 bits)</option>
+                  <option value="1">Thorough (every bit)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Find Word specific controls -->
+        <div id="wordControls" class="mode-section">
+          <div class="field">
+            <label for="wordInput">
+              <span>Word or Phrase</span>
+              <span id="wordStatusBadge" class="badge-muted">Ordered 5×7 exact</span>
+            </label>
+            <div class="word-input-row">
+              <input id="wordInput" type="text" maxlength="32" value="Hello World" placeholder="e.g. Hello World or A♥B" class="text-input" autocomplete="off">
+              <button id="insertHeartBtn" type="button" class="chip-btn" title="Insert heart (or type <3)">+♥</button>
+              <button id="insertPiBtn" type="button" class="chip-btn" title="Insert π">+π</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="wordFontSelect">5×7 Hardware ROM Font</label>
+            <select id="wordFontSelect">
+              <option value="hd44780" selected>HD44780 LCD (1987)</option>
+              <option value="nokia">Nokia 3310 (2000)</option>
+              <option value="ti83">TI-83 Calculator (1996)</option>
+              <option value="apple2">Apple II (1977)</option>
+            </select>
+          </div>
+          <div class="word-preview-box">
+            <canvas id="wordPreviewCanvas" width="290" height="42"></canvas>
+          </div>
+          <div class="hint-tiny">Finds every glyph in exact 0-error 5×7 pixels, strictly in order inside π. Click any found glyph to inspect or BBP-verify it.</div>
+          <div id="wordGlyphChips" class="word-chips"></div>
+        </div>
+
+        <!-- Shared search settings -->
+        <div class="field">
+          <label for="datasetSelect">π Bitstream Dataset</label>
+          <select id="datasetSelect">
+            <option value="4m" selected>Compact (4 MB · 33.5M bits · instant)</option>
+            <option value="32m">Deep (32 MB · 268.4M bits · 2 chunks)</option>
+            <option value="128m">Ultra (128 MB · 1.074B bits · 8 chunks)</option>
+          </select>
+        </div>
+
+        <div class="toggle-grid">
+          <label class="check-pill" title="Match rotated and mirrored versions of your drawing">
+            <input type="checkbox" id="allowD4">
+            <span>Rotate / Flip <small id="d4FactorLabel">(×8)</small></span>
+          </label>
+          <label class="check-pill" title="Also match negative / inverted colors (0↔1)">
+            <input type="checkbox" id="allowInvert">
+            <span>Allow Invert <small>(×2)</small></span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label>
+            <span>Compute Engine</span>
+            <span id="engineBadge" class="badge-muted">Detecting…</span>
+          </label>
+          <div class="seg-toggle" id="engineToggle" role="group">
+            <button type="button" data-engine="webgpu" id="webgpuBtn" title="GPU Compute Shaders — 10×–50× faster, single shared GPU buffer">WebGPU ⚡</button>
+            <button type="button" data-engine="wasm" id="wasmBtn" class="active" title="Multi-threaded CPU WASM SIMD Web Workers">WASM CPU</button>
+          </div>
+        </div>
+
+        <div class="field" id="threadsField">
+          <label for="threadsSlider">
+            <span>Web Workers (WASM SIMD)</span>
+            <span id="threadsLabel" style="color:#fff">4 cores</span>
+          </label>
+          <input id="threadsSlider" type="range" min="1" max="8" value="4">
+        </div>
+
+        <div class="btn-row">
+          <button id="searchBtn" class="primary" disabled>Find Word in π</button>
+          <button id="stopBtn" class="danger" disabled>Stop</button>
+        </div>
+      </section>
+
+      <!-- Fairness / Overfit Meter (Draw mode) -->
+      <section class="card honesty-card" id="fairnessCard" style="display:none">
+        <h2 class="card-title">
+          <span>
+            Fairness Meter
+            <span class="info-term" tabindex="0"><span class="info-badge">?</span>
+              <span class="info-popover" role="tooltip">
+                <strong>Are we finding real structure or brute-forcing noise?</strong>
+                <p><strong>Recipe Cost</strong> = bits needed to specify where to look (bit offset + wrap width + flip/invert). <strong>Checked Pixels</strong> = bits your drawing requires to match. When Recipe Cost &lt; Checked Pixels, matches are genuinely rare (Fair). When Recipe Cost &gt; Checked Pixels, 100% hits are guaranteed by sheer trial count.</p>
+              </span>
+            </span>
+          </span>
+          <span id="honestyVerdict" class="verdict-pill ok">FAIR</span>
+        </h2>
+        <div class="honesty-metrics">
+          <div class="metric-cell">
+            <span class="metric-label">Patterns Tested</span>
+            <strong id="metricNeff">—</strong>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Recipe Cost</span>
+            <strong id="metricParamBits">—</strong>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Checked Pixels</span>
+            <strong id="metricPatternBits">—</strong>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Expected by Chance</span>
+            <strong id="metricExpected">—</strong>
+          </div>
+        </div>
+        <div class="honesty-bar-wrap">
+          <div id="honestyBarFill" class="honesty-bar-fill"></div>
+        </div>
+        <p id="honestyNote" class="hint-tiny" style="margin:0"></p>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">
+          <span>Search Telemetry</span>
+          <span id="scanStatusBadge" class="badge-muted">Idle</span>
+        </h2>
+        <div class="progress-wrap">
+          <div class="progress-bar"><div id="progressFill" class="progress-fill"></div></div>
+          <div class="stat-line">
+            <span id="progressText">Ready</span>
+            <span id="rateText">—</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Unified Poster & Share -->
+      <section class="card">
+        <h2 class="card-title">
+          <span>Poster &amp; Share</span>
+          <span class="ratio-toggle" id="posterRatioToggle" role="group" aria-label="Poster aspect ratio">
+            <button type="button" data-ratio="4:3" class="active" title="4:3 wall poster (2400×1800)">4:3</button>
+            <button type="button" data-ratio="3:2" title="3:2 postcard (2400×1600)">3:2</button>
+          </span>
+        </h2>
+        <div class="seg-toggle" id="posterThemeToggle" role="group" aria-label="Poster theme">
+          <button type="button" data-theme="observatory" class="active">Observatory</button>
+          <button type="button" data-theme="archival">Archival Ink</button>
+        </div>
+        <div class="field">
+          <input id="posterTitleInput" type="text" maxlength="44" placeholder="Custom title (optional)" class="text-input">
+        </div>
+        <div class="field">
+          <input id="posterDedicationInput" type="text" maxlength="64" placeholder="Optional dedication / note" class="text-input">
+        </div>
+        <div class="btn-row">
+          <button id="previewPosterBtn" class="secondary" type="button" disabled style="flex:1">Preview</button>
+          <button id="downloadPosterBtn" class="primary sm" type="button" disabled>PNG</button>
+          <button id="shareLinkBtn" class="secondary" type="button" disabled>Link</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Middle Column: Live Top Hits -->
+    <aside class="results-panel" aria-label="Top π discoveries">
+      <div class="results-head">
+        <div class="results-title-row">
+          <div>
+            <h2 class="results-heading">
+              <span>Top π Matches</span>
+              <span id="resultsCountBadge" class="results-count">0</span>
+            </h2>
+            <div id="resultsSub" class="results-sub">Click any hit to inspect &amp; BBP-verify</div>
+          </div>
+        </div>
+      </div>
+      <div id="hitsList" class="hits-list">
+        <div class="empty-state">Draw on the canvas to search π live…</div>
+      </div>
+    </aside>
+
+    <!-- Main Stage: Drawing Canvas + Best Match Inspector + Bellard Verifier -->
+    <main class="stage">
+      <div class="stage-grid">
+        <!-- Drawing Card -->
+        <section class="stage-card draw-card">
+          <div class="stage-card-head">
+            <div>
+              <h2>Draw Target <span id="gridDimLabel" class="dim-pill">8×8</span></h2>
+              <p class="sub-hint">Left-drag to draw · Right-click to mark <strong>Ignore (?)</strong> pixels (excluded from matching)</p>
+            </div>
+            <div class="brush-bar" id="brushBar" role="group" aria-label="Brush tools">
+              <button type="button" data-brush="draw" class="active" title="Paint lit pixel (must be 1 in π)">Draw (1)</button>
+              <button type="button" data-brush="erase" title="Paint dark pixel (must be 0 in π)">Erase (0)</button>
+              <button type="button" data-brush="dontcare" title="Ignore pixel — don't care whether π has 0 or 1 here">Ignore (?)</button>
+            </div>
+          </div>
+
+          <div class="canvas-frame">
+            <canvas id="drawCanvas" width="320" height="320"></canvas>
+          </div>
+
+          <div class="action-strip">
+            <button id="invertPatternBtn" type="button" class="secondary" title="Flip all 0s and 1s">Invert</button>
+            <button id="clearPatternBtn" type="button" class="secondary" title="Clear canvas to all 0s">Clear</button>
+            <button id="fillMaskBtn" type="button" class="secondary" title="Check every pixel (remove all Ignore marks)">Check All</button>
+            <button id="maskDrawnBtn" type="button" class="secondary" title="Only check your drawn shape + 1px border; ignore distant background">Focus Shape</button>
+          </div>
+        </section>
+
+        <!-- Match Inspector Card -->
+        <section class="stage-card inspect-card">
+          <div class="stage-card-head">
+            <div>
+              <h2>Selected π Match</h2>
+              <p id="selectedSummary" class="sub-hint">Waiting for search results…</p>
+            </div>
+            <label class="diff-toggle">
+              <input type="checkbox" id="showDiffToggle" checked>
+              <span>Diff overlay</span>
+            </label>
+          </div>
+
+          <div class="match-canvases">
+            <div class="match-box">
+              <span class="match-box-label">Aligned to Drawing</span>
+              <canvas id="alignedCanvas" width="224" height="224"></canvas>
+            </div>
+            <div class="match-box">
+              <span class="match-box-label">Raw π Bits</span>
+              <canvas id="rawCanvas" width="224" height="224"></canvas>
+            </div>
+          </div>
+
+          <div id="hitMetaGrid" class="meta-grid">
+            <div class="meta-item"><span class="k">Match</span><span class="v" id="metaMatch">—</span></div>
+            <div class="meta-item"><span class="k">Bit Offset</span><span class="v mono" id="metaBitOff">—</span></div>
+            <div class="meta-item"><span class="k">Hex Digit</span><span class="v mono" id="metaHexOff">—</span></div>
+            <div class="meta-item"><span class="k">Row Stride</span><span class="v mono" id="metaStride">—</span></div>
+            <div class="meta-item"><span class="k">Symmetry</span><span class="v" id="metaSym">—</span></div>
+            <div class="meta-item"><span class="k">Polarity</span><span class="v" id="metaPol">—</span></div>
+          </div>
+
+          <div class="hex-context-box">
+            <div class="hex-context-head">
+              <span>Raw π Hex Context (after <code>3.</code>)</span>
+              <span id="hexAddrRange" class="mono muted-sm"></span>
+            </div>
+            <div id="hexContext" class="hex-strip mono">—</div>
+          </div>
+
+          <!-- Independent Bellard BBP Verifier -->
+          <div class="bbp-box">
+            <div class="bbp-head">
+              <div>
+                <strong>Independent Bellard BBP Verifier</strong>
+                <div class="muted-sm">Recomputes each row's exact π bits from scratch in WASM (zero lookup table)</div>
+              </div>
+              <button id="verifyBbpBtn" class="primary sm" type="button" disabled>Verify via BBP</button>
+            </div>
+            <div id="bbpStatus" class="bbp-status muted-sm">Select a hit and click Verify to independently prove its bits belong to π.</div>
+            <div id="bbpRows" class="bbp-rows mono"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Poster Preview Modal -->
+  <div id="posterModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-label="Poster preview">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <strong>Mathematical Poster Preview</strong>
+          <span id="modalDimLabel" class="muted-sm" style="margin-left:8px">2400×1800 PNG</span>
+        </div>
+        <div class="modal-controls">
+          <button id="modalLayoutBtn" type="button" class="secondary">Style: Classic Mesh</button>
+          <button id="modalMotifBtn" type="button" class="secondary">π: Minimal</button>
+          <button id="modalThemeBtn" type="button" class="secondary">Theme: Observatory</button>
+          <button id="modalRatioBtn" type="button" class="secondary">Ratio: 4:3</button>
+          <button id="modalDiffBtn" type="button" class="secondary">Diff: ON</button>
+          <button id="modalDownloadBtn" type="button" class="primary sm">Download PNG</button>
+          <button id="modalCloseBtn" type="button" class="secondary">×</button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <canvas id="posterPreviewCanvas"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script src="font5x7.js?v=24"></script>
+  <script src="webgpu.js?v=22"></script>
+  <script src="poster.js?v=22"></script>
+  <script src="poster_styles.js?v=22"></script>
+  <script src="app.js?v=26"></script>
+</body>
+</html>

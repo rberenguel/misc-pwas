@@ -1,0 +1,16 @@
+{
+  "name": "pipix — Binary π Pattern Finder",
+  "short_name": "pipix",
+  "description": "Spell a phrase or draw a pixel icon — hunt for its exact binary pattern hidden inside the digits of π.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#050812",
+  "theme_color": "#0b1121",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
