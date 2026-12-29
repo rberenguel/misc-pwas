@@ -432,10 +432,7 @@ window.PipixPoster = (() => {
 
     ctx.fillStyle = T.sub;
     ctx.font = '500 22px ui-monospace, "SF Mono", Menlo, monospace';
-    const subLine = (dedication && dedication.trim())
-      ? dedication.trim()
-      : `π = 3.1415926535… · BINARY BITSTREAM CROP`;
-    ctx.fillText(subLine, W / 2, headerY + 46);
+    ctx.fillText('FOUND IN THE BINARY DIGITS OF π = 3.1415926535…', W / 2, headerY + 46);
 
     // Hero Field: Wider 2D wrapped neighborhood of REAL pi bits around the crop
     const fieldTop = headerY + (ratio === '3:2' ? 88 : 108);
@@ -571,14 +568,19 @@ window.PipixPoster = (() => {
     ctx.textAlign = 'left';
     ctx.fillText(`CROP @ BIT ${hit.bitOffset.toLocaleString()} · STRIDE S = ${hit.stride.toLocaleString()}${xformTag ? ' · ' + xformTag : ''}`, cropX - 4, cropY - 18);
 
-    // Minimal archival footer line (no heavy box!)
+    // Minimal archival footer (optional dedication above clean coordinate line)
     const matched = hit.maskBits - hit.errors;
     const pct = hit.maskBits > 0 ? ((matched / hit.maskBits) * 100).toFixed(1) : '0.0';
     const footNote = `BIT #${hit.bitOffset.toLocaleString()}   ·   WRAP ${hit.stride.toLocaleString()} px   ·   ${matched}/${hit.maskBits} (${pct}%)${xformTag ? '   ·   ' + xformTag : ''}${bbpVerified ? '   ·   ✓ Verified' : ''}`;
     ctx.textAlign = 'center';
+    if (dedication && dedication.trim()) {
+      ctx.fillStyle = T.title;
+      ctx.font = 'italic 500 24px Georgia, "Times New Roman", serif';
+      ctx.fillText(dedication.trim(), W / 2, H - pad - 58, W - pad * 2 - 120);
+    }
     ctx.fillStyle = T.sub;
-    ctx.font = '500 18px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.fillText(footNote, W / 2, H - pad - 34, W - pad * 2 - 80);
+    ctx.font = '500 17px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.fillText(footNote, W / 2, H - pad - 26, W - pad * 2 - 80);
   }
 
   function renderWordPoster(canvas, opts) {
@@ -690,10 +692,7 @@ window.PipixPoster = (() => {
 
     ctx.fillStyle = T.sub;
     ctx.font = '500 21px ui-monospace, "SF Mono", Menlo, monospace';
-    const subLine = (dedication && dedication.trim())
-      ? dedication.trim()
-      : `FOUND IN THE BINARY DIGITS OF π = 3.1415926535…`;
-    ctx.fillText(subLine, W / 2, headerY + 46);
+    ctx.fillText('FOUND IN THE BINARY DIGITS OF π = 3.1415926535…', W / 2, headerY + 46);
 
     // 5. Cohesive centered word layout — supports spaces & automatic 2-row wrapping for phrases like "HELLO WORLD"!
     const colophonH = 58;
@@ -730,12 +729,14 @@ window.PipixPoster = (() => {
       return u;
     }
 
+    const gw = glyphHits[0].w || 5;
+    const gh = glyphHits[0].h || 7;
     const maxUnits = Math.max(...visualRows.map(rowWidthUnits));
     const rowSlotH = numRows === 1 ? glyphZoneH : (glyphZoneH - 28) / 2;
     const labelReserve = numRows === 1 ? 86 : 58;
-    const cell = Math.floor(Math.min(numRows === 1 ? 62 : 38, maxWordW / maxUnits, (rowSlotH - labelReserve) / 7));
-    const glyphW = 5 * cell;
-    const glyphH = 7 * cell;
+    const cell = Math.floor(Math.min(numRows === 1 ? 62 : 38, maxWordW / maxUnits, (rowSlotH - labelReserve) / gh));
+    const glyphW = gw * cell;
+    const glyphH = gh * cell;
     const glyphGap = Math.round(gapUnits * cell);
     const spaceExtraPx = Math.round(spaceExtraUnits * cell);
 
@@ -829,15 +830,15 @@ window.PipixPoster = (() => {
       ctx.restore();
     });
 
-    // 7. Render each centered 5x7 glyph with a real-pi halo
+    // 7. Render each centered glyph with a real-pi halo
     const haloPad = numRows > 1 ? 1 : (n <= 3 ? 3 : 2);
     glyphMeta.forEach((g) => {
       const { gx0, gy0, cx, isHeart, accent, hit } = g;
 
-      for (let ay = -haloPad; ay < 7 + haloPad; ay++) {
-        for (let ax = -haloPad; ax < 5 + haloPad; ax++) {
-          const inCrop = ax >= 0 && ax < 5 && ay >= 0 && ay < 7;
-          const [rx, ry] = invTransformCoord(hit.symId, 5, 7, ax, ay);
+      for (let ay = -haloPad; ay < gh + haloPad; ay++) {
+        for (let ax = -haloPad; ax < gw + haloPad; ax++) {
+          const inCrop = ax >= 0 && ax < gw && ay >= 0 && ay < gh;
+          const [rx, ry] = invTransformCoord(hit.symId, gw, gh, ax, ay);
           const rawB = readBitSafe(piBytes, hit.bitOffset + ry * hit.stride + rx);
           if (rawB < 0) continue;
           const val = hit.inverted ? (rawB ^ 1) : rawB;
@@ -845,8 +846,8 @@ window.PipixPoster = (() => {
           const py = gy0 + ay * cell;
 
           if (!inCrop) {
-            const dx = ax < 0 ? -ax : (ax >= 5 ? ax - 4 : 0);
-            const dy = ay < 0 ? -ay : (ay >= 7 ? ay - 6 : 0);
+            const dx = ax < 0 ? -ax : (ax >= gw ? ax - (gw - 1) : 0);
+            const dy = ay < 0 ? -ay : (ay >= gh ? ay - (gh - 1) : 0);
             const dist = Math.hypot(dx / haloPad, dy / haloPad);
             if (dist > 1.25) continue;
             const alpha = Math.max(0.06, (1 - dist * 0.78) * 0.34);
@@ -924,29 +925,41 @@ window.PipixPoster = (() => {
     ctx.lineTo(trackX1, timelineY);
     ctx.stroke();
 
-    // Bridge arcs showing exact bit gaps between ordered glyphs
+    // Bridge arcs showing exact bit gaps between ordered glyphs (auto-staggered so labels never collide!)
+    let lastLabelRight = [-Infinity, -Infinity];
     for (let i = 0; i < n - 1; i++) {
       const x0 = glyphMeta[i].tx;
       const x1 = glyphMeta[i + 1].tx;
       const gapBits = glyphMeta[i + 1].hit.bitOffset - glyphMeta[i].hit.bitOffset;
-      if (x1 - x0 > 60) {
-        const arcH = Math.min(54, Math.max(22, (x1 - x0) * 0.08));
+      if (x1 - x0 > 32) {
+        const midX = (x0 + x1) / 2;
+        const gapLabel = gapBits >= 1e6 ? `+${(gapBits / 1e6).toFixed(2)}M` : `+${(gapBits / 1e3).toFixed(0)}K`;
+        ctx.font = '700 14px ui-monospace, "SF Mono", Menlo, monospace';
+        const lblW = ctx.measureText(gapLabel).width;
+
+        // Pick lowest non-colliding vertical tier (tier 0 = close to timeline, tier 1 = higher)
+        let tier = -1;
+        if (midX - lblW / 2 > lastLabelRight[0] + 10) tier = 0;
+        else if (midX - lblW / 2 > lastLabelRight[1] + 10) tier = 1;
+
+        const arcH = tier === 1 ? 66 : Math.min(46, Math.max(22, (x1 - x0) * 0.12));
         ctx.save();
         ctx.strokeStyle = T.cornerTick;
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 1.6;
+        ctx.globalAlpha = 0.52;
+        ctx.lineWidth = 1.5;
         ctx.setLineDash([5, 5]);
         ctx.beginPath();
         ctx.moveTo(x0, timelineY);
-        ctx.quadraticCurveTo((x0 + x1) / 2, timelineY - arcH, x1, timelineY);
+        ctx.quadraticCurveTo(midX, timelineY - arcH, x1, timelineY);
         ctx.stroke();
         ctx.restore();
 
-        ctx.textAlign = 'center';
-        ctx.fillStyle = T.cornerTick;
-        ctx.font = '700 15px ui-monospace, "SF Mono", Menlo, monospace';
-        const gapLabel = gapBits >= 1e6 ? `+${(gapBits / 1e6).toFixed(2)}M bits` : `+${(gapBits / 1e3).toFixed(1)}K bits`;
-        ctx.fillText(gapLabel, (x0 + x1) / 2, timelineY - arcH * 0.62 - 6);
+        if (tier >= 0) {
+          lastLabelRight[tier] = midX + lblW / 2;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = T.cornerTick;
+          ctx.fillText(gapLabel, midX, timelineY - arcH * 0.58 - 8);
+        }
       }
     }
 
@@ -978,12 +991,17 @@ window.PipixPoster = (() => {
     ctx.textAlign = 'right';
     ctx.fillText(`BIT ${totalBits.toLocaleString()} (${(piBytes.length / (1024 * 1024)).toFixed(0)} MiB)`, trackX1, timelineY + 32);
 
-    // 9. Whisper-quiet minimal coordinate footnote (no heavy bottom box!)
+    // 9. Whisper-quiet minimal footer (optional dedication above clean coordinate line)
     const coordLine = glyphHits.map((g) => `${g.char}@#${g.hit.bitOffset.toLocaleString()}`).join('   →   ');
     ctx.textAlign = 'center';
+    if (dedication && dedication.trim()) {
+      ctx.fillStyle = T.title;
+      ctx.font = 'italic 500 24px Georgia, "Times New Roman", serif';
+      ctx.fillText(dedication.trim(), W / 2, H - pad - 54, W - pad * 2 - 120);
+    }
     ctx.fillStyle = T.sub;
-    ctx.font = '500 16px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.fillText(coordLine, W / 2, H - pad - 30, W - pad * 2 - 90);
+    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.fillText(coordLine, W / 2, H - pad - 24, W - pad * 2 - 90);
   }
 
   return { PI_MOTIFS, renderPoster, renderWordPoster };

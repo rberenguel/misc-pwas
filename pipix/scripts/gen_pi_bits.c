@@ -165,14 +165,14 @@ static double now_sec(void) {
 int main(void) {
     const size_t COMPACT_BYTES = 4UL * 1024UL * 1024UL;     /* 4 MiB = 33,554,432 bits */
     const size_t CHUNK_BYTES   = 16UL * 1024UL * 1024UL;    /* 16 MiB per chunk (GitHub-safe) */
-    const int    NUM_CHUNKS    = 8;                         /* 8 x 16 MiB = 128 MiB = 2^30 bits */
+    const int    NUM_CHUNKS    = 16;                        /* 16 x 16 MiB = 256 MiB = 2^31 bits */
     const size_t TOTAL_BYTES   = CHUNK_BYTES * (size_t)NUM_CHUNKS;
     const size_t TARGET_BITS   = TOTAL_BYTES * 8UL;
     const size_t GUARD_BITS    = 512;
     const size_t PREC_BITS     = TARGET_BITS + GUARD_BITS;
     const uint64_t TERMS       = (uint64_t)(PREC_BITS / BITS_PER_TERM) + 32;
 
-    printf("Computing %zu bits (%zu MiB = 2^30 bits) of pi via Chudnovsky binary splitting (%llu terms)...\n",
+    printf("Computing %zu bits (%zu MiB = 2^31 bits) of pi via Chudnovsky binary splitting (%llu terms)...\n",
            TARGET_BITS, TOTAL_BYTES / (1024 * 1024), (unsigned long long)TERMS);
     fflush(stdout);
 
@@ -268,16 +268,16 @@ int main(void) {
         }
         fclose(fc);
     }
-    printf("  Wrote pi_bits_4m.bin (4 MiB) + 8 x 16 MiB chunks (data/pi_128m.part0..7) in %.2f s\n", now_sec() - t0);
+    printf("  Wrote pi_bits_4m.bin (4 MiB) + 16 x 16 MiB chunks (data/pi_128m.part0..15) in %.2f s\n", now_sec() - t0);
     fflush(stdout);
 
-    /* Independent Bellard BBP spot-check verification (including end of 4M, 32M, and 128M!) */
+    /* Independent Bellard BBP spot-check verification (including end of 128M & 256M!) */
     uint64_t check_offsets[] = {
         0,
         1000003,
-        COMPACT_BYTES * 8UL - 64,
         167772096ULL,                /* end of 20 MiB (known: A111AFAA) */
-        TOTAL_BYTES * 8UL - 64       /* end of 128 MiB (bit 1,073,741,760!) */
+        1073741760ULL,               /* end of 128 MiB (known: 8293097A) */
+        TOTAL_BYTES * 8UL - 64       /* end of 256 MiB (bit 2,147,483,584!) */
     };
     int n_checks = (int)(sizeof(check_offsets) / sizeof(check_offsets[0]));
     printf("Verifying %d bit offsets via independent Bellard formula...\n", n_checks);

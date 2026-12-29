@@ -7,6 +7,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <meta name="theme-color" content="#0b1121">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tiny5&display=swap">
   <link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
@@ -28,7 +29,7 @@
         </h2>
 
         <div class="seg-toggle" id="appModeToggle" role="group" aria-label="App mode">
-          <button type="button" data-appmode="word" class="active">Find Word (5×7)</button>
+          <button type="button" data-appmode="word" class="active">Find Word</button>
           <button type="button" data-appmode="draw">Draw Pattern</button>
         </div>
 
@@ -101,17 +102,22 @@
             </div>
           </div>
           <div class="field">
-            <label for="wordFontSelect">5×7 Hardware ROM Font</label>
+            <label for="wordFontSelect">Glyph Font</label>
             <select id="wordFontSelect">
-              <option value="hd44780" selected>HD44780 LCD (1987)</option>
-              <option value="nokia">Nokia 3310 (2000)</option>
-              <option value="ti83">TI-83 Calculator (1996)</option>
-              <option value="apple2">Apple II (1977)</option>
+              <option value="tiny5" selected>Tiny5 (Google Fonts · 5×5 Contiguous!)</option>
+              <option value="hd44780">HD44780 LCD (1987 · 5×7)</option>
+              <option value="nokia">Nokia 3310 (2000 · 5×7)</option>
+              <option value="ti83">TI-83 Calculator (1996 · 5×7)</option>
+              <option value="apple2">Apple II (1977 · 5×7)</option>
             </select>
           </div>
           <div class="word-preview-box">
             <canvas id="wordPreviewCanvas" width="290" height="42"></canvas>
           </div>
+          <label class="check-pill" title="Force S = W (zero skipped bits between rows; strict 0-error exact)">
+            <input type="checkbox" id="wordContigOnly" checked>
+            <span>Force Contiguous <small>(zero gap · best on 128 MB)</small></span>
+          </label>
           <div class="hint-tiny">Finds every glyph in exact 0-error 5×7 pixels, strictly in order inside π. Click any found glyph to inspect or BBP-verify it.</div>
           <div id="wordGlyphChips" class="word-chips"></div>
         </div>
@@ -123,6 +129,7 @@
             <option value="4m" selected>Compact (4 MB · 33.5M bits · instant)</option>
             <option value="32m">Deep (32 MB · 268.4M bits · 2 chunks)</option>
             <option value="128m">Ultra (128 MB · 1.074B bits · 8 chunks)</option>
+            <option value="256m">Mega (256 MB · 2.147B bits · 16 chunks)</option>
           </select>
         </div>
 
@@ -370,10 +377,10 @@
     </div>
   </div>
 
-  <script src="font5x7.js?v=24"></script>
-  <script src="webgpu.js?v=22"></script>
-  <script src="poster.js?v=22"></script>
-  <script src="poster_styles.js?v=22"></script>
-  <script src="app.js?v=26"></script>
+  <script src="font5x7.js?v=34"></script>
+  <script src="webgpu.js?v=37"></script>
+  <script src="poster.js?v=35"></script>
+  <script src="poster_styles.js?v=31"></script>
+  <script src="app.js?v=37"></script>
 </body>
 </html>

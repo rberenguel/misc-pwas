@@ -74,7 +74,7 @@ When WebGPU is unavailable (or `WASM CPU` is selected), `pipix` runs C11 compile
 ## 5. Ordered Multi-Glyph Word Search (`5×7 Exact`)
 
 - Parses up to 32 characters (`A–Z`, `a–z`, `0–9`, `♥`, `π`, `!`, `?`, `★`, `.`, `,`, `-`) using 4 historical 5×7 hardware ROM tables (`font5x7.js`).
-- Partitions the loaded bitstream into $k$ disjoint ordered slices $[i \cdot L/k,\ (i+1) \cdot L/k)$, guaranteeing strict bit order $b_0 < b_1 < \dots < b_{k-1}$ without starving later letters.
+- Partitions the loaded bitstream into $k$ disjoint ordered slices $[i \cdot L/k,\ (i+1) \cdot L/k)$ and enforces strict **non-overlapping spans** ($b_i + 6 S_i + 5 < \text{sliceEnd}_i \le b_{i+1}$), guaranteeing zero shared pixels and that every glyph finishes completely before the next begins.
 - Searches each slice with `maxErr = 0` across byte-aligned strides (`bitStep = 8`), typically finding all 10 exact glyphs of `"Hello World"` in ~3–8 seconds on WebGPU.
 
 ---

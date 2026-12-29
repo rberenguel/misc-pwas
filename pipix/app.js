@@ -267,9 +267,9 @@
   /* ---------- Application State ---------- */
   const state = {
     appMode: 'word', // 'word' | 'draw'
-    mode: '5x7',
-    w: 8,
-    h: 8,
+    mode: '5x5',
+    w: 5,
+    h: 5,
     bits: new Uint8Array(64),
     mask: new Uint8Array(64).fill(1),
     brush: 'draw',
@@ -304,7 +304,8 @@
     posterTheme: 'observatory',
     posterMotif: 'none',
     posterLayout: 'classic',
-    wordFont: 'hd44780',
+    wordFont: 'tiny5',
+    wordContigOnly: true,
     posterMode: 'single', // 'single' | 'word'
     wordResult: null, // { word, glyphHits: [{ char, bits, hit, symName }] }
   };
@@ -401,6 +402,7 @@
 
     wordInput: $('wordInput'),
     wordFontSelect: $('wordFontSelect'),
+    wordContigOnly: $('wordContigOnly'),
     wordPreviewCanvas: $('wordPreviewCanvas'),
     insertHeartBtn: $('insertHeartBtn'),
     insertPiBtn: $('insertPiBtn'),
@@ -449,7 +451,7 @@
   }
 
   function updateHonestyMeter(overrideStrides) {
-    const fallbackBytes = state.dataset === '128m' ? 134217728 : (state.dataset === '32m' ? 33554432 : 4194304);
+    const fallbackBytes = state.dataset === '256m' ? 268435456 : (state.dataset === '128m' ? 134217728 : (state.dataset === '32m' ? 33554432 : 4194304));
     const bytes = state.piBytes ? state.piBytes.length : fallbackBytes;
     const nStrides = overrideStrides != null
       ? Math.max(1, overrideStrides)
@@ -795,7 +797,7 @@
         el.datasetBadge.textContent = 'Fetching 4 MB…';
         buf = await fetchCachedChunk('pi_bits_4m.bin');
       } else {
-        const nChunks = which === '128m' ? 8 : 2;
+        const nChunks = which === '256m' ? 16 : (which === '128m' ? 8 : 2);
         const totalMB = nChunks * 16;
         let done = 0;
         el.datasetBadge.textContent = `Fetching 0/${nChunks} chunks (${totalMB} MB)…`;
@@ -1475,23 +1477,25 @@
     ctx.fillRect(0, 0, W, H);
     if (!glyphs.length) return;
 
-    const totalCols = glyphs.reduce((acc, g, i) => acc + 5 + (i > 0 ? (g.spaceBefore ? 3 : 1) : 0), 0);
-    const cell = Math.max(2, Math.min(5, Math.floor((W - 12) / totalCols), Math.floor((H - 8) / 7)));
+    const gw = glyphs[0].w || 5;
+    const gh = glyphs[0].h || 7;
+    const totalCols = glyphs.reduce((acc, g, i) => acc + gw + (i > 0 ? (g.spaceBefore ? 3 : 1) : 0), 0);
+    const cell = Math.max(2, Math.min(5, Math.floor((W - 12) / totalCols), Math.floor((H - 8) / gh)));
     const drawW = totalCols * cell;
     let curX = Math.floor((W - drawW) / 2);
-    const y0 = Math.floor((H - 7 * cell) / 2);
+    const y0 = Math.floor((H - gh * cell) / 2);
 
     glyphs.forEach((g, i) => {
       if (i > 0) curX += (g.spaceBefore ? 3 : 1) * cell;
       ctx.fillStyle = g.char === '♥' ? '#fb7185' : '#68caff';
-      for (let y = 0; y < 7; y++) {
-        for (let x = 0; x < 5; x++) {
-          if (g.bits[y * 5 + x]) {
+      for (let y = 0; y < gh; y++) {
+        for (let x = 0; x < gw; x++) {
+          if (g.bits[y * gw + x]) {
             ctx.fillRect(curX + x * cell, y0 + y * cell, Math.max(1, cell - 1), Math.max(1, cell - 1));
           }
         }
       }
-      curX += 5 * cell;
+      curX += gw * cell;
     });
   }
 
@@ -1510,16 +1514,17 @@
       ? 'Ordered 5×7 exact glyphs found in π'
       : 'Click any hit to inspect & BBP-verify';
     if (isWord) {
-      state.mode = '5x7';
-      state.w = 5;
-      state.h = 7;
-      el.gridDimLabel.textContent = '5×7';
+      const dims = window.PipixFont5x7 ? window.PipixFont5x7.getFontDims(state.wordFont) : { w: 5, h: 5 };
+      state.mode = `${dims.w}x${dims.h}`;
+      state.w = dims.w;
+      state.h = dims.h;
+      el.gridDimLabel.textContent = `${dims.w}×${dims.h}`;
       el.shareLinkBtn.disabled = true;
       const glyphs = window.PipixFont5x7 ? window.PipixFont5x7.parseWord(el.wordInput.value, state.wordFont) : [];
       renderWordPreview();
       if (glyphs.length) {
         state.bits = new Uint8Array(glyphs[0].bits);
-        state.mask = new Uint8Array(35).fill(1);
+        state.mask = new Uint8Array(dims.w * dims.h).fill(1);
         renderDrawCanvas();
       }
       if (state.wordResult && state.wordResult.glyphHits.length) {
@@ -1527,6 +1532,7 @@
         el.downloadPosterBtn.disabled = false;
       }
     } else {
+      if (!GRID_CONFIGS[state.mode]) state.mode = '8x8';
       setGridMode(state.mode);
     }
   }
@@ -1749,21 +1755,48 @@
   });
 
   /* ---------- Multi-Glyph Ordered Word Search (5x7 Exact) ---------- */
-  async function findExactGlyphInRange(glyphBits, sliceStartByte, sliceEndByte, myJob) {
-    const mask35 = new Uint8Array(35).fill(1);
-    const bitStep = 8; // Fast byte-aligned strides find exact 5x7 in <1-2s on GPU!
+  async function findExactGlyphInRange(glyphBits, gw, gh, sliceStartByte, sliceEndByte, myJob) {
+    const maskN = new Uint8Array(gw * gh).fill(1);
+    const contigOnly = state.wordContigOnly;
+    const bitStep = contigOnly ? 1 : 8; // Contiguous checks every bit at S=gw; wrapped sweeps strides
+    const sliceStartBit = sliceStartByte * 8;
+    const sliceEndBit = sliceEndByte * 8;
+    const fitsDisjoint = (h) => h.bitOffset >= sliceStartBit && (h.bitOffset + (gh - 1) * h.stride + gw) < sliceEndBit;
 
     if (state.engine === 'webgpu' && state.gpu && state.gpuReady) {
       const gpu = state.gpu;
-      gpu.setPattern(5, 7, glyphBits, mask35, state.allowD4, state.allowInvert);
-      const startPos = Math.floor((sliceStartByte * 8) / bitStep);
-      const endPos = Math.floor((sliceEndByte * 8) / bitStep);
+      gpu.setPattern(gw, gh, glyphBits, maskN, state.allowD4, state.allowInvert);
+      const startPos = Math.floor(sliceStartBit / bitStep);
+      const endPos = Math.floor(sliceEndBit / bitStep);
       const totalPos = Math.max(1, endPos - startPos);
       const POS_CHUNK = Math.min(gpu.maxWorkgroupsX * 256, 8 * 1024 * 1024);
-      const STRIDE_BATCH = 64;
-      const maxStride = Math.min(500000, Math.floor(((sliceEndByte - sliceStartByte) * 8 - 64) / 6));
 
-      for (let st = 5; st < maxStride && myJob === state.jobId; st += STRIDE_BATCH) {
+      if (contigOnly) {
+        // Strict 0-error exact contiguous scan at S = gw (never falls back to approximate!)
+        for (let off = 0; off < totalPos && myJob === state.jobId; off += POS_CHUNK) {
+          const numPos = Math.min(POS_CHUNK, totalPos - off);
+          const { hits } = await gpu.scanBatch({
+            startPos: startPos + off,
+            numPos,
+            bitStep: 1,
+            strideStart: gw,
+            numStrides: 1,
+            maxErr: 0,
+          });
+          if (myJob !== state.jobId) return null;
+          const valid = hits.filter(fitsDisjoint);
+          if (valid.length) {
+            valid.sort((a, b) => a.bitOffset - b.bitOffset);
+            return valid[0];
+          }
+        }
+        return null;
+      }
+
+      const STRIDE_BATCH = 64;
+      const maxStride = Math.min(500000, Math.floor((sliceEndBit - sliceStartBit - 64) / (gh - 1)));
+
+      for (let st = gw; st < maxStride && myJob === state.jobId; st += STRIDE_BATCH) {
         const numStrides = Math.min(STRIDE_BATCH, maxStride - st);
         for (let off = 0; off < totalPos && myJob === state.jobId; off += POS_CHUNK) {
           const numPos = Math.min(POS_CHUNK, totalPos - off);
@@ -1776,9 +1809,10 @@
             maxErr: 0,
           });
           if (myJob !== state.jobId) return null;
-          if (hits.length) {
-            hits.sort((a, b) => (a.bitOffset - b.bitOffset) || (a.stride - b.stride));
-            return hits[0];
+          const valid = hits.filter(fitsDisjoint);
+          if (valid.length) {
+            valid.sort((a, b) => (a.stride - b.stride) || (a.bitOffset - b.bitOffset));
+            return valid[0];
           }
         }
       }
@@ -1799,17 +1833,42 @@
       w0.postMessage({
         type: 'setPattern',
         jobId: myJob,
-        width: 5,
-        height: 7,
+        width: gw,
+        height: gh,
         bits: glyphBits,
-        mask: mask35,
+        mask: maskN,
         allowD4: state.allowD4,
         allowInvert: state.allowInvert,
       });
     });
 
-    const maxStride = Math.min(200000, Math.floor(((sliceEndByte - sliceStartByte) * 8 - 64) / 6));
-    for (let st = 5; st < maxStride && myJob === state.jobId; st += 16) {
+    if (contigOnly) {
+      const hits = await new Promise((resolve) => {
+        const onMsg = (ev) => {
+          if (ev.data.type === 'batchDone' && ev.data.jobId === myJob) {
+            w0.removeEventListener('message', onMsg);
+            resolve(ev.data.hits || []);
+          }
+        };
+        w0.addEventListener('message', onMsg);
+        w0.postMessage({
+          type: 'scanContiguous',
+          jobId: myJob,
+          startByte: sliceStartByte,
+          endByte: sliceEndByte,
+          maxErr: 0,
+          exactOnly: true,
+          maxHits: 8,
+        });
+      });
+      if (myJob !== state.jobId) return null;
+      const valid = hits.filter(fitsDisjoint);
+      valid.sort((a, b) => a.bitOffset - b.bitOffset);
+      return valid[0] || null;
+    }
+
+    const maxStride = Math.min(200000, Math.floor((sliceEndBit - sliceStartBit - 64) / (gh - 1)));
+    for (let st = gw; st < maxStride && myJob === state.jobId; st += 16) {
       const hits = await new Promise((resolve) => {
         const onMsg = (ev) => {
           if (ev.data.type === 'batchDone' && ev.data.jobId === myJob) {
@@ -1832,9 +1891,10 @@
         });
       });
       if (myJob !== state.jobId) return null;
-      if (hits.length) {
-        hits.sort((a, b) => (a.bitOffset - b.bitOffset) || (a.stride - b.stride));
-        return hits[0];
+      const valid = hits.filter(fitsDisjoint);
+      if (valid.length) {
+        valid.sort((a, b) => (a.stride - b.stride) || (a.bitOffset - b.bitOffset));
+        return valid[0];
       }
     }
     return null;
@@ -1845,16 +1905,18 @@
     const glyphs = window.PipixFont5x7.parseWord(el.wordInput.value, state.wordFont);
     if (!glyphs.length) return;
 
+    const gw = glyphs[0].w || 5;
+    const gh = glyphs[0].h || 7;
     stopSearch();
     const myJob = ++state.jobId;
     state.searching = true;
     state.wordResult = null;
-    state.mode = '5x7';
-    state.w = 5;
-    state.h = 7;
+    state.mode = gh === 5 ? '5x5' : '5x7';
+    state.w = gw;
+    state.h = gh;
     state.hits = [];
     state.selectedHitIdx = -1;
-    el.gridDimLabel.textContent = '5×7';
+    el.gridDimLabel.textContent = `${gw}×${gh}`;
     el.stopBtn.disabled = false;
     el.previewPosterBtn.disabled = true;
     el.downloadPosterBtn.disabled = true;
@@ -1877,16 +1939,18 @@
       return span;
     });
 
-    // Partition bitstream into k strictly ordered slices so b_0 < b_1 < ... < b_{k-1}
+    // In Contiguous mode, advance sequentially right after each found glyph (no artificial slice walls!);
+    // in Wrapped mode, partition into k disjoint slices so every glyph gets equal stride room.
     const totalBytes = state.piBytes.length;
     const sliceBytes = Math.floor(totalBytes / glyphs.length);
     const glyphHits = [];
     const t0 = performance.now();
+    let seqCursorByte = 0;
 
     for (let i = 0; i < glyphs.length && myJob === state.jobId; i++) {
       // Show the exact glyph currently being hunted on the main canvas!
       state.bits = new Uint8Array(glyphs[i].bits);
-      state.mask = new Uint8Array(35).fill(1);
+      state.mask = new Uint8Array(gw * gh).fill(1);
       renderDrawCanvas();
 
       chipEls[i].classList.add('active');
@@ -1895,18 +1959,23 @@
       el.progressText.textContent = `Hunting "${glyphs[i].char}" (${i + 1}/${glyphs.length}) · ${formatElapsed((performance.now() - t0) / 1000)}`;
       el.progressFill.style.width = `${((i / glyphs.length) * 100).toFixed(1)}%`;
 
-      const sByte = i * sliceBytes;
-      const eByte = (i === glyphs.length - 1) ? totalBytes : (i + 1) * sliceBytes;
-      const hit = await findExactGlyphInRange(glyphs[i].bits, sByte, eByte, myJob);
+      const sByte = state.wordContigOnly ? seqCursorByte : i * sliceBytes;
+      const eByte = state.wordContigOnly ? totalBytes : ((i === glyphs.length - 1) ? totalBytes : (i + 1) * sliceBytes);
+      const hit = (sByte < eByte) ? await findExactGlyphInRange(glyphs[i].bits, gw, gh, sByte, eByte, myJob) : null;
       if (myJob !== state.jobId) return;
 
       chipEls[i].classList.remove('active');
       if (hit) {
+        if (state.wordContigOnly) {
+          seqCursorByte = Math.ceil((hit.bitOffset + (gh - 1) * hit.stride + gw) / 8);
+        }
         hit.glyphChar = glyphs[i].char;
         hit.glyphBits = new Uint8Array(glyphs[i].bits);
         const entry = {
           char: glyphs[i].char,
           spaceBefore: !!glyphs[i].spaceBefore,
+          w: gw,
+          h: gh,
           bits: glyphs[i].bits,
           hit,
           symName: SYM_NAMES[hit.symId],
@@ -1940,7 +2009,9 @@
         el.downloadPosterBtn.disabled = false;
         openPosterModal('word');
       } else {
-        el.wordStatusBadge.textContent = `${glyphHits.length}/${glyphs.length} found`;
+        el.wordStatusBadge.textContent = state.wordContigOnly && state.dataset !== '128m'
+          ? `${glyphHits.length}/${glyphs.length} (try 128 MB!)`
+          : `${glyphHits.length}/${glyphs.length} found`;
       }
     }
   }
@@ -1955,14 +2026,29 @@
     renderWordPreview();
     el.wordInput.focus();
   });
-  el.wordFontSelect.addEventListener('change', () => {
+  el.wordContigOnly.addEventListener('change', () => {
+    state.wordContigOnly = el.wordContigOnly.checked;
+  });
+  el.wordFontSelect.addEventListener('change', async () => {
     state.wordFont = el.wordFontSelect.value;
+    if (state.wordFont === 'tiny5') {
+      if (window.PipixFont5x7 && window.PipixFont5x7.ensureTiny5Loaded) {
+        await window.PipixFont5x7.ensureTiny5Loaded();
+      }
+      if (!state.wordContigOnly) {
+        state.wordContigOnly = true;
+        el.wordContigOnly.checked = true;
+      }
+    }
     renderWordPreview();
     if (state.appMode === 'word' && window.PipixFont5x7) {
       const glyphs = window.PipixFont5x7.parseWord(el.wordInput.value, state.wordFont);
       if (glyphs.length) {
+        state.w = glyphs[0].w || 5;
+        state.h = glyphs[0].h || 7;
+        el.gridDimLabel.textContent = `${state.w}×${state.h}`;
         state.bits = new Uint8Array(glyphs[0].bits);
-        state.mask = new Uint8Array(35).fill(1);
+        state.mask = new Uint8Array(state.w * state.h).fill(1);
         renderDrawCanvas();
       }
     }
@@ -2065,6 +2151,9 @@
         updateHonestyMeter();
       }
     } else {
+      if (window.PipixFont5x7 && window.PipixFont5x7.ensureTiny5Loaded) {
+        await window.PipixFont5x7.ensureTiny5Loaded();
+      }
       setAppMode('word');
     }
     if (window.PipixWebGPU) {
@@ -2079,7 +2168,7 @@
     }
     updateEngineUI();
 
-    const startDataset = (shared && ['4m', '32m', '128m'].includes(shared.d)) ? shared.d : '4m';
+    const startDataset = (shared && ['4m', '32m', '128m', '256m'].includes(shared.d)) ? shared.d : '4m';
     el.datasetSelect.value = startDataset;
     await loadDataset(startDataset);
 

@@ -8,10 +8,11 @@ window.PipixFont5x7 = (() => {
   'use strict';
 
   const FONTS = [
-    { id: 'hd44780', label: 'HD44780 LCD (1987)' },
-    { id: 'nokia',   label: 'Nokia 3310 (2000)' },
-    { id: 'ti83',    label: 'TI-83 Calc (1996)' },
-    { id: 'apple2',  label: 'Apple II (1977)' },
+    { id: 'hd44780', label: 'HD44780 LCD (1987 · 5×7)', w: 5, h: 7 },
+    { id: 'nokia',   label: 'Nokia 3310 (2000 · 5×7)',  w: 5, h: 7 },
+    { id: 'ti83',    label: 'TI-83 Calc (1996 · 5×7)',  w: 5, h: 7 },
+    { id: 'apple2',  label: 'Apple II (1977 · 5×7)',    w: 5, h: 7 },
+    { id: 'tiny5',   label: 'Tiny5 (Google Fonts · 5×5)', w: 5, h: 5 },
   ];
 
   // Helper: convert 5 column-major bytes (LSB = top row 0, bit 6 = bottom row 6) to 7 row strings
@@ -269,10 +270,159 @@ window.PipixFont5x7 = (() => {
     '9': ['00110','01001','10001','01110','00010','00100','01000'],
   };
 
-  const TABLES = { hd44780: HD44780, nokia: NOKIA, ti83: TI83, apple2: APPLE2 };
+  // 5. Classic 5x5 Micro Font (25 bits = 2^25 = 33.5M -> finds 0-error PURE CONTIGUOUS S=5 in 128 MiB!)
+  const MICRO5X5 = {
+    'A': ['01110','10001','11111','10001','10001'],
+    'B': ['11110','10001','11110','10001','11110'],
+    'C': ['01111','10000','10000','10000','01111'],
+    'D': ['11110','10001','10001','10001','11110'],
+    'E': ['11111','10000','11110','10000','11111'],
+    'F': ['11111','10000','11110','10000','10000'],
+    'G': ['01111','10000','10111','10001','01111'],
+    'H': ['10001','10001','11111','10001','10001'],
+    'I': ['01110','00100','00100','00100','01110'],
+    'J': ['00111','00010','00010','10010','01100'],
+    'K': ['10001','10010','11100','10010','10001'],
+    'L': ['10000','10000','10000','10000','11111'],
+    'M': ['10001','11011','10101','10001','10001'],
+    'N': ['10001','11001','10101','10011','10001'],
+    'O': ['01110','10001','10001','10001','01110'],
+    'P': ['11110','10001','11110','10000','10000'],
+    'Q': ['01110','10001','10101','10010','01101'],
+    'R': ['11110','10001','11110','10010','10001'],
+    'S': ['01111','10000','01110','00001','11110'],
+    'T': ['11111','00100','00100','00100','00100'],
+    'U': ['10001','10001','10001','10001','01110'],
+    'V': ['10001','10001','10001','01010','00100'],
+    'W': ['10001','10001','10101','11011','10001'],
+    'X': ['10001','01010','00100','01010','10001'],
+    'Y': ['10001','01010','00100','00100','00100'],
+    'Z': ['11111','00010','00100','01000','11111'],
+    // Lowercase a-z (crisp 5x5 x-height, Micro 5 style)
+    'a': ['00000','01110','00001','01111','10001'],
+    'b': ['10000','10000','11110','10001','11110'],
+    'c': ['00000','00000','01111','10000','01111'],
+    'd': ['00001','00001','01111','10001','01111'],
+    'e': ['00000','01110','11111','10000','01111'],
+    'f': ['00110','01000','11100','01000','01000'],
+    'g': ['01111','10001','01111','00001','01110'],
+    'h': ['10000','10000','11110','10001','10001'],
+    'i': ['00100','00000','00100','00100','00100'],
+    'j': ['00010','00000','00010','10010','01100'],
+    'k': ['10000','10010','11100','10100','10010'],
+    'l': ['01100','00100','00100','00100','00110'],
+    'm': ['00000','00000','11010','10101','10101'],
+    'n': ['00000','00000','11110','10001','10001'],
+    'o': ['00000','00000','01110','10001','01110'],
+    'p': ['11110','10001','11110','10000','10000'],
+    'q': ['01111','10001','01111','00001','00001'],
+    'r': ['00000','00000','10110','11000','10000'],
+    's': ['00000','01111','11000','00011','11110'],
+    't': ['01000','11100','01000','01000','00110'],
+    'u': ['00000','00000','10001','10001','01111'],
+    'v': ['00000','00000','10001','01010','00100'],
+    'w': ['00000','00000','10101','10101','01010'],
+    'x': ['00000','00000','10001','00100','10001'],
+    'y': ['10001','10001','01111','00001','01110'],
+    'z': ['00000','11111','00100','01000','11111'],
+    '0': ['01110','10011','10101','11001','01110'],
+    '1': ['00100','01100','00100','00100','01110'],
+    '2': ['11110','00001','01110','10000','11111'],
+    '3': ['11110','00001','01110','00001','11110'],
+    '4': ['10010','10010','11111','00010','00010'],
+    '5': ['11111','10000','11110','00001','11110'],
+    '6': ['01111','10000','11110','10001','01110'],
+    '7': ['11111','00001','00010','00100','00100'],
+    '8': ['01110','10001','01110','10001','01110'],
+    '9': ['01110','10001','01111','00001','11110'],
+    '♥': ['01010','11111','11111','01110','00100'],
+    'π': ['11111','01010','01010','01010','10011'],
+    '!': ['00100','00100','00100','00000','00100'],
+    '?': ['01110','00001','00110','00000','00100'],
+    '★': ['00100','11111','01110','10001','00000'],
+    '.': ['00000','00000','00000','01100','01100'],
+    ',': ['00000','00000','00100','00100','01000'],
+    '-': ['00000','00000','11111','00000','00000'],
+  };
+
+  const TABLES = { hd44780: HD44780, nokia: NOKIA, ti83: TI83, apple2: APPLE2, tiny5: MICRO5X5 };
+
+  // Real Google Fonts "Tiny5" pixel-perfect rasterizer (8px = 1:1 native pixel grid per Gissio spec!)
+  let tiny5Loaded = false;
+  const tiny5Cache = {};
+  let tiny5Canvas = null;
+
+  async function ensureTiny5Loaded() {
+    if (tiny5Loaded) return true;
+    if (typeof document === 'undefined' || !document.fonts) return false;
+    try {
+      await document.fonts.load('8px "Tiny5"');
+      tiny5Loaded = document.fonts.check('8px "Tiny5"');
+    } catch {
+      tiny5Loaded = false;
+    }
+    return tiny5Loaded;
+  }
+
+  function rasterizeTiny5Char(ch) {
+    if (tiny5Cache[ch]) return tiny5Cache[ch];
+    if (!tiny5Loaded || typeof document === 'undefined') return null;
+    if (!tiny5Canvas) {
+      tiny5Canvas = document.createElement('canvas');
+      tiny5Canvas.width = 14;
+      tiny5Canvas.height = 14;
+    }
+    const ctx = tiny5Canvas.getContext('2d', { willReadFrequently: true });
+    ctx.clearRect(0, 0, 14, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '8px "Tiny5"';
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    const baseY = 9; // Cap height 5px sits on rows 4..8; descender 1px on row 9
+    ctx.fillText(ch, 2, baseY);
+
+    const img = ctx.getImageData(0, 0, 14, 14).data;
+    let minX = 14, maxX = -1, minY = 14, maxY = -1;
+    for (let y = 0; y < 14; y++) {
+      for (let x = 0; x < 14; x++) {
+        if (img[(y * 14 + x) * 4 + 3] >= 120) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX) return null;
+
+    // Align vertically to the 5-row cap window [4..8]; if glyph has a descender (maxY >= 9), shift up 1px
+    const srcW = maxX - minX + 1;
+    const yStart = (maxY >= 9) ? Math.min(minY, maxY - 4) : 4;
+    const xPad = Math.floor((5 - Math.min(5, srcW)) / 2);
+
+    const bits = new Uint8Array(25);
+    for (let y = 0; y < 5; y++) {
+      const sy = yStart + y;
+      if (sy < 0 || sy >= 14) continue;
+      for (let x = 0; x < 5; x++) {
+        const sx = minX + (x - xPad);
+        if (sx >= minX && sx <= maxX && sx < 14) {
+          bits[y * 5 + x] = img[(sy * 14 + sx) * 4 + 3] >= 120 ? 1 : 0;
+        }
+      }
+    }
+    tiny5Cache[ch] = bits;
+    return bits;
+  }
+
+  function getFontDims(fontId = 'hd44780') {
+    const f = FONTS.find((x) => x.id === fontId);
+    return f ? { w: f.w, h: f.h } : { w: 5, h: 7 };
+  }
 
   function parseWord(raw, fontId = 'hd44780') {
     const table = TABLES[fontId] || HD44780;
+    const { w, h } = getFontDims(fontId);
     const cleaned = raw.replace(/<3/g, '♥').trim().replace(/\s+/g, ' ');
     const out = [];
     let spaceBefore = false;
@@ -281,20 +431,28 @@ window.PipixFont5x7 = (() => {
         spaceBefore = true;
         continue;
       }
+      if (fontId === 'tiny5' && tiny5Loaded && ch !== '♥') {
+        const tBits = rasterizeTiny5Char(ch);
+        if (tBits) {
+          out.push({ char: ch, bits: new Uint8Array(tBits), w: 5, h: 5, spaceBefore });
+          spaceBefore = false;
+          continue;
+        }
+      }
       const g = table[ch] || table[ch.toUpperCase()] || table[ch.toLowerCase()];
       if (g) {
-        const bits = new Uint8Array(35);
-        for (let y = 0; y < 7; y++) {
-          for (let x = 0; x < 5; x++) {
-            bits[y * 5 + x] = g[y][x] === '1' ? 1 : 0;
+        const bits = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            bits[y * w + x] = g[y][x] === '1' ? 1 : 0;
           }
         }
-        out.push({ char: ch, bits, spaceBefore });
+        out.push({ char: ch, bits, w, h, spaceBefore });
         spaceBefore = false;
       }
     }
     return out;
   }
 
-  return { FONTS, GLYPHS: HD44780, parseWord };
+  return { FONTS, GLYPHS: HD44780, getFontDims, ensureTiny5Loaded, parseWord };
 })();

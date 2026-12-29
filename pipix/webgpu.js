@@ -139,8 +139,10 @@ fn main8(@builtin(global_invocation_id) gid: vec3<u32>) {
       let pv = variants.v[v].pat[0];
       let mv = variants.v[v].msk[0];
       var err = countOneBits((r0 ^ pv.x) & mv.x)
-              + countOneBits((r1 ^ pv.y) & mv.y)
-              + countOneBits((r2 ^ pv.z) & mv.z);
+              + countOneBits((r1 ^ pv.y) & mv.y);
+      if (halfH > 2u) {
+        err = err + countOneBits((r2 ^ pv.z) & mv.z);
+      }
       if (halfH > 3u) {
         err = err + countOneBits((r3 ^ pv.w) & mv.w);
       }
@@ -153,7 +155,11 @@ fn main8(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
 
       if (!loadedBot) {
-        if (halfH == 3u) {
+        if (halfH == 2u) {
+          r4 = readRow(bitOff + stride * 2u, W);
+          r5 = readRow(bitOff + stride * 3u, W);
+          r6 = readRow(bitOff + stride * 4u, W);
+        } else if (halfH == 3u) {
           r4 = readRow(bitOff + stride * 3u, W);
           r5 = readRow(bitOff + stride * 4u, W);
           r6 = readRow(bitOff + stride * 5u, W);
@@ -167,7 +173,13 @@ fn main8(@builtin(global_invocation_id) gid: vec3<u32>) {
         loadedBot = true;
       }
 
-      if (halfH == 3u) {
+      if (halfH == 2u) {
+        let pv1 = variants.v[v].pat[1];
+        let mv1 = variants.v[v].msk[1];
+        err = err + countOneBits((r4 ^ pv.z) & mv.z)
+                  + countOneBits((r5 ^ pv.w) & mv.w)
+                  + countOneBits((r6 ^ pv1.x) & mv1.x);
+      } else if (halfH == 3u) {
         let pv1 = variants.v[v].pat[1];
         let mv1 = variants.v[v].msk[1];
         err = err + countOneBits((r4 ^ pv.w) & mv.w)
@@ -311,10 +323,10 @@ fn main16(@builtin(global_invocation_id) gid: vec3<u32>) {
     constructor(device, adapterInfo) {
       this.device = device;
       this.adapterInfo = adapterInfo;
-      this.piBuffer = null;
-      this.totalWords = 0;
+      this.banks = []; // Multi-bank support: each bank <= 128 MiB so 256 MiB works on ALL WebGPU browsers!
+      this.totalBytes = 0;
       this.maxWorkgroupsX = device.limits.maxComputeWorkgroupsPerDimension || 65535;
-      this.maxStorageBytes = device.limits.maxStorageBufferBindingSize || (128 * 1024 * 1024);
+      this.maxStorageBytes = Math.min(device.limits.maxStorageBufferBindingSize || (128 * 1024 * 1024), 128 * 1024 * 1024);
 
       const module = device.createShaderModule({ code: WGSL_SHADER });
       this.bindGroupLayout = device.createBindGroupLayout({
@@ -356,7 +368,6 @@ fn main16(@builtin(global_invocation_id) gid: vec3<u32>) {
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
       });
       this.zeroCount = new Uint32Array([0]);
-      this.bindGroup = null;
       this.nVariants = 1;
       this.maskBits = 64;
       this.width = 8;
@@ -365,39 +376,66 @@ fn main16(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     uploadData(piBytes) {
-      if (this.piBuffer) {
-        this.piBuffer.destroy();
-        this.piBuffer = null;
+      for (const b of this.banks) {
+        if (b.buffer) b.buffer.destroy();
       }
-      const usableBytes = Math.min(piBytes.length, this.maxStorageBytes) & ~3;
-      const nWords = usableBytes >>> 2;
-      const words = new Uint32Array(nWords);
-      for (let i = 0; i < nWords; i++) {
-        const o = i << 2;
-        words[i] = ((piBytes[o] << 24) | (piBytes[o + 1] << 16) | (piBytes[o + 2] << 8) | piBytes[o + 3]) >>> 0;
-      }
+      this.banks = [];
+      this.totalBytes = piBytes.length;
 
-      this.piBuffer = this.device.createBuffer({
-        size: usableBytes,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      });
+      // Split into <= 128 MiB banks with 64 KiB overlap so contiguous & small-stride hits across bank seams are never missed
+      const bankLimit = this.maxStorageBytes & ~3;
+      const OVERLAP = 65536;
       const CHUNK_WORDS = 4 * 1024 * 1024;
-      for (let off = 0; off < nWords; off += CHUNK_WORDS) {
-        const len = Math.min(CHUNK_WORDS, nWords - off);
-        this.device.queue.writeBuffer(this.piBuffer, off * 4, words, off, len);
-      }
-      this.totalWords = nWords;
+      let startByte = 0;
 
-      this.bindGroup = this.device.createBindGroup({
-        layout: this.bindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: this.paramsBuf } },
-          { binding: 1, resource: { buffer: this.piBuffer } },
-          { binding: 2, resource: { buffer: this.variantsBuf } },
-          { binding: 3, resource: { buffer: this.outBuf } },
-        ],
-      });
-      return usableBytes;
+      while (startByte < piBytes.length) {
+        const endByte = Math.min(piBytes.length, startByte + bankLimit);
+        const lenBytes = (endByte - startByte) & ~3;
+        if (lenBytes <= 0) break;
+        const nWords = lenBytes >>> 2;
+        const words = new Uint32Array(nWords);
+        for (let i = 0; i < nWords; i++) {
+          const o = startByte + (i << 2);
+          words[i] = ((piBytes[o] << 24) | (piBytes[o + 1] << 16) | (piBytes[o + 2] << 8) | piBytes[o + 3]) >>> 0;
+        }
+
+        const buffer = this.device.createBuffer({
+          size: lenBytes,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        for (let off = 0; off < nWords; off += CHUNK_WORDS) {
+          const len = Math.min(CHUNK_WORDS, nWords - off);
+          this.device.queue.writeBuffer(buffer, off * 4, words, off, len);
+        }
+
+        const bindGroup = this.device.createBindGroup({
+          layout: this.bindGroupLayout,
+          entries: [
+            { binding: 0, resource: { buffer: this.paramsBuf } },
+            { binding: 1, resource: { buffer } },
+            { binding: 2, resource: { buffer: this.variantsBuf } },
+            { binding: 3, resource: { buffer: this.outBuf } },
+          ],
+        });
+
+        // Logical ownership range [ownStartBit, ownEndBit) prevents duplicate hits in the overlap seam
+        const ownStartBit = startByte * 8;
+        const nextStart = (endByte < piBytes.length) ? Math.max(startByte + 4, endByte - OVERLAP) : piBytes.length;
+        const ownEndBit = (endByte < piBytes.length) ? (nextStart * 8) : (piBytes.length * 8);
+
+        this.banks.push({
+          buffer,
+          bindGroup,
+          baseBit: startByte * 8,
+          totalWords: nWords,
+          ownStartBit,
+          ownEndBit,
+        });
+
+        if (endByte >= piBytes.length) break;
+        startByte = nextStart;
+      }
+      return this.totalBytes;
     }
 
     setPattern(width, height, bits, mask, allowD4, allowInvert) {
@@ -424,56 +462,76 @@ fn main16(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     async scanBatch({ startPos, numPos, bitStep, strideStart, numStrides, maxErr }) {
-      if (!this.bindGroup || numPos <= 0 || numStrides <= 0) return { hits: [], rawCount: 0 };
-      const params = new Uint32Array([
-        this.totalWords,
-        startPos >>> 0,
-        numPos >>> 0,
-        bitStep >>> 0,
-        strideStart >>> 0,
-        numStrides >>> 0,
-        this.width >>> 0,
-        this.height >>> 0,
-        this.maskBits >>> 0,
-        this.allowInvert ? 1 : 0,
-        this.nVariants >>> 0,
-        maxErr >>> 0,
-      ]);
+      if (!this.banks.length || numPos <= 0 || numStrides <= 0) return { hits: [], rawCount: 0 };
 
-      this.device.queue.writeBuffer(this.paramsBuf, 0, params);
-      this.device.queue.writeBuffer(this.outBuf, 0, this.zeroCount);
-
+      const reqStartBit = startPos * bitStep;
+      const reqEndBit = (startPos + numPos) * bitStep;
+      const allHits = [];
+      let totalRawCount = 0;
       const useFast8 = this.width <= 8 && this.height <= 8;
-      const wgX = Math.ceil(numPos / 256);
       const wgY = useFast8 ? Math.ceil(numStrides / 8) : numStrides;
 
-      const encoder = this.device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(useFast8 ? this.pipeline8 : this.pipeline16);
-      pass.setBindGroup(0, this.bindGroup);
-      pass.dispatchWorkgroups(wgX, wgY, 1);
-      pass.end();
-      encoder.copyBufferToBuffer(this.outBuf, 0, this.readBuf, 0, this.outBytes);
-      this.device.queue.submit([encoder.finish()]);
+      for (const bank of this.banks) {
+        const segStartBit = Math.max(reqStartBit, bank.ownStartBit);
+        const segEndBit = Math.min(reqEndBit, bank.ownEndBit);
+        if (segStartBit >= segEndBit) continue;
 
-      await this.readBuf.mapAsync(GPUMapMode.READ);
-      const mapped = new Uint32Array(this.readBuf.getMappedRange());
-      const rawCount = mapped[0];
-      const count = Math.min(rawCount, MAX_OUT_HITS);
-      const hits = [];
-      for (let i = 0; i < count; i++) {
-        const b = 1 + i * HIT_STRIDE_U32;
-        hits.push({
-          bitOffset: mapped[b + 1] * 4294967296 + mapped[b + 0],
-          stride: mapped[b + 2],
-          errors: mapped[b + 3],
-          maskBits: mapped[b + 4],
-          symId: mapped[b + 5],
-          inverted: mapped[b + 6] === 1,
-        });
+        const localStartPos = Math.floor((segStartBit - bank.baseBit) / bitStep);
+        const localEndPos = Math.ceil((segEndBit - bank.baseBit) / bitStep);
+        const localNumPos = localEndPos - localStartPos;
+        if (localNumPos <= 0) continue;
+
+        const params = new Uint32Array([
+          bank.totalWords,
+          localStartPos >>> 0,
+          localNumPos >>> 0,
+          bitStep >>> 0,
+          strideStart >>> 0,
+          numStrides >>> 0,
+          this.width >>> 0,
+          this.height >>> 0,
+          this.maskBits >>> 0,
+          this.allowInvert ? 1 : 0,
+          this.nVariants >>> 0,
+          maxErr >>> 0,
+        ]);
+
+        this.device.queue.writeBuffer(this.paramsBuf, 0, params);
+        this.device.queue.writeBuffer(this.outBuf, 0, this.zeroCount);
+
+        const wgX = Math.ceil(localNumPos / 256);
+        const encoder = this.device.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(useFast8 ? this.pipeline8 : this.pipeline16);
+        pass.setBindGroup(0, bank.bindGroup);
+        pass.dispatchWorkgroups(wgX, wgY, 1);
+        pass.end();
+        encoder.copyBufferToBuffer(this.outBuf, 0, this.readBuf, 0, this.outBytes);
+        this.device.queue.submit([encoder.finish()]);
+
+        await this.readBuf.mapAsync(GPUMapMode.READ);
+        const mapped = new Uint32Array(this.readBuf.getMappedRange());
+        const rawCount = mapped[0];
+        totalRawCount += rawCount;
+        const count = Math.min(rawCount, MAX_OUT_HITS);
+        for (let i = 0; i < count; i++) {
+          const b = 1 + i * HIT_STRIDE_U32;
+          const globalBit = bank.baseBit + mapped[b + 0];
+          if (globalBit >= bank.ownStartBit && globalBit < bank.ownEndBit) {
+            allHits.push({
+              bitOffset: globalBit,
+              stride: mapped[b + 2],
+              errors: mapped[b + 3],
+              maskBits: mapped[b + 4],
+              symId: mapped[b + 5],
+              inverted: mapped[b + 6] === 1,
+            });
+          }
+        }
+        this.readBuf.unmap();
       }
-      this.readBuf.unmap();
-      return { hits, rawCount };
+
+      return { hits: allHits, rawCount: totalRawCount };
     }
   }
 

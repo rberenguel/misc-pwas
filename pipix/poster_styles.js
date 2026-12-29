@@ -9,6 +9,7 @@ window.PipixPosterStyles = (() => {
 
   const LAYOUTS = [
     { id: 'classic',       label: 'Classic Mesh' },
+    { id: 'wrapunfold',    label: 'Wrap Unfold' },
     { id: 'orbital',       label: 'Orbital Dial' },
     { id: 'punchcard',     label: 'Punch Tape' },
     { id: 'constellation', label: 'Node Trace' },
@@ -87,22 +88,29 @@ window.PipixPosterStyles = (() => {
   }
 
   function normalizeItems(opts) {
+    const dedication = (opts.dedication && opts.dedication.trim()) ? opts.dedication.trim() : '';
+    const subtitle = 'FOUND IN THE BINARY DIGITS OF π = 3.1415926535…';
     if (opts.mode === 'word') {
       return {
         title: (opts.title && opts.title.trim()) ? opts.title.trim() : opts.word,
-        subtitle: (opts.dedication && opts.dedication.trim()) ? opts.dedication.trim() : 'FOUND IN THE BINARY DIGITS OF π = 3.1415926535…',
-        items: opts.glyphHits.map((g) => ({
-          char: g.char,
-          spaceBefore: !!g.spaceBefore,
-          w: 5, h: 7,
-          hit: g.hit,
-          grid: extractAlignedGrid(opts.piBytes, g.hit, 5, 7),
-        })),
+        subtitle,
+        dedication,
+        items: opts.glyphHits.map((g) => {
+          const gw = g.w || 5, gh = g.h || 7;
+          return {
+            char: g.char,
+            spaceBefore: !!g.spaceBefore,
+            w: gw, h: gh,
+            hit: g.hit,
+            grid: extractAlignedGrid(opts.piBytes, g.hit, gw, gh),
+          };
+        }),
       };
     }
     return {
-      title: (opts.title && opts.title.trim()) ? opts.title.trim().toUpperCase() : `${opts.w}×${opts.h} PATTERN IN π`,
-      subtitle: (opts.dedication && opts.dedication.trim()) ? opts.dedication.trim() : 'FOUND IN THE BINARY DIGITS OF π = 3.1415926535…',
+      title: (opts.title && opts.title.trim()) ? opts.title.trim() : `${opts.w}×${opts.h} PATTERN IN π`,
+      subtitle,
+      dedication,
       items: [{
         char: '',
         spaceBefore: false,
@@ -111,6 +119,18 @@ window.PipixPosterStyles = (() => {
         grid: extractAlignedGrid(opts.piBytes, opts.hit, opts.w, opts.h),
       }],
     };
+  }
+
+  function drawFooterDedication(ctx, T, W, H, pad, dedication, footLine) {
+    ctx.textAlign = 'center';
+    if (dedication) {
+      ctx.fillStyle = T.ink;
+      ctx.font = 'italic 500 23px Georgia, "Times New Roman", serif';
+      ctx.fillText(dedication, W / 2, H - pad - 54, W - pad * 2 - 120);
+    }
+    ctx.fillStyle = T.muted;
+    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.fillText(footLine, W / 2, H - pad - 24, W - pad * 2 - 80);
   }
 
   function drawFrame(ctx, T, W, H, pad) {
@@ -141,7 +161,7 @@ window.PipixPosterStyles = (() => {
     const W = 2400, H = opts.ratio === '3:2' ? 1600 : 1800;
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
-    const { title, subtitle, items } = normalizeItems(opts);
+    const { title, subtitle, dedication, items } = normalizeItems(opts);
     const piBytes = opts.piBytes;
     const totalBits = piBytes.length * 8;
     const pad = 74;
@@ -353,11 +373,8 @@ window.PipixPosterStyles = (() => {
     });
 
     // Quiet footer
-    ctx.textAlign = 'center';
-    ctx.fillStyle = T.muted;
-    ctx.font = '500 16px ui-monospace, "SF Mono", Menlo, monospace';
     const foot = items.map((it) => `${it.char ? it.char + '@' : ''}#${it.hit.bitOffset.toLocaleString()}`).join('   ·   ');
-    ctx.fillText(foot, W / 2, H - pad - 30, W - pad * 2 - 80);
+    drawFooterDedication(ctx, T, W, H, pad, dedication, foot);
   }
 
   /* ============================================================================
@@ -369,7 +386,7 @@ window.PipixPosterStyles = (() => {
     const W = 2400, H = opts.ratio === '3:2' ? 1600 : 1800;
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
-    const { title, subtitle, items } = normalizeItems(opts);
+    const { title, subtitle, dedication, items } = normalizeItems(opts);
     const piBytes = opts.piBytes;
     const pad = 74;
 
@@ -510,11 +527,8 @@ window.PipixPosterStyles = (() => {
       });
     });
 
-    ctx.textAlign = 'center';
-    ctx.fillStyle = T.muted;
-    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
     const foot = items.map((it) => `${it.char ? it.char + '@' : ''}#${it.hit.bitOffset.toLocaleString()}`).join('   ·   ');
-    ctx.fillText(foot, W / 2, H - pad - 28, W - pad * 2 - 80);
+    drawFooterDedication(ctx, T, W, H, pad, dedication, foot);
   }
 
   /* ============================================================================
@@ -526,7 +540,7 @@ window.PipixPosterStyles = (() => {
     const W = 2400, H = opts.ratio === '3:2' ? 1600 : 1800;
     canvas.width = W; canvas.height = H;
     const ctx = canvas.getContext('2d');
-    const { title, subtitle, items } = normalizeItems(opts);
+    const { title, subtitle, dedication, items } = normalizeItems(opts);
     const piBytes = opts.piBytes;
     const pad = 74;
 
@@ -659,14 +673,330 @@ window.PipixPosterStyles = (() => {
       ctx.fillText(`#${it.hit.bitOffset.toLocaleString()}${xform ? ' · ' + xform : ''}`, gcx, gy0 + it.h * cell + 26);
     });
 
-    ctx.textAlign = 'center';
-    ctx.fillStyle = T.muted;
-    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
     const foot = items.map((it) => `${it.char ? it.char + '@' : ''}#${it.hit.bitOffset.toLocaleString()}`).join('   →   ');
-    ctx.fillText(foot, W / 2, H - pad - 28, W - pad * 2 - 80);
+    drawFooterDedication(ctx, T, W, H, pad, dedication, foot);
+  }
+
+  /* ============================================================================
+   * LAYOUT 4: WRAP UNFOLD (Visually demonstrates 1D π -> 2D stride S wrapping!)
+   * ============================================================================ */
+  function renderWrapUnfold(canvas, opts) {
+    const T = PALETTES[opts.themeName] || PALETTES.observatory;
+    const isDark = opts.themeName !== 'archival';
+    const W = 2400, H = opts.ratio === '3:2' ? 1600 : 1800;
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    const { title, subtitle, dedication, items } = normalizeItems(opts);
+    const piBytes = opts.piBytes;
+    const totalBits = piBytes.length * 8;
+    const pad = 74;
+
+    ctx.fillStyle = T.bg;
+    ctx.fillRect(0, 0, W, H);
+    drawFrame(ctx, T, W, H, pad);
+
+    // Header
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = T.ink;
+    ctx.font = '800 50px -apple-system, BlinkMacSystemFont, "Inter", sans-serif';
+    ctx.fillText(title, W / 2, pad + 64);
+    ctx.fillStyle = T.sub;
+    ctx.font = '500 19px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.fillText(subtitle, W / 2, pad + 104);
+
+    const n = items.length;
+    const contentTop = pad + 150;
+    const timelineY = H - pad - 120;
+    const contentBot = timelineY - 56;
+    const contentH = contentBot - contentTop;
+
+    if (n === 1) {
+      // SINGLE PATTERN: Left = 2D Cropped Tile, Right = Full Row-by-Row Unfolded 1D Stream + Hairpin Wrap Arcs!
+      const it = items[0];
+      const leftW = 860;
+      const rightX = pad + 90 + leftW + 70;
+      const rightW = W - pad - 90 - rightX;
+      const cell = Math.floor(Math.min((leftW - 140) / (it.w + 4), (contentH - 100) / (it.h + 4)));
+      const gx0 = Math.floor(pad + 90 + (leftW - it.w * cell) / 2);
+      const gy0 = Math.floor(contentTop + (contentH - it.h * cell) / 2);
+
+      // Draw 2D tile + real surrounding π halo on the left
+      for (let ay = -2; ay < it.h + 2; ay++) {
+        for (let ax = -2; ax < it.w + 2; ax++) {
+          const inCrop = ax >= 0 && ax < it.w && ay >= 0 && ay < it.h;
+          const [rx, ry] = invTransformCoord(it.hit.symId, it.w, it.h, ax, ay);
+          const rawB = readBitSafe(piBytes, it.hit.bitOffset + ry * it.hit.stride + rx);
+          if (rawB < 0) continue;
+          const val = it.hit.inverted ? (rawB ^ 1) : rawB;
+          const px = gx0 + ax * cell, py = gy0 + ay * cell;
+          if (!inCrop) {
+            ctx.fillStyle = val ? (isDark ? 'rgba(94,194,255,0.16)' : 'rgba(27,63,125,0.16)') : 'transparent';
+            ctx.fillRect(px + 4, py + 4, cell - 8, cell - 8);
+          } else {
+            ctx.fillStyle = val ? T.accent : T.card;
+            ctx.fillRect(px + 2, py + 2, cell - 4, cell - 4);
+            ctx.strokeStyle = T.border;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px + 2, py + 2, cell - 4, cell - 4);
+          }
+        }
+      }
+      ctx.strokeStyle = T.gold;
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(gx0 - 4, gy0 - 4, it.w * cell + 8, it.h * cell + 8);
+
+      // Right side: Row-by-row 1D bitstream unfold with hairpin wrap-return arcs showing +S jump!
+      const rowStep = Math.min(92, Math.floor((contentH - 40) / it.h));
+      const unfoldTop = Math.floor(contentTop + (contentH - rowStep * it.h) / 2);
+      const padBits = 6;
+      const totalRowBits = it.w + padBits * 2;
+      const bitCell = Math.floor(Math.min(34, (rightW - 140) / totalRowBits));
+      const ribX0 = rightX + 90;
+      const ribW = totalRowBits * bitCell;
+
+      for (let r = 0; r < it.h; r++) {
+        const ry = unfoldTop + r * rowStep;
+        const rowBitStart = it.hit.bitOffset + r * it.hit.stride;
+
+        // Row label on left of ribbon
+        ctx.textAlign = 'right';
+        ctx.fillStyle = T.muted;
+        ctx.font = '600 14px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.fillText(`r${r}`, ribX0 - 16, ry + bitCell * 0.55);
+
+        // Actual 1D bit cells: leading context + highlighted tile row + trailing context
+        for (let k = -padBits; k < it.w + padBits; k++) {
+          const b = readBitSafe(piBytes, rowBitStart + k);
+          if (b < 0) continue;
+          const inRow = k >= 0 && k < it.w;
+          const bx = ribX0 + (k + padBits) * bitCell;
+          ctx.fillStyle = inRow
+            ? (b ? T.accent : T.card)
+            : (b ? (isDark ? 'rgba(94,194,255,0.20)' : 'rgba(27,63,125,0.20)') : 'transparent');
+          ctx.fillRect(bx + 1, ry + 1, bitCell - 2, bitCell - 2);
+          ctx.strokeStyle = inRow ? T.border : (isDark ? 'rgba(34,53,97,0.45)' : 'rgba(191,181,161,0.45)');
+          ctx.lineWidth = 1;
+          ctx.strokeRect(bx + 1, ry + 1, bitCell - 2, bitCell - 2);
+
+          // Tiny 0/1 digit inside each cell
+          ctx.textAlign = 'center';
+          ctx.fillStyle = inRow ? (b ? T.bg : T.muted) : T.muted;
+          ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
+          ctx.fillText(String(b), bx + bitCell / 2, ry + bitCell / 2 + 1);
+        }
+
+        // Gold highlight box around the W extracted bits of row r
+        ctx.strokeStyle = T.gold;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(ribX0 + padBits * bitCell, ry, it.w * bitCell, bitCell);
+
+        // Hairpin wrap-return arc from end of row r back to start of row r+1!
+        if (r < it.h - 1) {
+          const yMid = ry + bitCell + (rowStep - bitCell) / 2;
+          const xEnd = ribX0 + ribW + 10;
+          const xStart = ribX0 - 4;
+          const skipped = it.hit.stride - it.w;
+          const isContig = skipped <= 0;
+
+          ctx.save();
+          ctx.strokeStyle = T.gold;
+          ctx.globalAlpha = isContig ? 0.75 : 0.55;
+          ctx.lineWidth = isContig ? 1.8 : 1.4;
+          if (!isContig) ctx.setLineDash([4, 4]);
+
+          if (isContig) {
+            ctx.beginPath();
+            ctx.moveTo(xEnd, ry + bitCell / 2);
+            ctx.lineTo(xEnd + 22, ry + bitCell / 2);
+            ctx.lineTo(xEnd + 22, yMid);
+            ctx.lineTo(xStart - 6, yMid);
+            ctx.lineTo(xStart - 6, ry + rowStep + bitCell / 2);
+            ctx.lineTo(xStart, ry + rowStep + bitCell / 2);
+            ctx.stroke();
+          } else {
+            // Honest broken return path with central ellipsis gap for skipped bits!
+            const midX = ribX0 + ribW / 2;
+            const gapHalf = r === 0 ? 115 : 26;
+            ctx.beginPath();
+            ctx.moveTo(xEnd, ry + bitCell / 2);
+            ctx.lineTo(xEnd + 22, ry + bitCell / 2);
+            ctx.lineTo(xEnd + 22, yMid);
+            ctx.lineTo(midX + gapHalf, yMid);
+            ctx.moveTo(midX - gapHalf, yMid);
+            ctx.lineTo(xStart - 6, yMid);
+            ctx.lineTo(xStart - 6, ry + rowStep + bitCell / 2);
+            ctx.lineTo(xStart, ry + rowStep + bitCell / 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.textAlign = 'center';
+            ctx.fillStyle = T.gold;
+            ctx.globalAlpha = 0.85;
+            ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
+            const skipLbl = r === 0
+              ? `··· +${skipped.toLocaleString()} skipped ···`
+              : '· · ·';
+            ctx.fillText(skipLbl, midX, yMid + 1);
+          }
+          ctx.restore();
+        }
+      }
+    } else {
+      // WORD MODE: Each glyph paired with its own miniature 7-row wrap-unfold diagram + hairpin return arcs!
+      const rows = n > 6 ? [items.slice(0, Math.ceil(n / 2)), items.slice(Math.ceil(n / 2))] : [items];
+      const numRows = rows.length;
+      const bandH = numRows === 1 ? contentH : (contentH - 36) / 2;
+      const maxCols = Math.max(...rows.map((r) => r.length));
+      const usableW = W - (pad + 70) * 2;
+      const cardGap = 20;
+      const cardW = Math.min(340, Math.floor((usableW - (maxCols - 1) * cardGap) / maxCols));
+
+      let gIdx = 0;
+      rows.forEach((rowItems, rIdx) => {
+        const rowW = rowItems.length * cardW + (rowItems.length - 1) * cardGap;
+        let curX = Math.floor((W - rowW) / 2);
+        const y0 = Math.floor(contentTop + rIdx * (bandH + 36));
+
+        rowItems.forEach((it) => {
+          const col = it.char === '♥' ? T.heart : T.strands[gIdx % T.strands.length];
+          const cx = curX + cardW / 2;
+
+          // Subtle card container
+          ctx.fillStyle = isDark ? 'rgba(14,24,48,0.55)' : 'rgba(236,228,211,0.65)';
+          ctx.fillRect(curX, y0, cardW, bandH);
+          ctx.strokeStyle = T.border;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(curX, y0, cardW, bandH);
+
+          // Top half of card: 2D glyph
+          const glyphAreaH = bandH * 0.46;
+          const cell = Math.floor(Math.min((cardW - 44) / (it.w + 2), (glyphAreaH - 22) / it.h));
+          const gx0 = Math.floor(cx - (it.w * cell) / 2);
+          const gy0 = Math.floor(y0 + 16 + (glyphAreaH - 16 - it.h * cell) / 2);
+
+          for (let y = 0; y < it.h; y++) {
+            for (let x = 0; x < it.w; x++) {
+              const val = it.grid[y * it.w + x];
+              ctx.fillStyle = val ? (it.char === '♥' ? T.heart : T.ink) : T.card;
+              ctx.fillRect(gx0 + x * cell + 1, gy0 + y * cell + 1, cell - 2, cell - 2);
+            }
+          }
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(gx0 - 3, gy0 - 3, it.w * cell + 6, it.h * cell + 6);
+
+          // Bottom half of card: H-row unfolded wrap tape + hairpin return arrows!
+          const uTop = y0 + glyphAreaH + 14;
+          const uH = bandH - glyphAreaH - 54;
+          const rStep = Math.floor(uH / it.h);
+          const uBitW = Math.floor(Math.min(16, (cardW - 48) / (it.w + 6)));
+          const uX0 = Math.floor(cx - ((it.w + 6) * uBitW) / 2);
+
+          for (let r = 0; r < it.h; r++) {
+            const ry = uTop + r * rStep;
+            const rBit = it.hit.bitOffset + r * it.hit.stride;
+            for (let k = -3; k < it.w + 3; k++) {
+              const b = readBitSafe(piBytes, rBit + k);
+              if (b < 0) continue;
+              const inG = k >= 0 && k < it.w;
+              const bx = uX0 + (k + 3) * uBitW;
+              ctx.fillStyle = inG
+                ? (b ? col : T.card)
+                : (b ? (isDark ? 'rgba(94,194,255,0.22)' : 'rgba(27,63,125,0.22)') : 'transparent');
+              ctx.fillRect(bx + 0.5, ry, uBitW - 1, Math.max(4, Math.min(uBitW - 2, rStep - 5)));
+            }
+            if (r < it.h - 1) {
+              const bh = Math.max(4, Math.min(uBitW - 2, rStep - 5));
+              const ym = ry + bh + (rStep - bh) / 2;
+              const skipped = it.hit.stride - it.w;
+              const isContig = skipped <= 0;
+              const totalCols = it.w + 6;
+              ctx.save();
+              ctx.strokeStyle = col;
+              ctx.globalAlpha = isContig ? 0.72 : 0.48;
+              ctx.lineWidth = isContig ? 1.4 : 1.0;
+              if (!isContig) ctx.setLineDash([2, 2]);
+              if (isContig) {
+                ctx.beginPath();
+                ctx.moveTo(uX0 + totalCols * uBitW + 2, ry + bh / 2);
+                ctx.lineTo(uX0 + totalCols * uBitW + 9, ry + bh / 2);
+                ctx.lineTo(uX0 + totalCols * uBitW + 9, ym);
+                ctx.lineTo(uX0 - 9, ym);
+                ctx.lineTo(uX0 - 9, ry + rStep + bh / 2);
+                ctx.lineTo(uX0 - 2, ry + rStep + bh / 2);
+                ctx.stroke();
+              } else {
+                // Broken return path with explicit ellipsis gap showing skipped bits
+                const midX = uX0 + (totalCols * 0.5) * uBitW;
+                const gapHalf = 18;
+                ctx.beginPath();
+                ctx.moveTo(uX0 + totalCols * uBitW + 2, ry + bh / 2);
+                ctx.lineTo(uX0 + totalCols * uBitW + 9, ry + bh / 2);
+                ctx.lineTo(uX0 + totalCols * uBitW + 9, ym);
+                ctx.lineTo(midX + gapHalf, ym);
+                ctx.moveTo(midX - gapHalf, ym);
+                ctx.lineTo(uX0 - 9, ym);
+                ctx.lineTo(uX0 - 9, ry + rStep + bh / 2);
+                ctx.lineTo(uX0 - 2, ry + rStep + bh / 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.fillStyle = col;
+                ctx.globalAlpha = 0.8;
+                for (const dx of [-7, 0, 7]) {
+                  ctx.beginPath();
+                  ctx.arc(midX + dx, ym, 1.3, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+              ctx.restore();
+            }
+          }
+
+          // Wrap & bit coordinate label at card bottom
+          const xform = formatTransformTag(it.hit);
+          const skipTxt = it.hit.stride === it.w ? 'contiguous' : `skip +${(it.hit.stride - it.w).toLocaleString()}`;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = T.sub;
+          ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
+          ctx.fillText(`#${it.hit.bitOffset.toLocaleString()} · ${skipTxt}${xform ? ' ' + xform : ''}`, cx, y0 + bandH - 14, cardW - 16);
+
+          curX += cardW + cardGap;
+          gIdx++;
+        });
+      });
+    }
+
+    // Bottom non-overlapping span timeline proving each glyph's full [b .. b + (H-1)*S] span is disjoint!
+    const trackX0 = pad + 84, trackX1 = W - pad - 84, trackW = trackX1 - trackX0;
+    ctx.strokeStyle = T.border;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(trackX0, timelineY);
+    ctx.lineTo(trackX1, timelineY);
+    ctx.stroke();
+
+    items.forEach((it, idx) => {
+      const col = it.char === '♥' ? T.heart : T.strands[idx % T.strands.length];
+      const x0 = trackX0 + (it.hit.bitOffset / totalBits) * trackW;
+      const endBit = it.hit.bitOffset + (it.h - 1) * it.hit.stride + it.w;
+      const x1 = Math.max(x0 + 6, trackX0 + Math.min(1, endBit / totalBits) * trackW);
+      ctx.fillStyle = col;
+      ctx.fillRect(x0, timelineY - 7, x1 - x0, 14);
+    });
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = T.muted;
+    ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.fillText('BIT 0', trackX0, timelineY + 22);
+    ctx.textAlign = 'right';
+    ctx.fillText(`BIT ${totalBits.toLocaleString()} (DISJOINT WRAP SPANS)`, trackX1, timelineY + 22);
+
+    const foot = items.map((it) => `${it.char ? it.char + '@' : ''}#${it.hit.bitOffset.toLocaleString()}`).join('   →   ');
+    drawFooterDedication(ctx, T, W, H, pad, dedication, foot);
   }
 
   function render(layoutId, canvas, opts) {
+    if (layoutId === 'wrapunfold') return renderWrapUnfold(canvas, opts);
     if (layoutId === 'orbital') return renderOrbital(canvas, opts);
     if (layoutId === 'punchcard') return renderPunchcard(canvas, opts);
     if (layoutId === 'constellation') return renderConstellation(canvas, opts);
